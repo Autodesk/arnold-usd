@@ -484,6 +484,21 @@ void HdArnoldSetInstancePrimvar(
 
 }
 
+TfToken HdArnoldGetMeshLightParameter(const TfToken& primvarName)
+{
+    static const std::string lightPrefix = "arnold:light:";
+    static const std::string arnoldPrefix = "arnold:";
+    const std::string& name = primvarName.GetString();
+    if (name.size() > lightPrefix.size() && TfStringStartsWith(name, lightPrefix))
+        return TfToken(name.substr(lightPrefix.size()));
+    if (name.size() > arnoldPrefix.size() && TfStringStartsWith(name, arnoldPrefix) && name != "arnold:matrix") {
+        const std::string paramName = name.substr(arnoldPrefix.size());
+        if (AiNodeEntryLookUpParameter(AiNodeEntryLookUp(str::mesh_light), AtString(paramName.c_str())) != nullptr)
+            return TfToken(paramName);
+    }
+    return TfToken();
+}
+
 size_t HdArnoldSetPositionFromPrimvar(
     AtNode* node, const SdfPath& id, HdSceneDelegate* sceneDelegate, const AtString& paramName,
     const HdArnoldRenderParam* param, int deformKeys, const HdArnoldPrimvarMap* primvars, HdArnoldSampledPrimvarType *pointsSample)

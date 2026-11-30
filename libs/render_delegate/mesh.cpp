@@ -62,6 +62,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((arnoldLightGroup, "arnold:light_group"))
     ((arnoldUseShadowGroup, "arnold:use_shadow_group"))
     ((arnoldShadowGroup, "arnold:shadow_group"))
+    ((arnoldIntensity, "arnold:intensity"))
+    ((arnoldLightIntensity, "arnold:light:intensity"))
 );
 // clang-format on
 
@@ -506,6 +508,25 @@ void HdArnoldMesh::Sync(
             {_tokens->st, str::uvlist}, {_tokens->st, str::uvidxs},
             {_tokens->uv, str::uvlist}, {_tokens->uv, str::uvidxs}};
         HdArnoldRemovePrimvars(node, removedPrimvars, builtinPrimvars);
+        if (meshLight) {
+            // A removed intensity primvar resets the light intensity. The intensity of an instanced
+            // mesh light is given back first, so that the next light instancer doesn't keep the
+            // removed value (see HdArnoldShape::RestoreInstancedLightIntensity). If the other
+            // spelling of the primvar is still authored, it is set again below.
+            for (const auto& intensityPrimvar : {_tokens->arnoldIntensity, _tokens->arnoldLightIntensity}) {
+                if (std::find(removedPrimvars.begin(), removedPrimvars.end(), intensityPrimvar) ==
+                    removedPrimvars.end())
+                    continue;
+                GetShape().RestoreInstancedLightIntensity();
+                AiNodeResetParameter(meshLight, str::intensity);
+                for (const auto& otherPrimvar : {_tokens->arnoldIntensity, _tokens->arnoldLightIntensity}) {
+                    auto it = _primvars.find(otherPrimvar);
+                    if (it != _primvars.end())
+                        it->second.dirtied = true;
+                }
+                break;
+            }
+        }
         for (const auto& removedPrimvar : removedPrimvars) {
             // Without these primvars, the subdivision comes back from the display style and the scheme
             if (removedPrimvar == _tokens->arnoldSubdivIterations) {
@@ -538,25 +559,12 @@ void HdArnoldMesh::Sync(
                     if (primvar.first == str::t_arnold_light)
                         continue;
 
-                    std::string primvarStr = primvar.first.GetText();
-                    const static std::string s_lightPrefix = "arnold:light:";
-                    const static std::string s_arnoldPrefix = "arnold:";
-                    bool shouldSetOnLight = false;
-                    if (primvarStr.length() > s_lightPrefix.length() &&
-                        TfStringStartsWith(primvarStr, s_lightPrefix)) {
-                        // Normalize "arnold:light:attr" → "arnold:attr" so both prefixes
-                        // share the same dispatch below
-                        primvarStr.erase(7, 6);
-                        shouldSetOnLight = true;
-                    } else if (primvarStr.length() > s_arnoldPrefix.length() &&
-                               TfStringStartsWith(primvarStr, s_arnoldPrefix) &&
-                               primvarStr != "arnold:matrix") {
-
-                        const std::string paramName = primvarStr.substr(s_arnoldPrefix.length());
-                        shouldSetOnLight = AiNodeEntryLookUpParameter(
-                            AiNodeGetNodeEntry(_geometryLight), AtString(paramName.c_str())) != nullptr;
-                    }
-                    if (shouldSetOnLight) {
+                    // Normalize "arnold:light:attr" → "arnold:attr" so both prefixes
+                    // share the same dispatch below. The instance primvars follow the same
+                    // rule (see HdArnoldInstancer::PrimvarFilter).
+                    const TfToken lightParam = HdArnoldGetMeshLightParameter(primvar.first);
+                    if (!lightParam.IsEmpty()) {
+                        const std::string primvarStr = "arnold:" + lightParam.GetString();
                         if (primvarStr == "arnold:shaders") {
                             // The filters of the node graph are kept, to be set below together with the
                             // UsdLux light filters. This primvar isn't visited in the syncs where it doesn't change.

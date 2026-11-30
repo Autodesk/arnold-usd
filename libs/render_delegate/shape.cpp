@@ -167,16 +167,22 @@ void HdArnoldShape::_RebuildLightInstancer(
     // which it doesn't use otherwise.
     if (const AtArray* matrices = AiNodeGetArray(_shape, str::matrix))
         AiNodeSetArray(_instancedLight, str::matrix, AiArrayCopy(matrices));
+    // The instance primvars setting light parameters (e.g. primvars:arnold:light:color) are set
+    // on the light instances, as for the constant ones of the mesh (see HdArnoldMesh::Sync).
     _lightInstancer = hydraInstancer->CreateFlattenedArnoldInstancer(
-        renderDelegate, id, AtString((id.GetString() + "/light_instancer").c_str()));
+        renderDelegate, id, AtString((id.GetString() + "/light_instancer").c_str()),
+        HdArnoldInstancer::PrimvarFilter::MeshLight);
     if (_lightInstancer == nullptr)
         return;
     AiNodeSetPtr(_lightInstancer, str::nodes, _instancedLight);
     renderDelegate->TrackRenderTag(_lightInstancer, sceneDelegate->GetRenderTag(id));
-    if (AiNodeLookUpUserParameter(_lightInstancer, str::instance_intensity) == nullptr)
+    // An instance intensity replaces the one of the prototype, as the other instance light
+    // parameters do. Otherwise, the instances get the prototype intensity: a single element
+    // applies to all of them. The node is new, so an instance_intensity comes from the primvars.
+    if (AiNodeLookUpUserParameter(_lightInstancer, str::instance_intensity) == nullptr) {
         AiNodeDeclare(_lightInstancer, str::instance_intensity, str::constantArrayFloat);
-    // A single element applies to all the instances.
-    AiNodeSetArray(_lightInstancer, str::instance_intensity, AiArray(1, 1, AI_TYPE_FLOAT, _instancedLightIntensity));
+        AiNodeSetArray(_lightInstancer, str::instance_intensity, AiArray(1, 1, AI_TYPE_FLOAT, _instancedLightIntensity));
+    }
 }
 
 void HdArnoldShape::Sync(
@@ -218,6 +224,15 @@ void HdArnoldShape::Sync(
              _renderDelegate->TrackRenderTag(_lightInstancer, renderTag);
      }
 #endif
+
+    // The shape isn't instanced anymore: its light emits again by itself. Hydra usually inserts
+    // the rprim again in this case, which doesn't need it.
+    if (_instancedLight != nullptr && rprim->GetInstancerId().IsEmpty() &&
+        (_lightInstancer != nullptr || _instancedLightIntensityMoved)) {
+        param.Interrupt();
+        _DestroyLightInstancer();
+        RestoreInstancedLightIntensity();
+    }
 
     if (_sharedGeometry != nullptr && rprim->GetInstancerId().IsEmpty()) {
         _SyncSharedGeometryInstancer(dirtyBits, sceneDelegate, param, id, rprim->GetPrimId(), primOriginPath);
@@ -450,7 +465,10 @@ void HdArnoldShape::_SyncInstances(
         auto* hydraInstancer = dynamic_cast<HdArnoldInstancer*>(renderIndex.GetInstancer(instancerId));
         if (hydraInstancer == nullptr)
             return;
-        hydraInstancer->CreateArnoldInstancer(renderDelegate, id, _instancers);
+        // The primvars of the mesh light are set on the light instancer (see _RebuildLightInstancer).
+        hydraInstancer->CreateArnoldInstancer(renderDelegate, id, _instancers,
+            _instancedLight != nullptr ? HdArnoldInstancer::PrimvarFilter::NoMeshLight
+                                       : HdArnoldInstancer::PrimvarFilter::All);
 
         const TfToken renderTag = sceneDelegate->GetRenderTag(id);
 

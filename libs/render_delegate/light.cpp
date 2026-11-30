@@ -767,9 +767,11 @@ void HdArnoldGenericLight::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* r
                     const SdfPath& parentId = syncedInstancer->GetParentId();
                     syncedInstancer = parentId.IsEmpty() ? nullptr : renderIndex.GetInstancer(parentId);
                 }
-                if (AiNodeIs(_light, str::mesh_light)) {
+                if (AiNodeIs(_light, str::mesh_light) && !instancer->GetParentId().IsEmpty()) {
                     // The Arnold instancer doesn't render the instances of a mesh light made by a chain of
                     // instancers, the nested instances are flattened into a single instancer (#2193).
+                    // A single level keeps CreateArnoldInstancer, which also sets the per-instance
+                    // primvars, the instancer visibility and the cryptomatte offset.
                     AtNode* instancerNode = instancer->CreateFlattenedArnoldInstancer(_delegate, id,
                         AtString((instancerId.GetString() + "_prototype_" + id.GetString() + "_instancer").c_str()));
                     if (instancerNode != nullptr)
@@ -783,9 +785,15 @@ void HdArnoldGenericLight::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* r
                 // by setting its intensity to 0. The instancer can then have a user data
                 // instance_intensity with the actual intensity value to use for each instance, 
                 // and this will be applied to each instance
+                const bool isMeshLight = AiNodeIs(_light, str::mesh_light);
                 for (size_t i = 0; i < _instancers.size(); ++i) {
                     AiNodeSetPtr(_instancers[i], str::nodes, (i == 0) ? _light : _instancers[i - 1]);
                     _delegate->TrackRenderTag(_instancers[i], renderTag);
+                    // The instancers are new: an instance_intensity on the one of a mesh light comes from
+                    // its instance primvars (primvars:arnold:intensity), and replaces the prototype one.
+                    // Its instancer isn't chained (see above), so it is the only node to check.
+                    if (isMeshLight && AiNodeLookUpUserParameter(_instancers[i], str::instance_intensity) != nullptr)
+                        continue;
                     AiNodeDeclare(_instancers[i], str::instance_intensity, "constant ARRAY FLOAT");
                     // If the instance array has a single element, it will be applied to all instances,
                     // which is what we need to do here for the light intensity
