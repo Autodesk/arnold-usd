@@ -65,14 +65,14 @@ hydra2_only: test_2549
 # delegate only, so the procedural 'usd' pass would abort on the unresolved
 # coordinate space. test_18101.2 checks the geometry deduplication, which only
 # exists in the render delegate (the 'usd' pass also ignores the visibility
-# primvars of point-instancer prototypes). The render pass tests (test_2871, test_2871.1)
+# primvars of point-instancer prototypes). The render pass tests (test_2871*)
 # need the scene index, the procedural ignores the render pass in the 'usd' and 'hydra' passes.
-pass_usd: test_13221 test_13221.1 test_13221.2 test_13221.3 test_2731 test_2731.1 test_2731.2 test_18101.2 interactive_engine test_2871 test_2871.1
+pass_usd: test_13221 test_13221.1 test_13221.2 test_13221.3 test_2731 test_2731.1 test_2731.2 test_18101.2 interactive_engine test_2871 test_2871.1 test_2871.2
 
 # UsdLux light:filters (test_2799) needs the 'filters' light entry published by the scene index.
 # The legacy hydra1 pass doesn't expose that relationship, so it is skipped there.
-# The render pass tests (test_2871, test_2871.1) need the scene index.
-pass_hydra: test_2799 test_2799.1 test_2799.2 test_2871 test_2871.1
+# The render pass tests (test_2871*) need the scene index.
+pass_hydra: test_2799 test_2799.1 test_2799.2 test_2871 test_2871.1 test_2871.2
 
 # The python interactive render delegate tests (testsuite/common/interactive_engine_test.py), skipped when the
 # configuration can't run them, see testsuite/SConscript. They only test the render delegate, whose Hydra 1 and 2 are the

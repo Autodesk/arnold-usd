@@ -132,12 +132,20 @@ bool HdArnoldRenderPassSceneIndex::_RenderPassState::DoesPrune(SdfPath const &pr
 // instanceLocations.
 // Point instancer prototypes are also instancedBy their instancer, but they are authored
 // prims that collections can target, and the point instancer has no instanceLocations to
-// filter, so the pass rules are still applied to them.
-static bool _IsNativeInstancePrototype(HdSceneIndexBase const &inputSceneIndex, HdSceneIndexPrim const &prim)
+// filter, so the pass rules are still applied to them. Unless the point instancer is itself
+// inside a native instance prototype: its prototypes are then under the native prototype
+// too, so the instancedBy chain is followed up to a native instancer.
+static bool _IsInNativeInstancePrototype(
+    HdSceneIndexBase const &inputSceneIndex, HdContainerDataSourceHandle const &primDataSource, int depth = 0)
 {
+    // Guard against instancedBy cycles in malformed scenes.
+    constexpr int maxDepth = 32;
+    if (depth > maxDepth) {
+        return false;
+    }
     // The instancedBy schema can be present on prims that are not instanced, so
     // we also need to check that it holds a non-empty list of paths.
-    const HdInstancedBySchema instancedBy = HdInstancedBySchema::GetFromParent(prim.dataSource);
+    const HdInstancedBySchema instancedBy = HdInstancedBySchema::GetFromParent(primDataSource);
     if (!instancedBy) {
         return false;
     }
@@ -148,13 +156,16 @@ static bool _IsNativeInstancePrototype(HdSceneIndexBase const &inputSceneIndex, 
     for (const SdfPath &instancerPath : pathsDs->GetTypedValue(0.0f)) {
         const HdSceneIndexPrim instancer = inputSceneIndex.GetPrim(instancerPath);
         const HdInstancerTopologySchema topology = HdInstancerTopologySchema::GetFromParent(instancer.dataSource);
-        if (!topology) {
-            continue;
-        }
-        if (const HdPathArrayDataSourceHandle locationsDs = topology.GetInstanceLocations()) {
-            if (!locationsDs->GetTypedValue(0.0f).empty()) {
-                return true;
+        if (topology) {
+            if (const HdPathArrayDataSourceHandle locationsDs = topology.GetInstanceLocations()) {
+                if (!locationsDs->GetTypedValue(0.0f).empty()) {
+                    return true;
+                }
             }
+        }
+        // A point instancer inside a native instance prototype is instancedBy the native instancer.
+        if (_IsInNativeInstancePrototype(inputSceneIndex, instancer.dataSource, depth + 1)) {
+            return true;
         }
     }
     return false;
@@ -243,8 +254,13 @@ HdSceneIndexPrim HdArnoldRenderPassSceneIndex::GetPrim(const SdfPath &primPath) 
 
     HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(primPath);
 
-    // Do not apply render pass rules to native instance prototypes.
-    if (_IsNativeInstancePrototype(*_GetInputSceneIndex(), prim)) {
+    // If no render pass is active, do nothing.
+    if (_activeRenderPass.renderPassPath.IsEmpty()) {
+        return prim;
+    }
+
+    // Do not apply render pass rules to the prims of native instance prototypes.
+    if (_IsInNativeInstancePrototype(*_GetInputSceneIndex(), prim.dataSource)) {
         return prim;
     }
 
@@ -551,7 +567,7 @@ void HdArnoldRenderPassSceneIndex::_UpdateActiveRenderPassState(
             // are dirtied by the change in render pass state.
             const HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(path);
             // GetPrim does not apply the pass rules to native instance prototypes, nothing to dirty.
-            if (_IsNativeInstancePrototype(*_GetInputSceneIndex(), prim)) {
+            if (_IsInNativeInstancePrototype(*_GetInputSceneIndex(), prim.dataSource)) {
                 continue;
             }
             const bool visibilityDidChange =
