@@ -18,7 +18,7 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-TF_DECLARE_REF_PTRS(HdArnoldRenderPassSceneIndex);
+TF_DECLARE_WEAK_AND_REF_PTRS(HdArnoldRenderPassSceneIndex);
 
 /// HdArnoldRenderPassSceneIndex applies the active render pass
 /// specified in the HdSceneGlobalsSchema, modifying the scene
@@ -81,6 +81,10 @@ private:
 
     // State for the active render pass.
     _RenderPassState _activeRenderPass;
+
+    // Instancer prim data source computing the per-instance renderVisibility mask lazily,
+    // only when the instancer topology is requested.
+    class _InstancerDataSource;
 };
 
 

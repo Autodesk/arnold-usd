@@ -126,15 +126,35 @@ bool HdArnoldRenderPassSceneIndex::_RenderPassState::DoesPrune(SdfPath const &pr
     return pruneEval && pruneEval->Match(primPath);
 }
 
-// Prototypes are an internal detail of instancing: render pass collections cannot target them.
-// Pass rules are applied per instance on the instancer instead.
-static bool _IsPrototype(HdSceneIndexPrim const &prim)
+// The prototypes of native instances are an internal detail of instancing: render pass
+// collections cannot target them, so pass rules are applied per instance on the instancer
+// instead (see GetRenderVisPerInstance). Native instancers are identified by their
+// instanceLocations.
+// Point instancer prototypes are also instancedBy their instancer, but they are authored
+// prims that collections can target, and the point instancer has no instanceLocations to
+// filter, so the pass rules are still applied to them.
+static bool _IsNativeInstancePrototype(HdSceneIndexBase const &inputSceneIndex, HdSceneIndexPrim const &prim)
 {
     // The instancedBy schema can be present on prims that are not instanced, so
     // we also need to check that it holds a non-empty list of paths.
-    if (const HdInstancedBySchema instancedBy = HdInstancedBySchema::GetFromParent(prim.dataSource)) {
-        if (const HdPathArrayDataSourceHandle pathsDs = instancedBy.GetPaths()) {
-            return !pathsDs->GetTypedValue(0.0f).empty();
+    const HdInstancedBySchema instancedBy = HdInstancedBySchema::GetFromParent(prim.dataSource);
+    if (!instancedBy) {
+        return false;
+    }
+    const HdPathArrayDataSourceHandle pathsDs = instancedBy.GetPaths();
+    if (!pathsDs) {
+        return false;
+    }
+    for (const SdfPath &instancerPath : pathsDs->GetTypedValue(0.0f)) {
+        const HdSceneIndexPrim instancer = inputSceneIndex.GetPrim(instancerPath);
+        const HdInstancerTopologySchema topology = HdInstancerTopologySchema::GetFromParent(instancer.dataSource);
+        if (!topology) {
+            continue;
+        }
+        if (const HdPathArrayDataSourceHandle locationsDs = topology.GetInstanceLocations()) {
+            if (!locationsDs->GetTypedValue(0.0f).empty()) {
+                return true;
+            }
         }
     }
     return false;
@@ -174,6 +194,42 @@ VtArray<bool> HdArnoldRenderPassSceneIndex::_RenderPassState::GetRenderVisPerIns
     return modified ? mask : VtArray<bool>();
 }
 
+class HdArnoldRenderPassSceneIndex::_InstancerDataSource : public HdContainerDataSource {
+public:
+    HD_DECLARE_DATASOURCE(_InstancerDataSource);
+
+    TfTokenVector GetNames() override { return _prim.dataSource->GetNames(); }
+
+    HdDataSourceBaseHandle Get(const TfToken &name) override
+    {
+        HdDataSourceBaseHandle result = _prim.dataSource->Get(name);
+        if (name != HdInstancerTopologySchema::GetSchemaToken() || !_sceneIndex) {
+            return result;
+        }
+        // The pass state is read when the topology is requested. When it changes,
+        // _UpdateActiveRenderPassState dirties the instancer topology.
+        const VtArray<bool> renderVisPerInstance = _sceneIndex->_activeRenderPass.GetRenderVisPerInstance(_prim);
+        if (renderVisPerInstance.empty()) {
+            return result;
+        }
+        return HdOverlayContainerDataSource::New(
+            HdInstancerTopologySchema::Builder()
+                .SetMask(HdRetainedTypedSampledDataSource<VtArray<bool>>::New(renderVisPerInstance))
+                .Build(),
+            HdContainerDataSource::Cast(result));
+    }
+
+private:
+    _InstancerDataSource(HdArnoldRenderPassSceneIndexConstPtr const &sceneIndex, HdSceneIndexPrim const &prim)
+        : _sceneIndex(sceneIndex), _prim(prim)
+    {
+    }
+
+    // Weak pointer: the data source can outlive the scene index.
+    const HdArnoldRenderPassSceneIndexConstPtr _sceneIndex;
+    const HdSceneIndexPrim _prim;
+};
+
 HdSceneIndexPrim HdArnoldRenderPassSceneIndex::GetPrim(const SdfPath &primPath) const
 {
     // Pruning
@@ -187,8 +243,8 @@ HdSceneIndexPrim HdArnoldRenderPassSceneIndex::GetPrim(const SdfPath &primPath) 
 
     HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(primPath);
 
-    // Do not apply render pass rules to prototype prims.
-    if (_IsPrototype(prim)) {
+    // Do not apply render pass rules to native instance prototypes.
+    if (_IsNativeInstancePrototype(*_GetInputSceneIndex(), prim)) {
         return prim;
     }
 
@@ -212,17 +268,11 @@ HdSceneIndexPrim HdArnoldRenderPassSceneIndex::GetPrim(const SdfPath &primPath) 
     // Instancer Render Visibility -> HdInstancerTopologySchema mask
     //
     // The renderVisibility collection is matched against each instance location
-    // and the instances that are excluded are masked out.
+    // and the instances that are excluded are masked out. The mask is computed
+    // lazily, only when the instancer topology is requested.
     //
-    const VtArray<bool> renderVisPerInstance = _activeRenderPass.GetRenderVisPerInstance(prim);
-    if (!renderVisPerInstance.empty()) {
-        prim.dataSource = HdOverlayContainerDataSource::New(
-            HdRetainedContainerDataSource::New(
-                HdInstancerTopologySchema::GetSchemaToken(),
-                HdInstancerTopologySchema::Builder()
-                    .SetMask(HdRetainedTypedSampledDataSource<VtArray<bool>>::New(renderVisPerInstance))
-                    .Build()),
-            prim.dataSource);
+    if (prim.primType == HdPrimTypeTokens->instancer && prim.dataSource) {
+        prim.dataSource = _InstancerDataSource::New(TfCreateWeakPtr(this), prim);
     }
 
     // Camera Visibility -> arnold:visibility:camera
@@ -500,6 +550,10 @@ void HdArnoldRenderPassSceneIndex::_UpdateActiveRenderPassState(
             // Determine which (if any) locators on the upstream prim
             // are dirtied by the change in render pass state.
             const HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(path);
+            // GetPrim does not apply the pass rules to native instance prototypes, nothing to dirty.
+            if (_IsNativeInstancePrototype(*_GetInputSceneIndex(), prim)) {
+                continue;
+            }
             const bool visibilityDidChange =
                 (priorState.DoesOverrideVis(path, prim) != state.DoesOverrideVis(path, prim));
             const bool primvarsDidChange =

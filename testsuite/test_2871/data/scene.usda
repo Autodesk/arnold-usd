@@ -20,7 +20,7 @@ def Xform "box"
     }
 }
 
-# The prototype is an "over", it is only rendered through the native instance below.
+# The prototype is an "over", it is only rendered through the native instances below.
 over "sphere_proto"
 {
     def Sphere "geo" (
@@ -38,6 +38,15 @@ def Xform "sphere" (
     add references = </sphere_proto>
 )
 {
+}
+
+def Xform "sphere2" (
+    instanceable = true
+    add references = </sphere_proto>
+)
+{
+    double3 xformOp:translate = (-3, 1.2, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
 }
 
 def Scope "cameras"
@@ -94,7 +103,7 @@ def Scope "Render"
             rel orderedVars = </Render/Products/Vars/RGBA>
             token productName = "render.tif"
             token productType = "raster"
-            int2 resolution = (320, 240)
+            int2 resolution = (160, 120)
         }
     }
 
@@ -104,16 +113,18 @@ def Scope "Render"
         rel camera = </cameras/camera1>
         token[] includedPurposes = ["default"]
         rel products = </Render/Products/renderproduct>
-        int2 resolution = (320, 240)
+        int2 resolution = (160, 120)
     }
 
     def Scope "Passes"
     {
-        # Only the native instance "sphere" is rendered, the box is hidden.
+        # Only the native instance "sphere" is rendered, "sphere2" (same prototype) and the box are hidden.
         def RenderPass "sphere_only"
         {
             rel collection:renderVisibility:includes = </sphere>
             uniform bool collection:renderVisibility:includeRoot = 0
         }
+
+
     }
 }
