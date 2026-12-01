@@ -1134,7 +1134,8 @@ bool CollectSceneAssets(const std::string& filename, const CollectSceneAssetsSet
     }
 
     // NOTE We need an open Arnold session to be able
-    // to collect assets from OSL shaders.
+    // to collect assets from OSL shaders,
+    // or filter dependencies by node entry type (ignore_shaders).
     ArnoldSession arnoldSession;
 
     // collect dependencies from the USD scene
