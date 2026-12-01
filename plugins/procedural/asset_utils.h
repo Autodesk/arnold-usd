@@ -76,10 +76,24 @@ struct USDDependency
  */
 std::vector<USDDependency> CollectDependencies(UsdStageRefPtr stage);
 
+struct CollectSceneAssetsSettings
+{
+    bool isProcedural = false;
+    bool ignoreUnused = false;
+    bool ignoreTextures = false;
+    bool ignoreShaders = false;
+    bool ignoreLights = false;
+    bool ignoreImagers = false;
+    bool ignoreOperators = false;
+    bool ignoreBump = false;
+    bool ignoreDisplacement = false;
+};
+
 /**
  * Returns all assets found in the given USD scene. 
  */
-bool CollectSceneAssets(const std::string& filename, bool isProcedural, std::vector<AtAsset*>& assets);
+bool CollectSceneAssets(const std::string& filename, const CollectSceneAssetsSettings& settings,
+                        std::vector<AtAsset*>& assets);
 
 PXR_NAMESPACE_CLOSE_SCOPE
 

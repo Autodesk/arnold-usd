@@ -941,6 +941,88 @@ inline bool GetIgnoreMissingFromDependency(const USDDependency& dep)
     return false;
 }
 
+/**
+ * Helper function to check if a dependency is a texture that is translated
+ * to an Arnold image node: the filename of an arnold:image shader, the file of
+ * a UsdUVTexture shader, or the texture file of a DomeLight / RectLight.
+ */
+inline bool IsImageShaderTextureDependency(const USDDependency& dep)
+{
+    if (dep.type != USDDependency::Type::Attribute || !dep.layer)
+        return false;
+
+    const std::string attrName = dep.attribute.GetName();
+
+    // UsdLux lights with a texture, translated to an image node linked to the light color
+    if (attrName == "inputs:texture:file")
+        return dep.primTypeName == TfToken("DomeLight") || dep.primTypeName == TfToken("RectLight");
+
+    if (attrName != "inputs:filename" && attrName != "inputs:file")
+        return false;
+
+    SdfPrimSpecHandle prim = dep.layer->GetPrimAtPath(dep.primPath);
+    if (!prim)
+        return false;
+
+    // Arnold image shader
+    if (attrName == "inputs:filename")
+        return IsArnoldShader(prim, TfToken("image"));
+
+    // UsdUVTexture shader
+    if (prim->GetTypeName().GetString() != "Shader")
+        return false;
+    SdfAttributeSpecHandle idAttr = prim->GetAttributes().get(TfToken("info:id"));
+    return idAttr && idAttr->GetDefaultValue().IsHolding<TfToken>()
+        && idAttr->GetDefaultValue().Get<TfToken>() == TfToken("UsdUVTexture");
+}
+
+/**
+ * Helper function to check if a prim spec is translated
+ * to an Arnold shader node.
+ */
+inline bool IsShaderPrim(const SdfPrimSpecHandle& prim)
+{
+    if (!prim || prim->GetTypeName().GetString() != "Shader")
+        return false;
+
+    SdfAttributeSpecHandle idAttr = prim->GetAttributes().get(TfToken("info:id"));
+    if (!idAttr || !idAttr->GetDefaultValue().IsHolding<TfToken>())
+        return false;
+    const std::string id = idAttr->GetDefaultValue().Get<TfToken>().GetString();
+
+    // Arnold nodes: ask Arnold if the node entry is a shader
+    static const std::string arnoldPrefix("arnold:");
+    if (TfStringStartsWith(id, arnoldPrefix))
+    {
+        const AtNodeEntry* entry = AiNodeEntryLookUp(AtString(id.c_str() + arnoldPrefix.size()));
+        return entry && AiNodeEntryGetType(entry) == AI_NODE_SHADER;
+    }
+
+    // USD preview shaders
+    if (id == "UsdPreviewSurface" || id == "UsdUVTexture" || id == "UsdTransform2d"
+        || TfStringStartsWith(id, "UsdPrimvarReader_"))
+        return true;
+
+    // MaterialX nodes (approximation, all are considered shaders)
+    return TfStringStartsWith(id, "ND_");
+}
+
+/**
+ * Helper function to check if a dependency is defined by a prim
+ * that is translated to an Arnold shader node.
+ */
+inline bool IsShaderDependency(const USDDependency& dep)
+{
+    if (dep.type != USDDependency::Type::Attribute || !dep.layer)
+        return false;
+
+    // UsdLux light textures are translated to image shader nodes
+    if (dep.attribute.GetName() == "inputs:texture:file")
+        return dep.primTypeName == TfToken("DomeLight") || dep.primTypeName == TfToken("RectLight");
+
+    return IsShaderPrim(dep.layer->GetPrimAtPath(dep.primPath));
+}
+
 // Use UsdUtilsComputeAllDependencies and compare the dependencies found by USD
 // This might return more dependencies than needed
 #if USE_COMPUTE_ALL_DEPENDENCIES
@@ -1039,7 +1121,8 @@ inline void AddMissedDependencies(UsdStageRefPtr& stage, const std::vector<USDDe
  * The function collects all dependencies 
  * and converts them to Arnold assets.
  */
-bool CollectSceneAssets(const std::string& filename, bool isProcedural, std::vector<AtAsset*>& assets)
+bool CollectSceneAssets(const std::string& filename, const CollectSceneAssetsSettings& settings,
+                        std::vector<AtAsset*>& assets)
 {
     // open the scene file
     UsdStageRefPtr stage = UsdStage::Open(filename);
@@ -1059,12 +1142,27 @@ bool CollectSceneAssets(const std::string& filename, bool isProcedural, std::vec
 
     // if the scene is loaded as a procedural, we need to ignore the render settings
     // only cameras, lights, shapes, shaders and operators are permitted
-    if (isProcedural)
+    if (settings.isProcedural)
     {
         std::vector<USDDependency> filtered;
         std::copy_if(dependencies.begin(), dependencies.end(), std::back_inserter(filtered),
             [](const USDDependency& dep) {
                 return dep.primTypeName != TfToken("RenderSettings");
+            });
+        dependencies = std::move(filtered);
+    }
+
+    // when ignoring unused textures and/or shaders, skip the matching dependencies
+    if (settings.ignoreUnused && (settings.ignoreTextures || settings.ignoreShaders))
+    {
+        std::vector<USDDependency> filtered;
+        std::copy_if(dependencies.begin(), dependencies.end(), std::back_inserter(filtered),
+            [&settings](const USDDependency& dep) {
+                if (settings.ignoreShaders && IsShaderDependency(dep))
+                    return false;
+                if (settings.ignoreTextures && IsImageShaderTextureDependency(dep))
+                    return false;
+                return true;
             });
         dependencies = std::move(filtered);
     }

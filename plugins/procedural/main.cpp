@@ -717,13 +717,24 @@ scene_write
 // static AtArray* SceneGetAssets(const char* filename, const AtParamValueMap* params)
 scene_get_assets
 {
-    bool isProcedural = false;
+    // read settings
+    CollectSceneAssetsSettings settings;
     if (params)
-        AiParamValueMapGetBool(params, AtString("is_procedural"), &isProcedural);
+    {
+        AiParamValueMapGetBool(params, AtString("is_procedural"), &settings.isProcedural);
+        AiParamValueMapGetBool(params, AtString("ignore_unused"), &settings.ignoreUnused);
+        AiParamValueMapGetBool(params, AtString("ignore_textures"), &settings.ignoreTextures);
+        AiParamValueMapGetBool(params, AtString("ignore_shaders"), &settings.ignoreShaders);
+        AiParamValueMapGetBool(params, AtString("ignore_lights"), &settings.ignoreLights);
+        AiParamValueMapGetBool(params, AtString("ignore_imagers"), &settings.ignoreImagers);
+        AiParamValueMapGetBool(params, AtString("ignore_operators"), &settings.ignoreOperators);
+        AiParamValueMapGetBool(params, AtString("ignore_bump"), &settings.ignoreBump);
+        AiParamValueMapGetBool(params, AtString("ignore_displacement"), &settings.ignoreDisplacement);
+    }
 
     // collect assets from the scene
     std::vector<AtAsset*> assets;
-    CollectSceneAssets(filename, isProcedural, assets);
+    CollectSceneAssets(filename, settings, assets);
 
     if (assets.empty())
         return nullptr;
