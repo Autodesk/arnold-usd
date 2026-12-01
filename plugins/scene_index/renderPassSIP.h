@@ -65,6 +65,12 @@ private:
         bool DoesOverrideVis(const SdfPath &primPath, HdSceneIndexPrim const &prim) const;
         bool DoesOverrideCameraVis(const SdfPath &primPath, HdSceneIndexPrim const &prim) const;
         bool DoesPrune(const SdfPath &primPath) const;
+
+        /// Per-instance renderVisibility mask for an instancer prim using implicit instancing.
+        ///
+        /// Entry i is false if instanceLocations[i] is excluded from the renderVisibility collection.
+        /// @return The mask to apply, or an empty array if no override is needed.
+        VtArray<bool> GetRenderVisPerInstance(HdSceneIndexPrim const &prim) const;
     };
 
     // Pull on the scene globals schema for the active render pass,

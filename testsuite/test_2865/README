@@ -1,0 +1,17 @@
+Render pass renderVisibility must work with native instances
+
+The renderVisibility collection of a render pass was applied to the prototype prims of native
+instances, which are not part of the collection. This hid the prototype, and therefore every
+instance of it, so the pass rendered an empty image. The pass rules are now ignored on the
+prototypes and applied per instance on the instancer, using the instancer topology mask.
+
+The pass only includes the instanceable sphere, so only the sphere must be rendered, the box
+must be hidden.
+
+It works only in hydra2 mode with the scene index.
+
+See OpenUSD issue #4122 and HTOA-3434
+
+author: cyril.pichard@autodesk.com
+
+PARAMS: {'scene':'test.usda', 'kick_params': '-sceneload_arg render_pass /Render/Passes/sphere_only'}

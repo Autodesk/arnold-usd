@@ -18,6 +18,8 @@
 #include <pxr/imaging/hd/dataSourceTypeDefs.h>
 #include <pxr/imaging/hd/dependenciesSchema.h>
 #include <pxr/imaging/hd/filteringSceneIndex.h>
+#include <pxr/imaging/hd/instancedBySchema.h>
+#include <pxr/imaging/hd/instancerTopologySchema.h>
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/renderPassSchema.h>
@@ -124,6 +126,54 @@ bool HdArnoldRenderPassSceneIndex::_RenderPassState::DoesPrune(SdfPath const &pr
     return pruneEval && pruneEval->Match(primPath);
 }
 
+// Prototypes are an internal detail of instancing: render pass collections cannot target them.
+// Pass rules are applied per instance on the instancer instead.
+static bool _IsPrototype(HdSceneIndexPrim const &prim)
+{
+    // The instancedBy schema can be present on prims that are not instanced, so
+    // we also need to check that it holds a non-empty list of paths.
+    if (const HdInstancedBySchema instancedBy = HdInstancedBySchema::GetFromParent(prim.dataSource)) {
+        if (const HdPathArrayDataSourceHandle pathsDs = instancedBy.GetPaths()) {
+            return !pathsDs->GetTypedValue(0.0f).empty();
+        }
+    }
+    return false;
+}
+
+VtArray<bool> HdArnoldRenderPassSceneIndex::_RenderPassState::GetRenderVisPerInstance(
+    HdSceneIndexPrim const &prim) const
+{
+    if (!renderVisEval || prim.primType != HdPrimTypeTokens->instancer) {
+        return {};
+    }
+    const HdInstancerTopologySchema topology = HdInstancerTopologySchema::GetFromParent(prim.dataSource);
+    if (!topology) {
+        return {};
+    }
+    const HdPathArrayDataSourceHandle locationsDs = topology.GetInstanceLocations();
+    if (!locationsDs) {
+        return {};
+    }
+    const VtArray<SdfPath> locations = locationsDs->GetTypedValue(0.0f);
+    if (locations.empty()) {
+        return {};
+    }
+    VtArray<bool> existingMask;
+    if (const HdBoolArrayDataSourceHandle maskDs = topology.GetMask()) {
+        existingMask = maskDs->GetTypedValue(0.0f);
+    }
+    // An empty mask means all instances are enabled.
+    VtArray<bool> mask = existingMask.size() == locations.size() ? existingMask : VtArray<bool>(locations.size(), true);
+    bool modified = false;
+    for (size_t i = 0; i < locations.size(); ++i) {
+        if (mask[i] && !renderVisEval->Match(locations[i])) {
+            mask[i] = false;
+            modified = true;
+        }
+    }
+    return modified ? mask : VtArray<bool>();
+}
+
 HdSceneIndexPrim HdArnoldRenderPassSceneIndex::GetPrim(const SdfPath &primPath) const
 {
     // Pruning
@@ -136,6 +186,11 @@ HdSceneIndexPrim HdArnoldRenderPassSceneIndex::GetPrim(const SdfPath &primPath) 
     }
 
     HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(primPath);
+
+    // Do not apply render pass rules to prototype prims.
+    if (_IsPrototype(prim)) {
+        return prim;
+    }
 
     // Temp storage for overriding primvars.
     TfSmallVector<TfToken, 2> primvarNames;
@@ -152,6 +207,22 @@ HdSceneIndexPrim HdArnoldRenderPassSceneIndex::GetPrim(const SdfPath &primPath) 
             HdVisibilitySchema::GetSchemaToken(),
             HdVisibilitySchema::Builder().SetVisibility(HdRetainedTypedSampledDataSource<bool>::New(0)).Build());
         prim.dataSource = HdOverlayContainerDataSource::New(invisDs, prim.dataSource);
+    }
+
+    // Instancer Render Visibility -> HdInstancerTopologySchema mask
+    //
+    // The renderVisibility collection is matched against each instance location
+    // and the instances that are excluded are masked out.
+    //
+    const VtArray<bool> renderVisPerInstance = _activeRenderPass.GetRenderVisPerInstance(prim);
+    if (!renderVisPerInstance.empty()) {
+        prim.dataSource = HdOverlayContainerDataSource::New(
+            HdRetainedContainerDataSource::New(
+                HdInstancerTopologySchema::GetSchemaToken(),
+                HdInstancerTopologySchema::Builder()
+                    .SetMask(HdRetainedTypedSampledDataSource<VtArray<bool>>::New(renderVisPerInstance))
+                    .Build()),
+            prim.dataSource);
     }
 
     // Camera Visibility -> arnold:visibility:camera
@@ -434,8 +505,13 @@ void HdArnoldRenderPassSceneIndex::_UpdateActiveRenderPassState(
             const bool primvarsDidChange =
                 (priorState.DoesOverrideCameraVis(path, prim) != state.DoesOverrideCameraVis(path, prim)) ||
                 (priorState.DoesOverrideMatte(path, prim) != state.DoesOverrideMatte(path, prim));
-            if (primvarsDidChange || visibilityDidChange) {
+            const bool instancerTopologyDidChange =
+                priorState.GetRenderVisPerInstance(prim) != state.GetRenderVisPerInstance(prim);
+            if (primvarsDidChange || visibilityDidChange || instancerTopologyDidChange) {
                 HdDataSourceLocatorSet locators;
+                if (instancerTopologyDidChange) {
+                    locators.insert(HdInstancerTopologySchema::GetDefaultLocator());
+                }
                 if (primvarsDidChange) {
                     locators.insert(HdPrimvarsSchema::GetDefaultLocator());
                 }
