@@ -155,6 +155,7 @@ def schemas_library(env, sources):
         'plug',
         'tf',
         'vt',
+        'work', # UsdGeomBBoxCache's inline destructor
         'sdf',
         'usd',
         'usdGeom',
