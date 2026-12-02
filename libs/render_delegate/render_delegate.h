@@ -1153,6 +1153,8 @@ private:
     HydraArnoldReader *_reader = nullptr;
 
     // Camera values reported through GetRenderStats() (used by husk for EXR headers).
+    // Guards the members below: written by the render pass, read by GetRenderStats() possibly from another thread.
+    mutable std::mutex _statsCameraMutex;
     GfMatrix4d _statsWorldToCamera{1.0};
     GfMatrix4d _statsWorldToNDC{1.0};
     double _statsClipNear = 0.0;

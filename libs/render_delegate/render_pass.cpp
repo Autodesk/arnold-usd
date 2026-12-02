@@ -523,6 +523,46 @@ HdArnoldRenderPass::~HdArnoldRenderPass()
     _ClearRenderBuffers();
 }
 
+void HdArnoldRenderPass::_UpdateStatsCamera(const HdRenderPassStateSharedPtr& renderPassState)
+{
+    // Stats only: reported through GetRenderStats() for the EXR headers written by husk.
+    // The headers follow Houdini's coordinate system convention so tools that read them
+    // (e.g. Houdini's ML gsplat preprocessing) work unchanged: camera space looks down +Z,
+    // whereas Hydra's view matrix looks down -Z, and the z column of worldToNDC is the
+    // camera depth measured from the near plane instead of Hydra's clip-space depth.
+    // TODO: in framing mode projMtx only covers the data window, not the display window, so
+    // world_to_screen is offset (see #2819).
+    const GfMatrix4d projMtx = renderPassState->GetProjectionMatrix();
+    const GfMatrix4d viewMtx = renderPassState->GetWorldToViewMatrix();
+    const auto* camera = reinterpret_cast<const HdArnoldCamera*>(renderPassState->GetCamera());
+
+    double clipNear = 0.0;
+    double clipFar = 0.0;
+    if (camera) {
+        const GfRange1f clipRange = camera->GetClippingRange();
+        clipNear = static_cast<double>(clipRange.GetMin());
+        clipFar = static_cast<double>(clipRange.GetMax());
+    } else if (projMtx[2][3] != 0.0) {
+        // Owned camera, perspective: recover the clipping range from the projection matrix.
+        clipNear = projMtx[3][2] / (projMtx[2][2] - 1.0);
+        clipFar = projMtx[3][2] / (projMtx[2][2] + 1.0);
+    } else if (projMtx[2][2] != 0.0) {
+        // Owned camera, orthographic.
+        clipNear = (projMtx[3][2] + 1.0) / projMtx[2][2];
+        clipFar = (projMtx[3][2] - 1.0) / projMtx[2][2];
+    }
+
+    GfMatrix4d zFlip(1.0);
+    zFlip[2][2] = -1.0;
+    const GfMatrix4d worldToCamera = viewMtx * zFlip;
+    GfMatrix4d worldToNDC = viewMtx * projMtx;
+    for (int row = 0; row < 4; ++row) {
+        worldToNDC[row][2] = worldToCamera[row][2];
+    }
+    worldToNDC[3][2] -= clipNear;
+    _renderDelegate->SetStatsCamera(worldToCamera, worldToNDC, clipNear, clipFar);
+}
+
 void HdArnoldRenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassState, const TfTokenVector& renderTags)
 {
     HdArnoldRenderParam* renderParam = reinterpret_cast<HdArnoldRenderParam*>(_renderDelegate->GetRenderParam());
@@ -554,6 +594,7 @@ void HdArnoldRenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassSt
                 if (renderBuffer)
                     renderBuffer->SetConverged(_isConverged);
             }
+            _UpdateStatsCamera(renderPassState);
             return;
         }
         // We couldn't use the render settings, we fall back to the original code
@@ -605,26 +646,7 @@ void HdArnoldRenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassSt
 
     const auto projMtx = renderPassState->GetProjectionMatrix();
     const auto viewMtx = renderPassState->GetWorldToViewMatrix();
-    {
-        // Stats only: reported through GetRenderStats() for the EXR headers written by husk.
-        // The headers follow Houdini's coordinate system convention so tools that read them
-        // (e.g. Houdini's ML gsplat preprocessing) work unchanged: camera space looks down +Z,
-        // whereas Hydra's view matrix looks down -Z, and the z column of worldToNDC is the
-        // camera depth measured from the near plane instead of Hydra's clip-space depth.
-        const GfRange1f clipRange = camera ? camera->GetClippingRange() : GfRange1f(0.0f, 0.0f);
-        const double clipNear = static_cast<double>(clipRange.GetMin());
-        const double clipFar = static_cast<double>(clipRange.GetMax());
-
-        GfMatrix4d zFlip(1.0);
-        zFlip[2][2] = -1.0;
-        const GfMatrix4d worldToCamera = viewMtx * zFlip;
-        GfMatrix4d worldToNDC = viewMtx * projMtx;
-        for (int row = 0; row < 4; ++row) {
-            worldToNDC[row][2] = worldToCamera[row][2];
-        }
-        worldToNDC[3][2] -= clipNear;
-        _renderDelegate->SetStatsCamera(worldToCamera, worldToNDC, clipNear, clipFar);
-    }
+    _UpdateStatsCamera(renderPassState);
     if (projMtx != _projMtx || viewMtx != _viewMtx) {
         _projMtx = projMtx;
         _viewMtx = viewMtx;
