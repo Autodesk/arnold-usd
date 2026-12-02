@@ -422,6 +422,7 @@ const SupportedRenderSettings& _GetSupportedRenderSettings()
         {str::t_atmosphere, {"Path to the atmosphere node graph.", std::string{}}},
         {str::t_aov_shaders, {"Path to the aov_shaders node graph.", std::string{}}},
         {str::t_imager, {"Path to the imagers node graph.", std::string{}}},
+        {str::t__operator, {"Path to the operator node graph.", std::string{}}},
         {str::t_texture_auto_generate_tx, {"Auto-generate Textures to TX", config.auto_generate_tx}},
 #ifdef SUPPORT_ACCELERATED_VIEWPORT
         {str::t_accelerated_viewport, {"Enable accelerated viewport", config.accelerated_viewport}},
@@ -985,6 +986,8 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
         ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) { _imager = p; });
     } else if (key == str::t_shader_override) {
         ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) { _shader_override = p; });
+    } else if (key == str::t__operator) {
+        ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) { _operator = p; });
     } else if (key == str::t_subdiv_dicing_camera) {
         ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) {
             _subdiv_dicing_camera = p; 
@@ -1296,6 +1299,8 @@ VtValue HdArnoldRenderDelegate::GetRenderSetting(const TfToken& _key) const
         return VtValue(_subdiv_dicing_camera.GetString());
     } else if (key == str::t_shader_override) {
         return VtValue(_shader_override.GetString());
+    } else if (key == str::t__operator) {
+        return VtValue(_operator.GetString());
     }
     const auto* nentry = AiNodeGetNodeEntry(_options);
     const auto* pentry = AiNodeEntryLookUpParameter(nentry, AtString(key.GetText()));
@@ -2690,6 +2695,14 @@ AtNode* HdArnoldRenderDelegate::GetShaderOverride(HdRenderIndex* renderIndex)
     const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _shader_override, this);
     if (nodeGraph)
         return nodeGraph->GetCachedTerminal(str::t_shader_override);
+    return nullptr;
+}
+
+AtNode* HdArnoldRenderDelegate::GetOperator(HdRenderIndex* renderIndex)
+{
+    const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _operator, this);
+    if (nodeGraph)
+        return nodeGraph->GetCachedTerminal(str::t__operator);
     return nullptr;
 }
 
