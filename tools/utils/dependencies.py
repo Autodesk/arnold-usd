@@ -160,6 +160,8 @@ def schemas_library(env, sources):
         'usd',
         'usdGeom',
     ]
+    if env['USD_VERSION_INT'] >= 2411:
+        usd_libs += ['boost','python',]
     return add_plugin_deps(env, sources, usd_libs, False)
 
 def usd_imaging_plugin(env, sources):
