@@ -729,6 +729,10 @@ void HdArnoldInstancer::CreateArnoldInstancer(HdArnoldRenderDelegate* renderDele
         AiNodeResetParameter(instancerNode, str::instance_matrix);
         AiNodeResetParameter(instancerNode, str::node_idxs);
         AiNodeResetParameter(instancerNode, str::instance_visibility);
+        if (AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(instancerNode), str::instance_identity)) {
+            AiNodeResetParameter(instancerNode, str::instance_identity);
+            AiNodeResetParameter(instancerNode, str::identity_name);
+        }
     } else {
         const auto sampleCount = sampleArray.count;
         const auto instanceCount = sampleArray.values.front().size();
@@ -774,6 +778,7 @@ void HdArnoldInstancer::CreateArnoldInstancer(HdArnoldRenderDelegate* renderDele
         AiArrayUnmap(matrixArray);
         AiNodeSetArray(instancerNode, str::instance_matrix, matrixArray);
         AiNodeSetArray(instancerNode, str::node_idxs, nodeIdxsArray);
+        SetInstanceIdentity(instancerNode, instanceIndices);
         SetPrimvars(instancerNode, prototypeId, instanceCount, renderDelegate);
     }
 
@@ -791,6 +796,29 @@ void HdArnoldInstancer::CreateArnoldInstancer(HdArnoldRenderDelegate* renderDele
     AiNodeSetByte(instancerNode, str::visibility, 0);
 }
 
+
+void HdArnoldInstancer::SetInstanceIdentity(AtNode* instancerNode, const VtIntArray& instanceIndices)
+{
+    // A separate arnold instancer is created per prototype and holds only the visible instances
+    // of that prototype, so an instance's position in it changes when other instances are hidden
+    // or change prototype. Give arnold a stable identity instead, for per-object shading
+    // (utility obj, color_jitter obj...): the instance's index in this instancer's instance
+    // arrays (its point index), in a namespace shared by all the arnold instancers of this
+    // instancer. That is also what the usd procedural's single instancer, named after the
+    // point instancer, gives each instance, so both render the same colors. The authored ids
+    // are not used: Hydra 2 doesn't provide them.
+    // Older arnold versions don't have these parameters.
+    if (!AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(instancerNode), str::instance_identity))
+        return;
+    const auto instanceCount = static_cast<uint32_t>(instanceIndices.size());
+    AtArray* identity = AiArrayAllocate(instanceCount, 1, AI_TYPE_UINT);
+    auto* values = static_cast<uint32_t*>(AiArrayMap(identity));
+    for (uint32_t i = 0; i < instanceCount; ++i)
+        values[i] = static_cast<uint32_t>(instanceIndices[i]);
+    AiArrayUnmap(identity);
+    AiNodeSetArray(instancerNode, str::instance_identity, identity);
+    AiNodeSetStr(instancerNode, str::identity_name, AtString(GetId().GetText()));
+}
 
 void HdArnoldInstancer::SetPrimvars(AtNode* node, const SdfPath& prototypeId, size_t totalInstanceCount, HdArnoldRenderDelegate* renderDelegate )
 {

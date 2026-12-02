@@ -76,6 +76,14 @@ public:
     HDARNOLD_API
     void ApplyInstancerVisibilityToArnoldNode(AtNode *node);
 
+    /// Sets the stable identity of each instance on the instancer node (instance_identity and
+    /// identity_name), so per-object shading doesn't depend on the instance's position.
+    ///
+    /// @param instancerNode Pointer to the Arnold instancer node.
+    /// @param instanceIndices Indices of the instances in this instancer's instance arrays.
+    HDARNOLD_API
+    void SetInstanceIdentity(AtNode* instancerNode, const VtIntArray& instanceIndices);
+
     /// Sets the primvars on the instancer node.
     ///
     /// Nested instance parameters are not currently supported. If the instanceCount does not match the number
