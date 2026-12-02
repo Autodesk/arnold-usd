@@ -26,6 +26,7 @@
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usd/variantSets.h>
 #include <pxr/usd/usdRender/settings.h>
+#include <rendersettings_utils.h>
 #include <pxr/usd/usdShade/udimUtils.h>
 #include <pxr/usd/usdUtils/dependencies.h>
 #include <algorithm>
@@ -1114,6 +1115,39 @@ inline void AddMissedDependencies(UsdStageRefPtr& stage, const std::vector<USDDe
         AiMsgDebug("[usd] %d additional dependencies found", numAdditionalDependencies);
 }
 #endif // USE_COMPUTE_ALL_DEPENDENCIES
+
+/**
+ * Reads the Arnold ignore flags (arnold:global:ignore_*) from the render settings prim.
+ */
+ArnoldIgnoreFlags ReadArnoldIgnoreFlags(UsdStageRefPtr stage)
+{
+    ArnoldIgnoreFlags flags;
+    if (!stage)
+        return flags;
+
+    std::string optionsPath = FindRenderSettingsPath(stage);
+    if (optionsPath.empty())
+        return flags;
+    UsdPrim options = stage->GetPrimAtPath(SdfPath(optionsPath));
+    if (!options)
+        return flags;
+
+    auto readFlag = [&options](const char* name, bool& value) {
+        UsdAttribute attr = options.GetAttribute(TfToken(std::string("arnold:global:") + name));
+        bool authored = false;
+        if (attr && attr.Get(&authored))
+            value = authored;
+    };
+
+    readFlag("ignore_textures", flags.ignoreTextures);
+    readFlag("ignore_shaders", flags.ignoreShaders);
+    readFlag("ignore_lights", flags.ignoreLights);
+    readFlag("ignore_imagers", flags.ignoreImagers);
+    readFlag("ignore_operators", flags.ignoreOperators);
+    readFlag("ignore_bump", flags.ignoreBump);
+    readFlag("ignore_displacement", flags.ignoreDisplacement);
+    return flags;
+}
 
 /**
  * Returns all assets found in the given USD scene.

@@ -80,6 +80,10 @@ struct CollectSceneAssetsSettings
 {
     bool isProcedural = false;
     bool ignoreUnused = false;
+};
+
+struct ArnoldIgnoreFlags
+{
     bool ignoreTextures = false;
     bool ignoreShaders = false;
     bool ignoreLights = false;
