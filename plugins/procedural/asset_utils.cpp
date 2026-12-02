@@ -27,6 +27,9 @@
 #include <pxr/usd/usd/variantSets.h>
 #include <pxr/usd/usdRender/settings.h>
 #include <rendersettings_utils.h>
+#include <pxr/usd/usdShade/material.h>
+#include <pxr/usd/usdShade/nodeGraph.h>
+#include <pxr/usd/usdShade/shader.h>
 #include <pxr/usd/usdShade/udimUtils.h>
 #include <pxr/usd/usdUtils/dependencies.h>
 #include <algorithm>
@@ -1024,6 +1027,112 @@ inline bool IsShaderDependency(const USDDependency& dep)
     return IsShaderPrim(dep.layer->GetPrimAtPath(dep.primPath));
 }
 
+/**
+ * Helper class to find the nodes that are only used as bump maps.
+ *
+ * It builds a reverse connection map (source prim -> consumers) of the shading
+ * network on the composed stage. A node is "bump only" if it has consumers, and
+ * every consumer chain ends in a bump map input (Arnold bump2d / bump3d,
+ * MaterialX bump). Normal maps are not considered as bumps.
+ */
+class BumpMapAnalysis
+{
+public:
+    explicit BumpMapAnalysis(const UsdStageRefPtr& stage)
+    {
+        for (const UsdPrim& prim : UsdPrimRange::Stage(stage))
+        {
+            if (!prim)
+                continue;
+            for (const UsdAttribute& attr : prim.GetAttributes())
+            {
+                const std::string& name = attr.GetName().GetString();
+                if (!TfStringStartsWith(name, "inputs:") && !TfStringStartsWith(name, "outputs:"))
+                    continue;
+                SdfPathVector targets;
+                if (!attr.GetConnections(&targets))
+                    continue;
+                for (const SdfPath& target : targets)
+                    m_consumers[target.GetPrimPath()].push_back({prim.GetPath(), attr.GetName()});
+            }
+        }
+        m_stage = stage;
+    }
+
+    /// Returns true if the node is only used as a bump map.
+    bool IsBumpOnly(const SdfPath& path)
+    {
+        auto it = m_state.find(path);
+        if (it != m_state.end())
+        {
+            // a cycle does not add any non-bump usage
+            return it->second != State::NotBump;
+        }
+        m_state[path] = State::InProgress;
+
+        bool bumpOnly = false;
+        auto consumersIt = m_consumers.find(path);
+        if (consumersIt != m_consumers.end() && !consumersIt->second.empty())
+        {
+            bumpOnly = true;
+            for (const auto& consumer : consumersIt->second)
+            {
+                if (!IsBumpConsumer(consumer.first, consumer.second))
+                {
+                    bumpOnly = false;
+                    break;
+                }
+            }
+        }
+        m_state[path] = bumpOnly ? State::BumpOnly : State::NotBump;
+        return bumpOnly;
+    }
+
+private:
+    enum class State { InProgress, BumpOnly, NotBump };
+
+    // Is the given input of the shader a bump map input?
+    static bool IsBumpInput(const std::string& shaderId, const std::string& inputName)
+    {
+        if (shaderId == "arnold:bump2d" || shaderId == "arnold:bump3d")
+            return inputName == "inputs:bump_map";
+        if (TfStringStartsWith(shaderId, "ND_bump_"))
+            return inputName == "inputs:height";
+        return false;
+    }
+
+    // Returns true if connecting to this input of the prim only leads to bump maps.
+    bool IsBumpConsumer(const SdfPath& consumerPath, const TfToken& inputName)
+    {
+        UsdPrim prim = m_stage->GetPrimAtPath(consumerPath);
+        if (!prim)
+            return false;
+
+        // materials and anything else that is not a shading node is a terminal usage
+        if (prim.IsA<UsdShadeMaterial>())
+            return false;
+
+        if (prim.IsA<UsdShadeShader>())
+        {
+            TfToken id;
+            if (UsdShadeShader(prim).GetShaderId(&id) && IsBumpInput(id.GetString(), inputName.GetString()))
+                return true;
+            // chain: the node is bump only if its own consumers are bump maps
+            return IsBumpOnly(consumerPath);
+        }
+
+        // node graphs are pass through
+        if (prim.IsA<UsdShadeNodeGraph>())
+            return IsBumpOnly(consumerPath);
+
+        return false;
+    }
+
+    UsdStageRefPtr m_stage;
+    std::unordered_map<SdfPath, std::vector<std::pair<SdfPath, TfToken>>, SdfPath::Hash> m_consumers;
+    std::unordered_map<SdfPath, State, SdfPath::Hash> m_state;
+};
+
 // Use UsdUtilsComputeAllDependencies and compare the dependencies found by USD
 // This might return more dependencies than needed
 #if USE_COMPUTE_ALL_DEPENDENCIES
@@ -1150,6 +1259,57 @@ ArnoldIgnoreFlags ReadArnoldIgnoreFlags(UsdStageRefPtr stage)
 }
 
 /**
+ * Removes the dependencies that are ignored by the Arnold ignore flags
+ * (ignore_textures, ignore_shaders, ignore_bump) from the list.
+ */
+inline void FilterUnusedDependencies(const UsdStageRefPtr& stage, std::vector<USDDependency>& dependencies)
+{
+    // read ignore flags from render settings
+    ArnoldIgnoreFlags ignoreFlags = ReadArnoldIgnoreFlags(stage);
+
+    // when ignoring textures and/or shaders, skip the matching dependencies
+    if (ignoreFlags.ignoreTextures || ignoreFlags.ignoreShaders)
+    {
+        std::vector<USDDependency> filtered;
+        std::copy_if(dependencies.begin(), dependencies.end(), std::back_inserter(filtered),
+            [&ignoreFlags](const USDDependency& dep) {
+                if (ignoreFlags.ignoreShaders && IsShaderDependency(dep))
+                    return false;
+                if (ignoreFlags.ignoreTextures && IsImageShaderTextureDependency(dep))
+                    return false;
+                return true;
+            });
+        dependencies = std::move(filtered);
+    }
+
+    // when ignoring bump maps, skip the textures that are only connected to bump inputs
+    if (ignoreFlags.ignoreBump)
+    {
+        BumpMapAnalysis bumpAnalysis(stage);
+        UsdPrimMap usdPrimMap;
+        CreateUsdPrimMap(stage, usdPrimMap);
+
+        std::vector<USDDependency> filtered;
+        std::copy_if(dependencies.begin(), dependencies.end(), std::back_inserter(filtered),
+            [&](const USDDependency& dep) {
+                if (!IsImageShaderTextureDependency(dep))
+                    return true;
+                // the texture is skipped only if all the prims it contributes to are bump only
+                std::vector<UsdPrim> usdPrims = FindUsdPrims(dep.layer->GetPrimAtPath(dep.primPath), usdPrimMap);
+                if (usdPrims.empty())
+                    return true;
+                for (const UsdPrim& usdPrim : usdPrims)
+                {
+                    if (!bumpAnalysis.IsBumpOnly(usdPrim.GetPath()))
+                        return true;
+                }
+                return false;
+            });
+        dependencies = std::move(filtered);
+    }
+}
+
+/**
  * Returns all assets found in the given USD scene.
  * 
  * The function collects all dependencies 
@@ -1187,20 +1347,9 @@ bool CollectSceneAssets(const std::string& filename, const CollectSceneAssetsSet
         dependencies = std::move(filtered);
     }
 
-    // when ignoring unused textures and/or shaders, skip the matching dependencies
-    if (settings.ignoreUnused && (settings.ignoreTextures || settings.ignoreShaders))
-    {
-        std::vector<USDDependency> filtered;
-        std::copy_if(dependencies.begin(), dependencies.end(), std::back_inserter(filtered),
-            [&settings](const USDDependency& dep) {
-                if (settings.ignoreShaders && IsShaderDependency(dep))
-                    return false;
-                if (settings.ignoreTextures && IsImageShaderTextureDependency(dep))
-                    return false;
-                return true;
-            });
-        dependencies = std::move(filtered);
-    }
+    // skip the dependencies that are not used, according to the ignore flags
+    if (settings.ignoreUnused)
+        FilterUnusedDependencies(stage, dependencies);
 
     // log dependencies
     for (const USDDependency& dep : dependencies)
