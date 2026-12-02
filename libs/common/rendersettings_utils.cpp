@@ -455,16 +455,51 @@ void ComputeMotionRange(UsdStageRefPtr _stage, const UsdPrim &options,  TimeSett
     }
 }
 
-void ChooseRenderSettings(UsdStageRefPtr _stage, std::string &_renderSettings, TimeSettings &_time, UsdPrim *rootPrimPtr) {
+// Returns true if the primitive at the given path can hold the render settings
+static bool IsRenderSettingsPath(const UsdStageRefPtr &stage, const std::string &path) {
+    UsdPrim options = stage->GetPrimAtPath(SdfPath(path));
+    return options && (options.GetTypeName() == str::t_ArnoldOptions || options.IsA<UsdRenderSettings>());
+    // TODO We should be able to compute the motion range after
+    //ComputeMotionRange(_stage, options, _time);
+}
 
-    if (!_stage) return;
+// Searches the stage for a render settings primitive
+static std::string SearchRenderSettingsPath(const UsdStageRefPtr &stage) {
+    // By convention, the RenderSettings primitive should be under the "Render" scope.
+    // We'll first try to find it under this primitive if it exists.
+    UsdPrim renderPrim = stage->GetPrimAtPath(SdfPath("/Render"));
+    if (renderPrim) {
+        UsdPrimRange range = UsdPrimRange(renderPrim);
+        for (auto iter = range.begin(); iter != range.end(); ++iter) {
+            const UsdPrim &prim(*iter);
+            if (prim.IsA<UsdRenderSettings>()) {
+                return prim.GetPath().GetString();
+                //ComputeMotionRange(_stage, prim, _time);
+            }
+        }
+    } else {
+        // less efficient use case, we didn't find any options so far so we're going to 
+        // traverse the whole stage, and stop at the first RenderSettings / ArnoldOptions primitive we find
+        UsdPrimRange range = stage->Traverse();
+        for (auto iter = range.begin(); iter != range.end(); ++iter) {
+            const UsdPrim &prim(*iter);
+            if (prim.IsA<UsdRenderSettings>() || prim.GetTypeName() == str::t_ArnoldOptions) {
+                return prim.GetPath().GetString();
+                //ComputeMotionRange(_stage, prim, _time);
+            }
+        }
+    }
+    return std::string();
+}
 
-    // Simplest use case : the render settings name has been explicitely set.
-    std::string optionsName = _renderSettings;
-    
-    // If not, we'll first search for a metadata called renderSettingsPrimPath on the stage
+std::string FindRenderSettingsPath(UsdStageRefPtr _stage, bool searchStage) {
+
+    if (!_stage) return std::string();
+
+    // We'll first search for a metadata called renderSettingsPrimPath on the stage
     // https://graphics.pixar.com/usd/release/api/usd_render_page_front.html
-    if (optionsName.empty() && _stage->HasMetadata(UsdRenderTokens->renderSettingsPrimPath)) {
+    std::string optionsName;
+    if (_stage->HasMetadata(UsdRenderTokens->renderSettingsPrimPath)) {
         VtValue renderSettingsPrimPath;
         _stage->GetMetadata(UsdRenderTokens->renderSettingsPrimPath, &renderSettingsPrimPath);
         optionsName = VtValueGetString(renderSettingsPrimPath);
@@ -475,42 +510,33 @@ void ChooseRenderSettings(UsdStageRefPtr _stage, std::string &_renderSettings, T
     if (optionsName.empty())
         optionsName = "/options";
 
-    UsdPrim options = _stage->GetPrimAtPath(SdfPath(optionsName));        
-    if (options && (options.GetTypeName() == str::t_ArnoldOptions || options.IsA<UsdRenderSettings>())) {
-        _renderSettings = optionsName;
-        // TODO We should be able to compute the motion range after
-        //ComputeMotionRange(_stage, options, _time);
+    if (IsRenderSettingsPath(_stage, optionsName))
+        return optionsName;
+
+    return searchStage ? SearchRenderSettingsPath(_stage) : std::string();
+}
+
+void ChooseRenderSettings(UsdStageRefPtr _stage, std::string &_renderSettings, TimeSettings &_time, UsdPrim *rootPrimPtr) {
+
+    if (!_stage) return;
+
+    // The search in the stage is skipped when a root primitive is provided.
+    const bool searchStage = (rootPrimPtr == nullptr);
+    std::string found;
+    if (!_renderSettings.empty()) {
+        // Simplest use case : the render settings name has been explicitely set.
+        // If it's not a valid render settings primitive, we only search the stage.
+        if (IsRenderSettingsPath(_stage, _renderSettings))
+            return;
+        if (searchStage)
+            found = SearchRenderSettingsPath(_stage);
     } else {
-        if (rootPrimPtr == nullptr) {
-            // By convention, the RenderSettings primitive should be under the "Render" scope.
-            // We'll first try to find it under this primitive if it exists.
-            UsdPrim renderPrim = _stage->GetPrimAtPath(SdfPath("/Render"));
-            if (renderPrim) {
-                UsdPrimRange range = UsdPrimRange(renderPrim);
-                for (auto iter = range.begin(); iter != range.end(); ++iter) {
-                    const UsdPrim &prim(*iter);
-                    if (prim.IsA<UsdRenderSettings>()) {
-                        _renderSettings = prim.GetPath().GetString();
-                        //ComputeMotionRange(_stage, prim, _time);
-                        break;
-                    }
-                }
-            } else {
-                // less efficient use case, we didn't find any options so far so we're going to 
-                // traverse the whole stage, and stop at the first RenderSettings / ArnoldOptions primitive we find
-                UsdPrimRange range = _stage->Traverse();
-                for (auto iter = range.begin(); iter != range.end(); ++iter) {
-                    const UsdPrim &prim(*iter);
-                    if (prim.IsA<UsdRenderSettings>() || prim.GetTypeName() == str::t_ArnoldOptions) {
-                        _renderSettings = prim.GetPath().GetString();
-                        //ComputeMotionRange(_stage, prim, _time);
-                        break;
-                    }
-                }
-            }
-        }
+        found = FindRenderSettingsPath(_stage, searchStage);
     }
 
+    // If nothing is found, the render settings name is left untouched.
+    if (!found.empty())
+        _renderSettings = found;
 }
 
 void SetArnoldDefaultOptions(AtUniverse *universe)

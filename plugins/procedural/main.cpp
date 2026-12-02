@@ -723,13 +723,6 @@ scene_get_assets
     {
         AiParamValueMapGetBool(params, AtString("is_procedural"), &settings.isProcedural);
         AiParamValueMapGetBool(params, AtString("ignore_unused"), &settings.ignoreUnused);
-        AiParamValueMapGetBool(params, AtString("ignore_textures"), &settings.ignoreTextures);
-        AiParamValueMapGetBool(params, AtString("ignore_shaders"), &settings.ignoreShaders);
-        AiParamValueMapGetBool(params, AtString("ignore_lights"), &settings.ignoreLights);
-        AiParamValueMapGetBool(params, AtString("ignore_imagers"), &settings.ignoreImagers);
-        AiParamValueMapGetBool(params, AtString("ignore_operators"), &settings.ignoreOperators);
-        AiParamValueMapGetBool(params, AtString("ignore_bump"), &settings.ignoreBump);
-        AiParamValueMapGetBool(params, AtString("ignore_displacement"), &settings.ignoreDisplacement);
     }
 
     // collect assets from the scene
