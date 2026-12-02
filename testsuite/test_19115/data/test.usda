@@ -1,0 +1,130 @@
+#usda 1.0
+(
+    defaultPrim = "Mat"
+)
+
+# the shapes keep the shading networks alive, they are bound to the materials
+def Sphere "sphere" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </Mat>
+}
+
+def Cube "cube" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </Mat2>
+    double3 xformOp:translate = (3, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+# the second material uses the surface2 shader of the first one
+def Material "Mat2"
+{
+    token outputs:arnold:surface.connect = </Mat/surface2.outputs:out>
+}
+
+def Material "Mat"
+{
+    token outputs:arnold:surface.connect = </Mat/surface.outputs:out>
+
+    def Shader "surface"
+    {
+        uniform token info:id = "arnold:standard_surface"
+        color3f inputs:base_color.connect = </Mat/tex_base.outputs:rgb>
+        vector3f inputs:normal.connect = </Mat/bump2d_a.outputs:out>
+        vector3f inputs:coat_normal.connect = </Mat/bump2d_c.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "surface2"
+    {
+        uniform token info:id = "arnold:standard_surface"
+        color3f inputs:base_color.connect = </Mat/tex_shared.outputs:rgb>
+        vector3f inputs:normal.connect = </Mat/bump3d_b.outputs:out>
+        vector3f inputs:coat_normal.connect = </Mat/normal_map.outputs:out>
+        color3f inputs:specular_color.connect = </Mat/tex_lone.outputs:rgb>
+        color3f outputs:out
+    }
+
+    # only used as a bump map
+    def Shader "tex_bump_only"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @bump_only.png@
+        float outputs:r
+    }
+    def Shader "bump2d_a"
+    {
+        uniform token info:id = "arnold:bump2d"
+        float inputs:bump_map.connect = </Mat/tex_bump_only.outputs:r>
+        vector3f outputs:out
+    }
+
+    # used as a bump map and as a base color
+    def Shader "tex_shared"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @shared.png@
+        float outputs:r
+        color3f outputs:rgb
+    }
+    def Shader "bump3d_b"
+    {
+        uniform token info:id = "arnold:bump3d"
+        float inputs:bump_map.connect = </Mat/tex_shared.outputs:r>
+        vector3f outputs:out
+    }
+
+    # reaches a bump map through a chain
+    def Shader "tex_chain"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @chain.png@
+        color3f outputs:rgb
+    }
+    def Shader "cc"
+    {
+        uniform token info:id = "arnold:color_correct"
+        color3f inputs:input.connect = </Mat/tex_chain.outputs:rgb>
+        float outputs:r
+    }
+    def Shader "bump2d_c"
+    {
+        uniform token info:id = "arnold:bump2d"
+        float inputs:bump_map.connect = </Mat/cc.outputs:r>
+        vector3f outputs:out
+    }
+
+    # a normal map is not a bump
+    def Shader "tex_normal"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @normal.png@
+        color3f outputs:rgb
+    }
+    def Shader "normal_map"
+    {
+        uniform token info:id = "arnold:normal_map"
+        color3f inputs:input.connect = </Mat/tex_normal.outputs:rgb>
+        vector3f outputs:out
+    }
+
+    # base color only
+    def Shader "tex_base"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @base.png@
+        color3f outputs:rgb
+    }
+
+    # only used as a specular color
+    def Shader "tex_lone"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @lone.png@
+        color3f outputs:rgb
+    }
+}

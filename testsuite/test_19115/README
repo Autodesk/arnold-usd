@@ -1,0 +1,15 @@
+scene_get_assets skips the textures that are only used as bump maps with ignore_unused and ignore_bump
+
+The assets of a scene are queried with AiSceneGetAssetIterator and the ignore_unused parameter. The ignore flags are
+read from the arnold:global:ignore_* attributes of the RenderSettings prim of the scene: ignore_bump.usda and ignore_textures.usda
+sublayer test.usda and author ignore_bump and ignore_textures. The scene has six arnold image textures: one connected
+only to a bump2d, one shared by a bump3d and a base color, one reaching a bump2d through a color_correct, one connected
+only to a normal_map, one connected to a base color and one connected to a specular color. The shaders are bound to shapes,
+so they are not orphan nodes. With ignore_unused and ignore_bump,
+only the textures that are exclusively used as bump maps (directly or through a chain) are skipped. A normal map is not
+a bump. Without ignore_unused nothing is skipped, and with ignore_unused and ignore_textures all the image textures are
+skipped.
+
+author: peter.horvath@autodesk.com
+
+PARAMS: {}
