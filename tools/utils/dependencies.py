@@ -160,7 +160,8 @@ def schemas_library(env, sources):
         'usd',
         'usdGeom',
     ]
-    if env['USD_VERSION_INT'] >= 2411:
+    # USD headers reference pxr_boost::python from 24.11, when USD is built with python
+    if env['USD_VERSION_INT'] >= 2411 and env['USD_HAS_PYTHON_SUPPORT']:
         usd_libs += ['boost','python',]
     return add_plugin_deps(env, sources, usd_libs, False)
 
