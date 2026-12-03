@@ -1,0 +1,122 @@
+#usda 1.0
+(
+    endTimeCode = 1
+    framesPerSecond = 24
+    metersPerUnit = 1
+    startTimeCode = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def Xform "box"
+{
+    def Cube "geo" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </materials/mat>
+        double3 xformOp:translate = (-2, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+def Xform "World"
+{
+    def PointInstancer "PI"
+    {
+        point3f[] positions = [(1, -1.5, 0), (2, 0, 0), (1, 1.5, 0)]
+        int[] protoIndices = [0, 0, 0]
+        rel prototypes = </World/PI/Prototypes/tree>
+
+        def Scope "Prototypes"
+        {
+            def Sphere "tree" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                double radius = 0.6
+                rel material:binding = </materials/mat>
+            }
+        }
+    }
+}
+
+def Scope "cameras"
+{
+    def Camera "camera1"
+    {
+        float focalLength = 30
+        double3 xformOp:translate = (0, 0, 9)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+def Scope "materials"
+{
+    def Material "mat"
+    {
+        token outputs:surface.connect = </materials/mat/surface.outputs:surface>
+
+        def Shader "surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.8, 0.3, 0.1)
+            color3f inputs:emissiveColor = (0.3, 0.1, 0.03)
+            token outputs:surface
+        }
+    }
+}
+
+def DomeLight "dome"
+{
+    float inputs:intensity = 1
+    color3f inputs:color = (1, 1, 1)
+}
+
+def Scope "Render"
+{
+    def Scope "Products"
+    {
+        def Scope "Vars"
+        {
+            def RenderVar "RGBA"
+            {
+                token dataType = "color4f"
+                custom token driver:parameters:aov:format = "color4f"
+                custom string driver:parameters:aov:name = "RGBA"
+                string sourceName = "RGBA"
+                token sourceType = "raw"
+            }
+        }
+
+        def RenderProduct "renderproduct"
+        {
+            custom string arnold:driver = "driver_tiff"
+            rel orderedVars = </Render/Products/Vars/RGBA>
+            token productName = "render.tif"
+            token productType = "raster"
+            int2 resolution = (160, 120)
+        }
+    }
+
+    def RenderSettings "rendersettings"
+    {
+        custom int arnold:global:AA_seed = 1
+        rel camera = </cameras/camera1>
+        token[] includedPurposes = ["default"]
+        rel products = </Render/Products/renderproduct>
+        int2 resolution = (160, 120)
+    }
+
+    def Scope "Passes"
+    {
+        # Only the box is rendered, the point instances are hidden.
+        def RenderPass "box_only"
+        {
+            rel collection:renderVisibility:includes = </box>
+            uniform bool collection:renderVisibility:includeRoot = 0
+        }
+
+
+    }
+}
