@@ -38,6 +38,7 @@ struct USDDependency
     SdfPath primPath;          // prim that introduced the dependency
     TfToken primTypeName;      // prim type name
     SdfPath attribute;         // prim attribute that introduced the dependency
+    bool isTexture = false;    // an image file opened as a texture by a shader that is not an image node (OSL)
 
     USDDependency() = default;
     USDDependency(Type p_type,
@@ -76,12 +77,6 @@ struct USDDependency
  */
 std::vector<USDDependency> CollectDependencies(UsdStageRefPtr stage);
 
-struct CollectSceneAssetsSettings
-{
-    bool isProcedural = false;
-    bool ignoreUnused = false;
-};
-
 struct ArnoldIgnoreFlags
 {
     bool ignoreTextures = false;
@@ -91,6 +86,15 @@ struct ArnoldIgnoreFlags
     bool ignoreOperators = false;
     bool ignoreBump = false;
     bool ignoreDisplacement = false;
+};
+
+struct CollectSceneAssetsSettings
+{
+    bool isProcedural = false;
+    bool ignoreUnused = false;
+    // The ignore flags of the main scene, used if the scene is loaded as a procedural.
+    // Otherwise the flags are read from the render settings of the scene.
+    ArnoldIgnoreFlags ignoreFlags;
 };
 
 /**

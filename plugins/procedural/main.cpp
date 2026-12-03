@@ -723,6 +723,19 @@ scene_get_assets
     {
         AiParamValueMapGetBool(params, AtString("is_procedural"), &settings.isProcedural);
         AiParamValueMapGetBool(params, AtString("ignore_unused"), &settings.ignoreUnused);
+
+        // A procedural gets the ignore flags of the main scene as parameters,
+        // otherwise the flags are read from the render settings of the scene.
+        if (settings.isProcedural)
+        {
+            AiParamValueMapGetBool(params, AtString("ignore_textures"), &settings.ignoreFlags.ignoreTextures);
+            AiParamValueMapGetBool(params, AtString("ignore_shaders"), &settings.ignoreFlags.ignoreShaders);
+            AiParamValueMapGetBool(params, AtString("ignore_lights"), &settings.ignoreFlags.ignoreLights);
+            AiParamValueMapGetBool(params, AtString("ignore_imagers"), &settings.ignoreFlags.ignoreImagers);
+            AiParamValueMapGetBool(params, AtString("ignore_operators"), &settings.ignoreFlags.ignoreOperators);
+            AiParamValueMapGetBool(params, AtString("ignore_bump"), &settings.ignoreFlags.ignoreBump);
+            AiParamValueMapGetBool(params, AtString("ignore_displacement"), &settings.ignoreFlags.ignoreDisplacement);
+        }
     }
 
     // collect assets from the scene
