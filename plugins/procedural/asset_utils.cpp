@@ -473,24 +473,27 @@ inline VariantSelectionMap GetVariantSelection(const SdfPrimSpecHandle& prim, De
 
         std::unordered_set<std::string>& selectedVariants = selectionMap[setName];
 
-        // First read selection from the prim spec
-        {
-            const auto it = specSelections.find(setName);
-            if (it != specSelections.end())
-            {
-                const std::string& selected = it->second;
-                if (!selected.empty())
-                    selectedVariants.insert(selected);
-            }
-        }
-
-        // Then read selection from the composed usd prims
+        // Read the selection from the composed usd prims. It is the one that counts,
+        // because a stronger layer can override the selection authored in the prim spec.
         for (const UsdPrim usdPrim : usdPrims)
         {
             UsdVariantSet usdVset = usdPrim.GetVariantSet(setName);
             if (usdVset)
             {
                 std::string selected = usdVset.GetVariantSelection();
+                if (!selected.empty())
+                    selectedVariants.insert(selected);
+            }
+        }
+
+        // If the prim spec does not contribute to any composed prim,
+        // then fall back to the selection authored in the prim spec
+        if (usdPrims.empty())
+        {
+            const auto it = specSelections.find(setName);
+            if (it != specSelections.end())
+            {
+                const std::string& selected = it->second;
                 if (!selected.empty())
                     selectedVariants.insert(selected);
             }

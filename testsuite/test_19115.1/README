@@ -1,0 +1,15 @@
+scene_get_assets returns only the assets of the selected variants
+
+The assets of a scene are queried with AiSceneGetAssetIterator. The usd scene format scans only the variants that are
+selected, the selection being the one of the composed prims, so the assets that exist only in the other variants are not
+returned.
+
+The scene has a material bound to a sphere, with a texture that depends on the "look" variant set (red or blue), and a
+texture that is not in a variant. It also has an orphan material that is not bound to any shape, with the same variants.
+test.usda selects the red variants. override.usda sublayers test.usda and selects the blue variant of the material in a
+stronger layer. With ignore_unused the textures of the orphan material are skipped as well, which checks that the
+dependencies authored in variants are mapped to the composed prims.
+
+author: peter.horvath@autodesk.com
+
+PARAMS: {}
