@@ -18,6 +18,8 @@ add_library(${BUNDLE_NAME} SHARED) # or usdbundle_proc
 set_target_properties(${BUNDLE_NAME} PROPERTIES PREFIX "")
 target_sources(${BUNDLE_NAME} PRIVATE
 	${CMAKE_CURRENT_LIST_DIR}/../render_delegate/renderer_plugin.cpp
+	# Keeps the bundle loaded once Arnold loaded it as a plugin, called by its node_loader (#2857)
+	${CMAKE_CURRENT_LIST_DIR}/pin_bundle.cpp
 )
 
 # The procedural half of the bundle. USD_PROCEDURAL_NAME, ARNOLD_HAS_SCENE_FORMAT_API and
@@ -37,6 +39,9 @@ if (ENABLE_PROCEDURAL_IN_BUNDLE)
 	if (${BUILD_PROC_SCENE_FORMAT})
 		target_compile_definitions(${BUNDLE_NAME} PRIVATE ARNOLD_HAS_SCENE_FORMAT_API)
 	endif()
+else()
+	# A node_loader that installs no node, so that Arnold doesn't unload the bundle right after loading it (#2857)
+	target_sources(${BUNDLE_NAME} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/bundle_loader.cpp)
 endif()
 
 

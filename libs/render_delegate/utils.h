@@ -529,6 +529,15 @@ HDARNOLD_API
 void HdArnoldSetInstancePrimvar(
     AtNode* node, const TfToken& name, const TfToken& role, const VtIntArray& indices, 
     const VtValue& value, HdArnoldRenderDelegate* renderDelegate);
+/// Returns the mesh light parameter set by a primvar of a mesh with a mesh light (primvars:arnold:light).
+///
+/// The parameter is X for arnold:light:X, and for arnold:X when X is a parameter of the mesh_light
+/// node (except matrix). The other primvars apply to the mesh.
+///
+/// @param primvarName Name of the primvar, without the primvars: prefix.
+/// @return The name of the mesh_light parameter, or an empty token.
+HDARNOLD_API
+TfToken HdArnoldGetMeshLightParameter(const TfToken& primvarName);
 /// Sets positions attribute on an Arnold shape from a VtVec3fArray primvar.
 ///
 /// If velocities or accelerations are non-zero, the shutter range is non-instantaneous and the scene delegate only
