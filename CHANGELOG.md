@@ -9,6 +9,7 @@
 - [usd#2779](https://github.com/Autodesk/arnold-usd/issues/2779) - Add turntable --show-dome option to make the dome light visible to the camera
 - [usd#2796](https://github.com/Autodesk/arnold-usd/issues/2796) - Update the usd procedural incrementally when the frame changes in interactive sessions, instead of reloading it
 - [usd#2799](https://github.com/Autodesk/arnold-usd/issues/2799) - Support UsdLux `light:filters` on lights and mesh lights in the hydra render delegate and the usd procedural
+- [usd#2866](https://github.com/Autodesk/arnold-usd/issues/2866) - Support camera transform render settings
 
 ### Bug fixes
 
@@ -29,6 +30,8 @@
 - [usd#2860](https://github.com/Autodesk/arnold-usd/issues/2860) - Fix the `primvars:arnold:*` attributes of cameras being ignored by the render delegate with Hydra 2 when the scene index producer only provides them in the primvars container of the camera prim, as MayaHydra does (e.g. the camera exposure in Maya)
 - [usd#2863](https://github.com/Autodesk/arnold-usd/issues/2863) - Fix the motion blur of lights in the hydra render delegate: their transform is now sampled over the shutter interval like the other primitives, so a light moving with the camera is no longer blurred, and a moving light is blurred
 - [usd#2873](https://github.com/Autodesk/arnold-usd/pull/2873) - Fix the link of the usdArnold schema library with a shared, non-monolithic USD, which missed the USD `work` library, and from USD 24.11 the `boost` and `python` libraries. Stop the schema build when usdGenSchema fails
+- [usd#2871](https://github.com/Autodesk/arnold-usd/pull/2871) - Fix the render pass `renderVisibility` collection hiding everything with native instances (OpenUSD#4122): the pass rules are no longer applied to the native instance prototypes, and are applied per instance on the instancer instead
+- [usd#2193](https://github.com/Autodesk/arnold-usd/issues/2193) - Fix the instances of mesh lights authored with `primvars:arnold:light` (as written by Solaris) in the hydra render delegate: only the mesh was instanced, its light was emitting once from the prototype. The instances of mesh lights authored with `primvars:arnold:light` or the MeshLightAPI are also supported in nested point instancers. The per-instance light primvars of the point instancers (e.g. `primvars:arnold:light:color` or `primvars:arnold:light:intensity`) override the light parameters of each instance. The per-instance primvars of the mesh, e.g. user data read by a shader linked to the light color, don't apply to the light emission yet
 
 
 ## [7.5.4.1] (Unreleased)
