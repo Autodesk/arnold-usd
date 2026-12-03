@@ -1,0 +1,21 @@
+Interactive USD edits of arnold light groups on the prototype of native instances with per-instance UsdLux light linking, with the usd procedural cache_id and with the render delegate
+
+see #2853
+
+Three native instances of a grey sphere are each linked with UsdLux to a different light: red on the left, green in the
+center, blue on the right, so the instancer gets per-instance light groups. An arnold light group
+(primvars:arnold:use_light_group / primvars:arnold:light_group, holding arnold node names) is added to the prototype,
+taking precedence over the per-instance links, and edited. The UsdLux collections are edited, which the arnold light
+group ignores, and its primvars are removed, so the per-instance links apply again. An arnold shadow group is then
+added to the prototype and removed, the per-instance light links still applying. The stage is re-rendered after each
+edit.
+The scenario runs with the "usd" procedural reading the stage through its cache_id in an interactive render session,
+and with the HdArnoldRendererPlugin render delegate driven like a Hydra host, see
+testsuite/common/interactive_usd_test.h. Each render is checked in test.cpp, and the procedural render of step 2
+(the arnold light group with the green light) is compared against the reference image. The legacy reader isn't run,
+it doesn't update native instances when their prototype changes (as in test_2343.5), test_2853 covers it. The "usd"
+pass then compares the render of the render delegate, which has its own reference image (ref/reference.usd.tif).
+
+author: cyril.pichard
+
+PARAMS: {'program_env': 'interactive_usd'}

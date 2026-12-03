@@ -358,7 +358,9 @@ public:
     ///
     /// Each instance gets the lights of the rprim categories combined with its own instance
     /// categories, through the instance_light_group / instance_shadow_group parameters. The
-    /// parameters are removed if @p instanceCategories is empty or there is no light linking.
+    /// parameters are removed if @p instanceCategories is empty or there is no light linking,
+    /// and for a group enabled by the arnold primvars of the rprim (arnold:use_light_group or
+    /// arnold:use_shadow_group), which takes precedence over the UsdLux light linking.
     ///
     /// @param delegate scene delegate.
     /// @param instancerNode Pointer to the leaf Arnold instancer instancing the rprim.

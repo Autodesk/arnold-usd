@@ -760,7 +760,8 @@ void HdArnoldMesh::Sync(
     // it would have no consumer - while holding AtNode pointers that dangle if the
     // coordinate system is removed without this rprim being re-synced.
 
-    SyncShape(*dirtyBits, sceneDelegate, param, transformDirtied);
+    // The light linking of an instanced mesh is applied by its instances, ApplyLightLinking above skips it.
+    SyncShape(*dirtyBits, sceneDelegate, param, transformDirtied, dirtyLightGroups);
     
     *dirtyBits = HdChangeTracker::Clean;
 }

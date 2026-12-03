@@ -1971,12 +1971,18 @@ namespace {
 // primvars:arnold:use_light_group and primvars:arnold:light_group holding arnold node names, as C4DtoA
 // does. It then takes precedence over the UsdLux light linking (#2835). Returns true if the rprim enables it,
 // in which case its group is set again, to resolve the node names against the current lights.
+// Returns true if the rprim enables its light (or shadow) group with the arnold primvar useGroup.
+bool _HasArnoldGroupPrimvar(HdSceneDelegate* sceneDelegate, const SdfPath& id, const TfToken& useGroup)
+{
+    const VtValue useValue = sceneDelegate->Get(id, useGroup);
+    return !useValue.IsEmpty() && VtValueGetBool(useValue);
+}
+
 bool _ApplyArnoldGroupPrimvar(
     HdSceneDelegate* sceneDelegate, const SdfPath& id, AtNode* node, const TfToken& useGroup, const TfToken& group,
     const AtString& useGroupParam, const AtString& groupParam, HdArnoldRenderDelegate* renderDelegate)
 {
-    const VtValue useValue = sceneDelegate->Get(id, useGroup);
-    if (useValue.IsEmpty() || !VtValueGetBool(useValue))
+    if (!_HasArnoldGroupPrimvar(sceneDelegate, id, useGroup))
         return false;
     AiNodeSetBool(node, useGroupParam, true);
     const VtValue groupValue = sceneDelegate->Get(id, group);
@@ -2071,11 +2077,19 @@ void HdArnoldRenderDelegate::ApplyInstanceLightLinking(
         resetUserParam(instancerNode, valueIdxsParam);
     };
 
+    // The groups authored by the arnold primvars of the prototype, already set on the shape by ApplyLightLinking,
+    // take precedence over the UsdLux light linking (#2835). They are constant, so they apply to all the instances,
+    // and the per-instance groups, which would override them, are removed (#2853).
+    const bool keepLightGroup =
+        !groups.empty() && _HasArnoldGroupPrimvar(sceneDelegate, id, _tokens->arnoldUseLightGroup);
+    const bool keepShadowGroup =
+        !groups.empty() && _HasArnoldGroupPrimvar(sceneDelegate, id, _tokens->arnoldUseShadowGroup);
+
     std::lock_guard<std::mutex> guard(_lightLinkingMutex);
-    const auto lightEmpty =
-        groups.empty() || _lightLinks.empty() || (_lightLinks.size() == 1 && _lightLinks.count(TfToken{}) == 1);
-    const auto shadowEmpty =
-        groups.empty() || _shadowLinks.empty() || (_shadowLinks.size() == 1 && _shadowLinks.count(TfToken{}) == 1);
+    const auto lightEmpty = groups.empty() || keepLightGroup || _lightLinks.empty() ||
+                            (_lightLinks.size() == 1 && _lightLinks.count(TfToken{}) == 1);
+    const auto shadowEmpty = groups.empty() || keepShadowGroup || _shadowLinks.empty() ||
+                             (_shadowLinks.size() == 1 && _shadowLinks.count(TfToken{}) == 1);
     if (lightEmpty) {
         resetGroups(str::instance_light_group, str::instance_use_light_group, str::instanceidxs_light_group,
                     str::valueidxs_light_group, str::arraycategory_light_group);
