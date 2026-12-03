@@ -29,6 +29,21 @@ def Material "Mat2"
 def Material "Mat"
 {
     token outputs:arnold:surface.connect = </Mat/surface.outputs:out>
+    token outputs:arnold:displacement.connect = </Mat/disp.outputs:out>
+
+    # only used as the displacement
+    def Shader "tex_disp"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @disp.png@
+        float outputs:r
+    }
+    def Shader "disp"
+    {
+        uniform token info:id = "arnold:range"
+        float inputs:input.connect = </Mat/tex_disp.outputs:r>
+        float outputs:out
+    }
 
     def Shader "surface"
     {
@@ -46,6 +61,22 @@ def Material "Mat"
         vector3f inputs:normal.connect = </Mat/bump3d_b.outputs:out>
         vector3f inputs:coat_normal.connect = </Mat/normal_map.outputs:out>
         color3f inputs:specular_color.connect = </Mat/tex_lone.outputs:rgb>
+        color3f inputs:emission_color.connect = </Mat/osl_tex.outputs:out>
+        color3f outputs:out
+    }
+
+    # an osl shader opening an image file: it is a texture for ignore_textures
+    def Shader "osl_tex"
+    {
+        uniform token info:id = "arnold:osl"
+        string inputs:code = """shader osl_tex(
+    string filename = "" [[ string widget = "filename" ]],
+    output color out = 0)
+{
+    out = color(1, 0, 0);
+}
+"""
+        string inputs:filename = "osl.png"
         color3f outputs:out
     }
 
@@ -125,6 +156,32 @@ def Material "Mat"
     {
         uniform token info:id = "arnold:image"
         asset inputs:filename = @lone.png@
+        color3f outputs:rgb
+    }
+}
+
+# a dome light with a texture, ignored by ignore_lights
+def DomeLight "dome"
+{
+    asset inputs:texture:file = @dome.png@
+}
+
+# an orphan material: it is not bound to any shape, so it is unused
+def Material "Orphan"
+{
+    token outputs:arnold:surface.connect = </Orphan/surface.outputs:out>
+
+    def Shader "surface"
+    {
+        uniform token info:id = "arnold:standard_surface"
+        color3f inputs:base_color.connect = </Orphan/tex_orphan.outputs:rgb>
+        color3f outputs:out
+    }
+
+    def Shader "tex_orphan"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @orphan.png@
         color3f outputs:rgb
     }
 }

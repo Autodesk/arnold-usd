@@ -1,0 +1,12 @@
+#usda 1.0
+(
+    subLayers = [@./test.usda@]
+)
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        custom bool arnold:global:ignore_lights = 1
+    }
+}

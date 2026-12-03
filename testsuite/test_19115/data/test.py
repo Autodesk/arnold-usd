@@ -7,9 +7,11 @@ from arnold import *
 # Tests the ignore_unused parameter of the scene_get_assets method of the usd scene format,
 # combined with the arnold:global:ignore_bump and arnold:global:ignore_textures flags authored
 # in the RenderSettings prim of the scene. See test.usda for the textures of the scene.
-# ignore_bump.usda and ignore_textures.usda add a RenderSettings prim with one of the flags to test.usda.
+# ignore_bump.usda, ignore_lights.usda, ignore_displacement.usda, ignore_shaders.usda and ignore_textures.usda add a RenderSettings prim with one of the flags
+# to test.usda.
 
-ALL = {'bump_only.png', 'shared.png', 'chain.png', 'normal.png', 'base.png', 'lone.png'}
+USED = {'bump_only.png', 'shared.png', 'chain.png', 'normal.png', 'base.png', 'lone.png', 'dome.png', 'disp.png', 'osl.png'}
+ALL = USED | {'orphan.png'}
 
 
 def get_textures(scene, flags):
@@ -28,27 +30,59 @@ def get_textures(scene, flags):
     return found
 
 
+# (name, scene, params, expected textures)
 CASES = [
-    # ignore_textures: all the image textures are skipped
-    ('ignore_textures.usda', ['ignore_unused'], set()),
-    # ignore_bump: textures only used as a bump, directly or through a chain, are skipped
-    ('ignore_bump.usda', ['ignore_unused'], {'shared.png', 'normal.png', 'base.png', 'lone.png'}),
+    # without ignore_unused nothing is skipped
+    ('test_all_assets', 'test.usda', [], ALL),
+    ('test_bump_without_ignore_unused', 'ignore_bump.usda', [], ALL),
+    ('test_lights_without_ignore_unused', 'ignore_lights.usda', [], ALL),
+    ('test_shaders_without_ignore_unused', 'ignore_shaders.usda', [], ALL),
+    ('test_textures_without_ignore_unused', 'ignore_textures.usda', [], ALL),
+    ('test_displacement_without_ignore_unused', 'ignore_displacement.usda', [], ALL),
+    # the textures of orphan materials are skipped
+    ('test_ignore_unused', 'test.usda', ['ignore_unused'], USED),
+    # all the image textures are skipped
+    ('test_ignore_unused_textures', 'ignore_textures.usda', ['ignore_unused'], set()),
+    # the shaders of the shapes are replaced by the default shader, the texture of the light and
+    # the displacement are still used
+    ('test_ignore_unused_shaders', 'ignore_shaders.usda', ['ignore_unused'], {'dome.png', 'disp.png'}),
+    # the lights are not roots, so the texture of the light is skipped
+    ('test_ignore_unused_lights', 'ignore_lights.usda', ['ignore_unused'], USED - {'dome.png'}),
+    # textures only used as a bump, directly or through a chain, are skipped
+    ('test_ignore_unused_bump', 'ignore_bump.usda', ['ignore_unused'], USED - {'bump_only.png', 'chain.png'}),
+    # the displacement of the materials is cut
+    ('test_ignore_unused_displacement', 'ignore_displacement.usda', ['ignore_unused'], USED - {'disp.png'}),
 ]
 
 AiBegin()
-errors = []
-for scene, flags, expected in CASES:
-    result = get_textures(scene, flags)
-    result_sorted = sorted(result)
-    expected_sorted = sorted(expected)
-    print('%s %s -> %s' % (scene, flags, result_sorted))
-    if result_sorted != expected_sorted:
-        errors.append('%s %s: expected %s, got %s' % (scene, flags, expected_sorted, result_sorted))
+results = []  # (name, scene, params, expected, actual)
+for name, scene, params, expected in CASES:
+    actual = get_textures(scene, params)
+    results.append((name, scene, params, sorted(expected), sorted(actual)))
+    print('%s: %s %s -> %s' % (name, scene, params, sorted(actual)))
 AiEnd()
 
-if errors:
-    for e in errors:
-        print('FAIL: %s' % e)
+# summary
+failed = [r for r in results if r[3] != r[4]]
+print('')
+print('=' * 70)
+print('SUMMARY: %d of %d test cases passed' % (len(results) - len(failed), len(results)))
+print('=' * 70)
+for name, scene, params, expected, actual in results:
+    if expected == actual:
+        print('PASS  %s' % name)
+    else:
+        print('FAIL  %s (%s %s)' % (name, scene, params))
+        print('        expected: %s' % expected)
+        print('        actual:   %s' % actual)
+        missing = [t for t in expected if t not in actual]
+        unexpected = [t for t in actual if t not in expected]
+        if missing:
+            print('        missing:    %s' % missing)
+        if unexpected:
+            print('        unexpected: %s' % unexpected)
+
+if failed:
     sys.exit(-1)
 
 print('SUCCESS')
