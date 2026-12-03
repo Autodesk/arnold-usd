@@ -19,6 +19,8 @@
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/attribute.h>
 #include <pxr/usd/usdGeom/camera.h>
+#include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdGeom/primvarsAPI.h>
 
 #include <ai.h>
@@ -558,7 +560,20 @@ void SetRegion(AtNode* options, const GfVec4f& windowNDC, const GfVec2i& resolut
     }
 }
 
-AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &context, 
+void ReadStageUpAxis(const UsdStageRefPtr &stage, AtUniverse *universe)
+{
+    // Only translate Z, as Y is the default
+    if (!stage || UsdGeomGetStageUpAxis(stage) != UsdGeomTokens->z)
+        return;
+    AtNode *options = AiUniverseGetOptions(universe);
+    if (options == nullptr)
+        return;
+    if (AiNodeLookUpUserParameter(options, str::up_axis) == nullptr)
+        AiNodeDeclare(options, str::up_axis, str::constantString);
+    AiNodeSetStr(options, str::up_axis, str::z);
+}
+
+AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &context,
     ProceduralReader *reader, const TimeSettings &time, AtUniverse *universe, SdfPath& cameraPath) {
 
     AtNode *options = AiUniverseGetOptions(universe);

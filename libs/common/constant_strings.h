@@ -567,6 +567,7 @@ ASTR(twrap);
 ASTR(type);
 ASTR(uniform);
 ASTR(upAxis);
+ASTR(up_axis);
 ASTR(usd);
 ASTR(usd_legacy_distant_light_normalize);
 ASTR(usdlux_version);
@@ -609,6 +610,7 @@ ASTR(wrapT);
 ASTR(xres);
 ASTR(yres);
 ASTR(Z);
+ASTR(z);
 
 #undef ASTR
 #undef ASTR2

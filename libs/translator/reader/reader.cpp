@@ -407,6 +407,7 @@ void UsdArnoldReader::ReadStage(UsdStageRefPtr stage, const std::string &path)
         // If there is not parent procedural, and we need to lookup the options, then we first need to find the
         // render camera and check its shutter, in order to know if we need to read motion data or not (#346)
         if (_procParent == nullptr) {
+            ReadStageUpAxis(_stage, _universe);
             ChooseRenderSettings(_stage, _renderSettings, _time, rootPrimPtr);
             if (!_renderSettings.empty()) {
                 auto prim = _stage->GetPrimAtPath(SdfPath(_renderSettings));

@@ -33,6 +33,8 @@ ArnoldAOVTypes GetArnoldTypesFromFormatToken(const TfToken& type);
 
 void ChooseRenderSettings(UsdStageRefPtr stage, std::string &renderSettingsPath, TimeSettings &_time, UsdPrim *rootPrimPtr=nullptr);
 AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &context, ProceduralReader *reader, const TimeSettings &time, AtUniverse *universe, SdfPath& camera);
+// Sets the string user data "up_axis" on the options node if the stage up axis is Z
+void ReadStageUpAxis(const UsdStageRefPtr &stage, AtUniverse *universe);
 void ComputeMotionRange(UsdStageRefPtr _stage, const UsdPrim &options,  TimeSettings &_time);
 void ComputeUsdLuxVersion(UsdStageRefPtr _stage, const UsdPrim &options,  TimeSettings &_time, const AtUniverse *universe);
 void SetArnoldDefaultOptions(AtUniverse *universe);
