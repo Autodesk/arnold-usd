@@ -677,7 +677,7 @@ int HdArnoldInstancer::ComputeSampleMatrixArrayRecursive(HdArnoldRenderDelegate 
 }
 
 void HdArnoldInstancer::CreateArnoldInstancer(HdArnoldRenderDelegate* renderDelegate, 
-    const SdfPath& prototypeId, std::vector<AtNode *> &instancers)
+    const SdfPath& prototypeId, std::vector<AtNode *> &instancers, PrimvarFilter filter)
 {
     const SdfPath& instancerId = GetId();
 
@@ -774,7 +774,7 @@ void HdArnoldInstancer::CreateArnoldInstancer(HdArnoldRenderDelegate* renderDele
         AiArrayUnmap(matrixArray);
         AiNodeSetArray(instancerNode, str::instance_matrix, matrixArray);
         AiNodeSetArray(instancerNode, str::node_idxs, nodeIdxsArray);
-        SetPrimvars(instancerNode, prototypeId, instanceCount, renderDelegate);
+        SetPrimvars(instancerNode, prototypeId, instanceCount, renderDelegate, filter);
     }
 
     ApplyInstancerVisibilityToArnoldNode(instancerNode);
@@ -787,12 +787,106 @@ void HdArnoldInstancer::CreateArnoldInstancer(HdArnoldRenderDelegate* renderDele
     if (ARCH_UNLIKELY(parentInstancer == nullptr)) {
         return;
     }
-    parentInstancer->CreateArnoldInstancer(renderDelegate, instancerId, instancers);
+    parentInstancer->CreateArnoldInstancer(renderDelegate, instancerId, instancers, filter);
     AiNodeSetByte(instancerNode, str::visibility, 0);
 }
 
 
-void HdArnoldInstancer::SetPrimvars(AtNode* node, const SdfPath& prototypeId, size_t totalInstanceCount, HdArnoldRenderDelegate* renderDelegate )
+AtNode* HdArnoldInstancer::CreateFlattenedArnoldInstancer(
+    HdArnoldRenderDelegate* renderDelegate, const SdfPath& prototypeId, const AtString& name, PrimvarFilter filter)
+{
+    // As in CreateArnoldInstancer, an invisible instancer produces no instances, nor its children.
+    for (const HdArnoldInstancer* instancer = this; instancer != nullptr;) {
+        if (!instancer->_IsInstancerVisible())
+            return nullptr;
+        const SdfPath& parentId = instancer->GetParentId();
+        instancer = parentId.IsEmpty() ? nullptr
+                                       : dynamic_cast<const HdArnoldInstancer*>(
+                                             GetDelegate()->GetRenderIndex().GetInstancer(parentId));
+    }
+    // If the sampling interval has changed we need to resample the translate, orientations and scales.
+    // Resampling also updates the parent instancers.
+    HdArnoldRenderParam* renderParam = reinterpret_cast<HdArnoldRenderParam*>(renderDelegate->GetRenderParam());
+    if (UpdateSamplingInterval(renderParam->GetShutterRange()))
+        ResampleInstancePrimvars();
+
+    HdArnoldSampledMatrixArrayType sampleArray;
+    const int instanceCount = ComputeSampleMatrixArrayRecursiveInternal(renderDelegate, sampleArray, prototypeId);
+    if (instanceCount <= 0 || sampleArray.count == 0 || sampleArray.values.front().size() != size_t(instanceCount))
+        return nullptr;
+
+    AtNode* instancerNode = renderDelegate->CreateArnoldNode(str::instancer, name);
+    // The instances inherit the transform of the prototype, as in CreateArnoldInstancer
+    if (AiNodeLookUpUserParameter(instancerNode, str::instance_inherit_xform) == nullptr)
+        AiNodeDeclare(instancerNode, str::instance_inherit_xform, str::constantArrayBool);
+    AiNodeSetArray(instancerNode, str::instance_inherit_xform, AiArray(1, 1, AI_TYPE_BOOLEAN, true));
+
+    const size_t sampleCount = sampleArray.count;
+    AtArray* matrixArray = AiArrayAllocate(instanceCount, sampleCount, AI_TYPE_MATRIX);
+    AtMatrix* matrices = static_cast<AtMatrix*>(AiArrayMap(matrixArray));
+    for (size_t sample = 0; sample < sampleCount; ++sample) {
+        // Reuse the first sample if there isn't enough data in this one
+        const VtMatrix4dArray& values = sampleArray.values[sample].size() == size_t(instanceCount)
+                                            ? sampleArray.values[sample]
+                                            : sampleArray.values.front();
+        for (int i = 0; i < instanceCount; ++i)
+            ConvertValue(matrices[sample * instanceCount + i], values[i]);
+    }
+    AiArrayUnmap(matrixArray);
+    AiNodeSetArray(instancerNode, str::instance_matrix, matrixArray);
+    const float motionStart = sampleCount > 1 ? sampleArray.times.front() : 0.f;
+    const float motionEnd = sampleCount > 1 ? sampleArray.times[sampleCount - 1] : 1.f;
+    for (const auto& motionParam : {std::make_pair(str::instance_motion_start, motionStart),
+                                    std::make_pair(str::instance_motion_end, motionEnd)}) {
+        if (AiNodeLookUpUserParameter(instancerNode, motionParam.first) == nullptr)
+            AiNodeDeclare(instancerNode, motionParam.first, str::constantArrayFloat);
+        AiNodeSetArray(instancerNode, motionParam.first, AiArray(1, 1, AI_TYPE_FLOAT, motionParam.second));
+    }
+    _SetFlattenedPrimvars(instancerNode, prototypeId, size_t(instanceCount), filter, renderDelegate);
+    return instancerNode;
+}
+
+void HdArnoldInstancer::_SetFlattenedPrimvars(AtNode* node, const SdfPath& prototypeId, size_t totalInstanceCount,
+    PrimvarFilter filter, HdArnoldRenderDelegate* renderDelegate)
+{
+    // The instancers from this one to the root, with the instance indices of what they instance.
+    std::vector<std::pair<HdArnoldInstancer*, VtIntArray>> levels;
+    size_t levelsInstanceCount = 1;
+    SdfPath instancedId = prototypeId;
+    for (HdArnoldInstancer* instancer = this; instancer != nullptr;) {
+        VtIntArray instanceIndices = GetDelegate()->GetInstanceIndices(instancer->GetId(), instancedId);
+        levelsInstanceCount *= instanceIndices.size();
+        levels.emplace_back(instancer, std::move(instanceIndices));
+        instancedId = instancer->GetId();
+        const SdfPath& parentId = instancer->GetParentId();
+        instancer = parentId.IsEmpty() ? nullptr
+                                       : dynamic_cast<HdArnoldInstancer*>(
+                                             GetDelegate()->GetRenderIndex().GetInstancer(parentId));
+    }
+    // The matrices weren't combined with all the parents (see ComputeSampleMatrixArrayRecursiveInternal).
+    if (levelsInstanceCount != totalInstanceCount || totalInstanceCount == 0)
+        return;
+    // The flattened instances are ordered as ((i_root * n_1 + i_1) * n_2 + ...) * n_leaf + i_leaf, where i_l
+    // is the instance of the level l and n_l its number of instances (see ComputeSampleMatrixArrayRecursiveInternal).
+    // The instance of a level is then (index / stride) % n_l, the stride being the product of the numbers
+    // of instances of the deeper levels. The root is set first, so that the deeper levels override it.
+    std::vector<size_t> strides(levels.size());
+    size_t stride = 1;
+    for (size_t level = 0; level < levels.size(); ++level) {
+        strides[level] = stride;
+        stride *= levels[level].second.size();
+    }
+    for (size_t level = levels.size(); level-- > 0;) {
+        const VtIntArray& instanceIndices = levels[level].second;
+        VtIntArray expandedIndices(totalInstanceCount);
+        for (size_t i = 0; i < totalInstanceCount; ++i)
+            expandedIndices[i] = instanceIndices[(i / strides[level]) % instanceIndices.size()];
+        levels[level].first->_SetPrimvars(node, expandedIndices, filter, renderDelegate);
+    }
+}
+
+void HdArnoldInstancer::SetPrimvars(AtNode* node, const SdfPath& prototypeId, size_t totalInstanceCount, HdArnoldRenderDelegate* renderDelegate,
+    PrimvarFilter filter)
 {
 
     VtIntArray instanceIndices = GetDelegate()->GetInstanceIndices(GetId(), prototypeId);
@@ -800,6 +894,13 @@ void HdArnoldInstancer::SetPrimvars(AtNode* node, const SdfPath& prototypeId, si
 
     if (instanceCount == 0 || instanceCount != totalInstanceCount)
         return;
+    _SetPrimvars(node, instanceIndices, filter, renderDelegate);
+}
+
+void HdArnoldInstancer::_SetPrimvars(AtNode* node, const VtIntArray& indices, PrimvarFilter filter, HdArnoldRenderDelegate* renderDelegate)
+{
+    // The ray flags lambda below takes non-const indices
+    VtIntArray instanceIndices = indices;
         
     // We can receive primvars that have visibility components (e.g. visibility:camera, sidedness:reflection, etc...)
     // In that case we need to concatenate all the component values before we compose them into a single 
@@ -841,6 +942,18 @@ void HdArnoldInstancer::SetPrimvars(AtNode* node, const SdfPath& prototypeId, si
         
         // We don't need to call NeedsUpdate here, as this function is called once per Prototype, not
         // once per instancer.        
+
+        if (filter != PrimvarFilter::All) {
+            // Same rule as for the constant primvars of a mesh with a mesh light (see HdArnoldMesh::Sync)
+            const TfToken lightParam = HdArnoldGetMeshLightParameter(primvar.first);
+            if (filter == PrimvarFilter::MeshLight) {
+                if (!lightParam.IsEmpty())
+                    HdArnoldSetInstancePrimvar(node, lightParam, desc.role, instanceIndices, desc.value, renderDelegate);
+                continue;
+            }
+            if (!lightParam.IsEmpty() || primvar.first == str::t_arnold_light)
+                continue;
+        }
 
         // For arnold primvars, we want to remove the arnold: prefix in the primvar name. This way, 
         // primvars:arnold:matte will end up as instance_matte in the arnold instancer, which is supported.
