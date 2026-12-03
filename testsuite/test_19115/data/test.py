@@ -1,8 +1,29 @@
 import os
+import re
 import sys
 
 sys.path.append(os.path.join(os.environ['ARNOLD_PATH'], 'python'))
 from arnold import *
+
+# The ignore_unused parameter is passed to the scene format plugins only by the Arnold versions
+# where the asset iterator supports it, older versions would return all the assets.
+MIN_ARNOLD_VERSION = (7, 5, 5, 0)
+
+
+def get_arnold_version():
+    version = []
+    for part in AiGetVersion():
+        if isinstance(part, bytes):
+            part = part.decode()
+        match = re.match(r'\d+', part)
+        version.append(int(match.group()) if match else 0)
+    return tuple(version)
+
+
+if get_arnold_version() < MIN_ARNOLD_VERSION:
+    print('SKIPPED: requires Arnold %s or newer, found %s' % (
+        '.'.join(str(v) for v in MIN_ARNOLD_VERSION), '.'.join(str(v) for v in get_arnold_version())))
+    sys.exit(0)
 
 # Tests the ignore_unused parameter of the scene_get_assets method of the usd scene format,
 # combined with the arnold:global:ignore_bump and arnold:global:ignore_textures flags authored
