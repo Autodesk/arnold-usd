@@ -39,6 +39,7 @@
 #include <pxr/base/tf/fileUtils.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <mutex>
+#include "../bundle/pin_bundle.h"
 #endif
 #include "procedural_reader.h"
 #include <pxr/usd/usd/stageCache.h>
@@ -554,6 +555,11 @@ node_loader
     if (i > 0) {
         return false;
     }
+
+#ifdef ARNOLD_USD_BUNDLE
+    // Arnold unloads the bundle in AiEnd, which crashes a host that keeps using its USD afterwards (#2857)
+    ArnoldUsdPinBundleInMemory();
+#endif
 
     node->methods = UsdProceduralMethods;
     node->output_type = AI_TYPE_NONE;
