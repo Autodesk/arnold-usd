@@ -44,7 +44,7 @@ def get_textures(scene, flags):
     while not AiAssetIteratorFinished(it):
         asset = AiAssetIteratorGetNext(it)
         name = os.path.basename(str(AiAssetGetFilename(asset)))
-        if name in ALL:
+        if not name.endswith(".usda"):
             found.add(name)
     AiAssetIteratorDestroy(it)
     AiParamValueMapDestroy(params)
