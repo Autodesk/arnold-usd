@@ -76,7 +76,7 @@ public:
     HDARNOLD_API
     void ApplyInstancerVisibilityToArnoldNode(AtNode *node);
 
-    /// Sets the stable identity of each instance on the instancer node (instance_identity and
+    /// Sets the stable identity of each instance on the instancer node (instance_ids and
     /// identity_name), so per-object shading doesn't depend on the instance's position.
     ///
     /// @param instancerNode Pointer to the Arnold instancer node.

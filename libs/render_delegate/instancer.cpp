@@ -729,8 +729,8 @@ void HdArnoldInstancer::CreateArnoldInstancer(HdArnoldRenderDelegate* renderDele
         AiNodeResetParameter(instancerNode, str::instance_matrix);
         AiNodeResetParameter(instancerNode, str::node_idxs);
         AiNodeResetParameter(instancerNode, str::instance_visibility);
-        if (AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(instancerNode), str::instance_identity)) {
-            AiNodeResetParameter(instancerNode, str::instance_identity);
+        if (AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(instancerNode), str::instance_ids)) {
+            AiNodeResetParameter(instancerNode, str::instance_ids);
             AiNodeResetParameter(instancerNode, str::identity_name);
         }
     } else {
@@ -808,7 +808,7 @@ void HdArnoldInstancer::SetInstanceIdentity(AtNode* instancerNode, const VtIntAr
     // point instancer, gives each instance, so both render the same colors. The authored ids
     // are not used: Hydra 2 doesn't provide them.
     // Older arnold versions don't have these parameters.
-    if (!AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(instancerNode), str::instance_identity))
+    if (!AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(instancerNode), str::instance_ids))
         return;
     const auto instanceCount = static_cast<uint32_t>(instanceIndices.size());
     AtArray* identity = AiArrayAllocate(instanceCount, 1, AI_TYPE_UINT);
@@ -816,7 +816,7 @@ void HdArnoldInstancer::SetInstanceIdentity(AtNode* instancerNode, const VtIntAr
     for (uint32_t i = 0; i < instanceCount; ++i)
         values[i] = static_cast<uint32_t>(instanceIndices[i]);
     AiArrayUnmap(identity);
-    AiNodeSetArray(instancerNode, str::instance_identity, identity);
+    AiNodeSetArray(instancerNode, str::instance_ids, identity);
     AiNodeSetStr(instancerNode, str::identity_name, AtString(GetId().GetText()));
 }
 

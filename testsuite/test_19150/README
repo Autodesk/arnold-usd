@@ -4,7 +4,7 @@ A point instancer alternates a sphere and a cube over six points and hides the f
 invisibleIds, all shaded with utility color_mode obj. The usd pass makes a single arnold instancer
 for the point instancer, so each instance is identified by its point index. Hydra makes one
 arnold instancer per prototype holding only that prototype's visible points, so without
-instance_identity and identity_name the colors depended on each instance's position in its
+instance_ids and identity_name the colors depended on each instance's position in its
 prototype's instancer, and differed from the usd pass.
 
 See ARNOLD-19150
