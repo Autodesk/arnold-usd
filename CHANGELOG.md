@@ -9,6 +9,7 @@
 - [usd#2779](https://github.com/Autodesk/arnold-usd/issues/2779) - Add turntable --show-dome option to make the dome light visible to the camera
 - [usd#2796](https://github.com/Autodesk/arnold-usd/issues/2796) - Update the usd procedural incrementally when the frame changes in interactive sessions, instead of reloading it
 - [usd#2799](https://github.com/Autodesk/arnold-usd/issues/2799) - Support UsdLux `light:filters` on lights and mesh lights in the hydra render delegate and the usd procedural
+- [usd#2876](https://github.com/Autodesk/arnold-usd/issues/2876) - Translate the USD stage upAxis to the Arnold options
 
 ### Bug fixes
 
