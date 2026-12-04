@@ -313,6 +313,8 @@ void HydraArnoldReader::ReadStage(UsdStageRefPtr stage,
                 _renderCameraPath = SdfPath(cameraPrim.GetPath());
         }
 
+        ReadStageUpAxis(stage, _universe);
+
         {
             TRACE_SCOPE("ChooseRenderSettings");
             ChooseRenderSettings(stage, _renderSettings, _time);
