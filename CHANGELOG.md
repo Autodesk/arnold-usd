@@ -10,6 +10,7 @@
 - [usd#2796](https://github.com/Autodesk/arnold-usd/issues/2796) - Update the usd procedural incrementally when the frame changes in interactive sessions, instead of reloading it
 - [usd#2799](https://github.com/Autodesk/arnold-usd/issues/2799) - Support UsdLux `light:filters` on lights and mesh lights in the hydra render delegate and the usd procedural
 - [usd#2866](https://github.com/Autodesk/arnold-usd/issues/2866) - Support camera transform render settings
+- [usd#2877](https://github.com/Autodesk/arnold-usd/issues/2877) - Support ignore unused assets in the scene format plugin
 
 ### Bug fixes
 
