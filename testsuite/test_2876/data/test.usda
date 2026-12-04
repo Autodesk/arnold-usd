@@ -19,8 +19,24 @@ def Scope "Render"
 
 def Xform "world"
 {
-    def Cube "box"
+    def Material "grey"
     {
+        token outputs:arnold:surface.connect = </world/grey/surface.outputs:surface>
+
+        def Shader "surface"
+        {
+            uniform token info:id = "arnold:standard_surface"
+            float inputs:base = 0.8
+            color3f inputs:base_color = (0.5, 0.5, 0.5)
+            token outputs:surface
+        }
+    }
+
+    def Cube "box" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </world/grey>
         double size = 2
         float3[] extent = [(-1, -1, -1), (1, 1, 1)]
         double3 xformOp:scale = (0.5, 0.5, 2)
