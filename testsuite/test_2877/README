@@ -1,0 +1,25 @@
+scene_get_assets skips the unused nodes and the ignored nodes with ignore_unused
+
+The assets of a scene are queried with AiSceneGetAssetIterator and the ignore_unused parameter. Like the Arnold asset
+iterator, the usd scene format walks forward from the roots of the scene (shapes, lights, cameras...) through the
+material bindings and the shader connections, and skips the assets of the nodes that are not reached. The ignore flags
+are read from the arnold:global:ignore_* attributes of the RenderSettings prim of the scene: ignore_bump.usda,
+ignore_lights.usda, ignore_shaders.usda and ignore_textures.usda sublayer test.usda and author ignore_bump,
+ignore_lights, ignore_shaders and ignore_textures. They are applied while walking, so ignored nodes and nodes that are used only through them are skipped.
+
+The scene has seven arnold image textures bound to shapes, one of them only used by the displacement of the material: one connected only to a bump2d, one shared by a bump3d and a
+base color, one reaching a bump2d through a color_correct, one connected only to a normal_map, one connected to a base
+color and one connected to a specular color. It also has a dome light with a texture, and an orphan material that is not
+bound to any shape, with a texture.
+
+With ignore_unused the texture of the orphan material is skipped. With ignore_bump the textures that are exclusively used
+as bump maps (directly or through a chain) are skipped. A normal map is not a bump. With ignore_shaders the shaders of the
+shapes are skipped (ignore_shaders only cuts the shader terminals of the materials of the shapes, like the Arnold asset
+iterator). With ignore_displacement (ignore_displacement.usda) the displacement of the materials is cut, so the texture that is
+only used by the displacement shader is skipped; ignore_shaders keeps it. With ignore_lights the texture of the dome light is skipped, and with ignore_textures all the image textures are skipped, including the image file of an OSL shader (a texture, unless
+the parameter defines arnold_texture_asset=0). Without ignore_unused nothing is
+skipped.
+
+author: peter.horvath@autodesk.com
+
+PARAMS: {}

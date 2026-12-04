@@ -26,6 +26,13 @@
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usd/variantSets.h>
 #include <pxr/usd/usdRender/settings.h>
+#include <common_utils.h>
+#include <rendersettings_utils.h>
+#include <pxr/usd/usdGeom/imageable.h>
+#include <pxr/usd/usdShade/material.h>
+#include <pxr/usd/usdShade/materialBindingAPI.h>
+#include <pxr/usd/usdShade/nodeGraph.h>
+#include <pxr/usd/usdShade/shader.h>
 #include <pxr/usd/usdShade/udimUtils.h>
 #include <pxr/usd/usdUtils/dependencies.h>
 #include <algorithm>
@@ -325,6 +332,21 @@ inline void CollectAttrDependencies(
 }
 
 /**
+ * Returns true if the extension of the file is a common image format.
+ * NOTE The Arnold core uses the list of extensions of OpenImageIO.
+ */
+inline bool IsImageFile(const std::string& filename)
+{
+    static const std::unordered_set<std::string> extensions = {
+        "exr", "png", "jpg", "jpeg", "jpe", "jfif", "tif", "tiff", "tx", "tex", "tga", "bmp", "gif", "hdr", "rgbe",
+        "psd", "pic", "pnm", "ppm", "pgm", "pbm", "pfm", "dds", "dpx", "cin", "ico", "iff", "fits", "rla", "sgi",
+        "bw", "rgb", "rgba", "webp", "heic", "heif", "avif", "jp2", "j2k", "j2c", "jpx", "sxr", "zfile", "tpic", "targa"};
+    std::string extension = TfGetExtension(filename);
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    return extensions.count(extension) > 0;
+}
+
+/**
  * Returns all dependencies of an Arnold OSL shader node.
  * 
  * To be able to tell if an OSL shader parameter refers to a file,
@@ -367,14 +389,26 @@ inline void CollectOslShaderDependencies(const SdfPrimSpecHandle& prim, Dependen
         if (IsArnoldPathParameter(nentry, pentry))
         {
             // read the parameter value from the USD prim
-            SdfAttributeSpecHandle pathAttr = prim->GetAttributes().get(TfToken(std::string("inputs:") + AiParamGetName(pentry).c_str()));
+            // NOTE The inputs of OSL shaders keep the "param_" prefix of the Arnold parameters
+            // (inputs:param_filename), the usd readers look the attribute name up as authored.
+            SdfAttributeSpecHandle pathAttr = prim->GetAttributes().get(
+                TfToken(std::string("inputs:") + AiParamGetName(pentry).c_str()));
             if (!pathAttr || !pathAttr->GetDefaultValue().IsHolding<std::string>())
                 continue;
 
+            // OSL shaders don't define the file type. We assume that an image file is a texture
+            // that is opened through the Arnold texture handler, so ignore_textures skips it.
+            // A shader can define the 'arnold_texture_asset=0' metadata to mark an image that is not a texture.
+            int textureAsset = 1;
+            AiMetaDataGetInt(nentry, AiParamGetName(pentry), AtString("arnold_texture_asset"), &textureAsset);
+
             CollectAttrDependencies<std::string>(pathAttr, data.layer,
                 [&](const std::string& val) {
-                    AddDependency(val, USDDependency::Type::Attribute, 
+                    const size_t numDependencies = data.dependencies.size();
+                    AddDependency(val, USDDependency::Type::Attribute,
                         prim->GetPath(), prim->GetTypeName(), pathAttr->GetPath(), data);
+                    if (data.dependencies.size() > numDependencies)
+                        data.dependencies.back().isTexture = textureAsset != 0 && IsImageFile(val);
                 });
         }
     }
@@ -437,24 +471,27 @@ inline VariantSelectionMap GetVariantSelection(const SdfPrimSpecHandle& prim, De
 
         std::unordered_set<std::string>& selectedVariants = selectionMap[setName];
 
-        // First read selection from the prim spec
-        {
-            const auto it = specSelections.find(setName);
-            if (it != specSelections.end())
-            {
-                const std::string& selected = it->second;
-                if (!selected.empty())
-                    selectedVariants.insert(selected);
-            }
-        }
-
-        // Then read selection from the composed usd prims
+        // Read the selection from the composed usd prims. It is the one that counts,
+        // because a stronger layer can override the selection authored in the prim spec.
         for (const UsdPrim usdPrim : usdPrims)
         {
             UsdVariantSet usdVset = usdPrim.GetVariantSet(setName);
             if (usdVset)
             {
                 std::string selected = usdVset.GetVariantSelection();
+                if (!selected.empty())
+                    selectedVariants.insert(selected);
+            }
+        }
+
+        // If the prim spec does not contribute to any composed prim,
+        // then fall back to the selection authored in the prim spec
+        if (usdPrims.empty())
+        {
+            const auto it = specSelections.find(setName);
+            if (it != specSelections.end())
+            {
+                const std::string& selected = it->second;
                 if (!selected.empty())
                     selectedVariants.insert(selected);
             }
@@ -941,6 +978,268 @@ inline bool GetIgnoreMissingFromDependency(const USDDependency& dep)
     return false;
 }
 
+/**
+ * The shading and render nodes of a USD stage, and the question we ask about them:
+ * is a node used to render.
+ *
+ * It adapts the concept of the Arnold asset iterator. A link is a reference from a prim (the
+ * consumer) to another prim (the input): an attribute connection, the material bound to a
+ * geometry, or a light filter of a light. The graph walks forward through the links of the
+ * roots and collects the used prims. The ignore flags are applied while walking, so that
+ * ignored nodes are never reached:
+ * - ignored lights are not roots, so neither they nor the shaders connected only to them are used
+ * - links into ignored imagers, operators and image nodes are not followed
+ * - ignore_shaders cuts the shader terminals of the materials of the shapes (surface, volume),
+ *   ignore_bump the bump map of bump shaders, and ignore_displacement the displacement of materials
+ * A node that is also reachable in another way is still used.
+ *
+ * Roots are all the prims that are not graph nodes (geometry, cameras, options, render settings...)
+ * and the lights. Graph nodes are shaders, light filters, node graphs and materials, operators,
+ * imagers and drivers: these are used only through the prims that refer to them. The operator and
+ * the imager are reached through the connections of the render settings.
+ *
+ * The graph is built on the first query.
+ * NOTE Nodes that are referenced by name can't be followed, for instance shaders that are
+ * assigned by operators.
+ */
+class UsdNodeGraph
+{
+public:
+    UsdNodeGraph(const UsdStageRefPtr& stage, const ArnoldIgnoreFlags& flags, bool isProcedural) :
+        m_stage(stage), m_flags(flags), m_isProcedural(isProcedural)
+    {
+    }
+
+    /// Returns true if the prim is a node of the graph, so it is used only if it is reachable from a root.
+    bool IsGraphNode(const UsdPrim& prim) const
+    {
+        return GetKind(prim) != Kind::Other;
+    }
+
+    /// Returns true if the prim is reachable from a root with the current ignore flags.
+    bool IsUsed(const SdfPath& path)
+    {
+        if (!m_built)
+        {
+            m_built = true;
+            CollectUsedPrims();
+        }
+        return m_used.count(path) > 0;
+    }
+
+private:
+    enum class Kind { Other, Light, Shader, NodeGraph, Operator, Imager, Driver };
+
+    struct Link
+    {
+        SdfPath input;
+        std::string param;
+    };
+
+    /// Arnold node types of the Arnold schema prim types (ArnoldGobo, ArnoldSetParameter...)
+    static int GetArnoldNodeType(const std::string& primTypeName)
+    {
+        static const std::unordered_map<std::string, int> typeMap = []() {
+            std::unordered_map<std::string, int> map;
+            AtNodeEntryIterator* iter = AiUniverseGetNodeEntryIterator(AI_NODE_ALL);
+            while (!AiNodeEntryIteratorFinished(iter))
+            {
+                const AtNodeEntry* entry = AiNodeEntryIteratorGetNext(iter);
+                std::string usdName = ArnoldUsdMakeCamelCase(AiNodeEntryGetName(entry));
+                if (usdName.empty())
+                    continue;
+                usdName[0] = (char)std::toupper(usdName[0]);
+                map["Arnold" + usdName] = AiNodeEntryGetType(entry);
+            }
+            AiNodeEntryIteratorDestroy(iter);
+            return map;
+        }();
+        auto it = typeMap.find(primTypeName);
+        return it != typeMap.end() ? it->second : -1;
+    }
+
+    static Kind GetKind(const UsdPrim& prim)
+    {
+        if (prim.IsA<UsdShadeShader>())
+            return Kind::Shader;
+        // Material is a node graph
+        if (prim.IsA<UsdShadeNodeGraph>())
+            return Kind::NodeGraph;
+
+        const std::string typeName = prim.GetTypeName().GetString();
+        if (typeName == "LightFilter")
+            return Kind::Shader;
+        static const std::unordered_set<std::string> lightTypes = {
+            "DistantLight", "DomeLight", "DiskLight", "SphereLight", "RectLight", "GeometryLight", "CylinderLight"};
+        if (lightTypes.count(typeName))
+            return Kind::Light;
+
+        switch (GetArnoldNodeType(typeName))
+        {
+            case AI_NODE_LIGHT: return Kind::Light;
+            case AI_NODE_SHADER: return Kind::Shader;
+            case AI_NODE_OPERATOR: return Kind::Operator;
+            case AI_NODE_IMAGER: return Kind::Imager;
+            case AI_NODE_DRIVER: return Kind::Driver;
+            default: return Kind::Other;
+        }
+    }
+
+    static std::string GetShaderId(const UsdPrim& prim)
+    {
+        TfToken id;
+        if (prim.IsA<UsdShadeShader>() && UsdShadeShader(prim).GetShaderId(&id))
+            return id.GetString();
+        return std::string();
+    }
+
+    static bool IsImageNode(const UsdPrim& prim)
+    {
+        const std::string id = GetShaderId(prim);
+        return id == "arnold:image" || id == "UsdUVTexture" || TfStringStartsWith(id, "ND_image")
+            || TfStringStartsWith(id, "ARNOLD_ND_image")
+            || prim.GetTypeName() == TfToken("ArnoldImage");
+    }
+
+    /// Returns true if the prim is of a type that is ignored by the flags.
+    bool IsIgnoredNode(const UsdPrim& prim) const
+    {
+        switch (GetKind(prim))
+        {
+            case Kind::Light: return m_flags.ignoreLights;
+            case Kind::Operator: return m_flags.ignoreOperators;
+            case Kind::Imager: return m_flags.ignoreImagers;
+            case Kind::Shader: return m_flags.ignoreTextures && IsImageNode(prim);
+            default: return false;
+        }
+    }
+
+    /// Returns true if the link from the consumer, through the param, to the input must not be followed.
+    bool IsIgnoredLink(const UsdPrim& consumer, const std::string& param, const UsdPrim& input) const
+    {
+        if (m_flags.ignoreBump)
+        {
+            // normal maps are not bumps
+            const std::string id = GetShaderId(consumer);
+            if ((id == "arnold:bump2d" || id == "arnold:bump3d" || id == "ARNOLD_ND_bump2d" || id == "ARNOLD_ND_bump3d")
+                && param == "inputs:bump_map")
+                return true;
+            if (TfStringStartsWith(id, "ND_bump_") && param == "inputs:height")
+                return true;
+        }
+        // The displacement of a shape (disp_map) comes from the displacement terminal of its material
+        const bool isMaterial = consumer.IsA<UsdShadeMaterial>();
+        const bool isDisplacement = isMaterial && (param == "outputs:displacement" || param == "outputs:arnold:displacement");
+        if (m_flags.ignoreDisplacement)
+        {
+            // ignore_displacement cuts the disp_map of the shapes
+            if (isDisplacement)
+                return true;
+            if (GetKind(consumer) == Kind::Other && param == "arnold:disp_map")
+                return true;
+            // UsdPreviewSurface is a shader that carries the displacement as an input
+            if (GetShaderId(consumer) == "UsdPreviewSurface" && param == "inputs:displacement")
+                return true;
+        }
+        // ignore_shaders replaces the shaders of the shapes with the default shader.
+        // Shaders that other nodes link to (lights, light filters, displacement) are still used.
+        if (m_flags.ignoreShaders && isMaterial && !isDisplacement && TfStringStartsWith(param, "outputs:"))
+            return true;
+        return IsIgnoredNode(input);
+    }
+
+    /// Appends all the links of the prim: the prims that it refers to.
+    void GetLinks(const UsdPrim& prim, std::vector<Link>& links)
+    {
+        // attribute connections: shader inputs, material outputs, render settings...
+        for (const UsdAttribute& attr : prim.GetAuthoredAttributes())
+        {
+            SdfPathVector targets;
+            if (!attr.HasAuthoredConnections() || !attr.GetConnections(&targets))
+                continue;
+            for (const SdfPath& target : targets)
+            {
+                if (target.GetPrimPath() != prim.GetPath())
+                    links.push_back({target.GetPrimPath(), attr.GetName().GetString()});
+            }
+        }
+
+        // light filters
+        if (UsdRelationship filters = prim.GetRelationship(TfToken("light:filters")))
+        {
+            SdfPathVector targets;
+            if (filters.GetTargets(&targets))
+            {
+                for (const SdfPath& target : targets)
+                    links.push_back({target.GetPrimPath(), "light:filters"});
+            }
+        }
+
+        // material bound to the geometry
+        if (GetKind(prim) == Kind::Other && prim.IsA<UsdGeomImageable>())
+        {
+            UsdShadeMaterial material = UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial(
+                &m_bindingsCache, &m_collectionQueryCache);
+            if (material)
+                links.push_back({material.GetPath(), "material:binding"});
+        }
+    }
+
+    bool IsRoot(const UsdPrim& prim) const
+    {
+        switch (GetKind(prim))
+        {
+            case Kind::Other:
+                // a procedural does not load the render settings
+                return !(m_isProcedural && (prim.IsA<UsdRenderSettings>() || prim.GetTypeName() == TfToken("ArnoldOptions")));
+            case Kind::Light:
+                return !m_flags.ignoreLights;
+            default:
+                return false;
+        }
+    }
+
+    void CollectUsedPrims()
+    {
+        std::vector<SdfPath> stack;
+        for (const UsdPrim& prim : UsdPrimRange::Stage(m_stage))
+        {
+            if (IsRoot(prim) && m_used.insert(prim.GetPath()).second)
+                stack.push_back(prim.GetPath());
+        }
+
+        std::vector<Link> links; // reused for all prims
+        while (!stack.empty())
+        {
+            SdfPath path = stack.back();
+            stack.pop_back();
+            UsdPrim prim = m_stage->GetPrimAtPath(path);
+            if (!prim)
+                continue;
+
+            links.clear();
+            GetLinks(prim, links);
+            for (const Link& link : links)
+            {
+                UsdPrim input = m_stage->GetPrimAtPath(link.input);
+                if (!input || IsIgnoredLink(prim, link.param, input))
+                    continue;
+                if (m_used.insert(link.input).second)
+                    stack.push_back(link.input);
+            }
+        }
+    }
+
+    UsdStageRefPtr m_stage;
+    ArnoldIgnoreFlags m_flags;
+    bool m_isProcedural;
+
+    bool m_built = false;
+    std::unordered_set<SdfPath, SdfPath::Hash> m_used;
+    UsdShadeMaterialBindingAPI::BindingsCache m_bindingsCache;
+    UsdShadeMaterialBindingAPI::CollectionQueryCache m_collectionQueryCache;
+};
+
 // Use UsdUtilsComputeAllDependencies and compare the dependencies found by USD
 // This might return more dependencies than needed
 #if USE_COMPUTE_ALL_DEPENDENCIES
@@ -1034,12 +1333,118 @@ inline void AddMissedDependencies(UsdStageRefPtr& stage, const std::vector<USDDe
 #endif // USE_COMPUTE_ALL_DEPENDENCIES
 
 /**
+ * Reads the Arnold ignore flags (ignore_*) from the render settings prim, from the primvars:arnold:,
+ * arnold: and arnold:global: namespaces.
+ */
+ArnoldIgnoreFlags ReadArnoldIgnoreFlags(UsdStageRefPtr stage)
+{
+    ArnoldIgnoreFlags flags;
+    if (!stage)
+        return flags;
+
+    std::string optionsPath = FindRenderSettingsPath(stage);
+    if (optionsPath.empty())
+        return flags;
+    UsdPrim options = stage->GetPrimAtPath(SdfPath(optionsPath));
+    if (!options)
+        return flags;
+
+    // The options are read from these namespaces, in this order. A value authored in a later
+    // namespace overrides the earlier ones, as when the render settings are translated
+    // (see ChooseRenderSettings/ReadRenderSettings in rendersettings_utils.cpp).
+    static const char* namespaces[] = {"primvars:arnold:", "arnold:", "arnold:global:"};
+    auto readFlag = [&options](const char* name, bool& value) {
+        for (const char* ns : namespaces)
+        {
+            UsdAttribute attr = options.GetAttribute(TfToken(std::string(ns) + name));
+            bool authored = false;
+            if (attr && attr.Get(&authored))
+                value = authored;
+        }
+    };
+
+    readFlag("ignore_textures", flags.ignoreTextures);
+    readFlag("ignore_shaders", flags.ignoreShaders);
+    readFlag("ignore_lights", flags.ignoreLights);
+    readFlag("ignore_imagers", flags.ignoreImagers);
+    readFlag("ignore_operators", flags.ignoreOperators);
+    readFlag("ignore_bump", flags.ignoreBump);
+    readFlag("ignore_displacement", flags.ignoreDisplacement);
+    return flags;
+}
+
+inline void LogDependency(const USDDependency& dep, const char* msg)
+{
+    std::string src = GetNodeNameFromDependency(dep);        
+    if (dep.type == USDDependency::Type::Attribute && !dep.attribute.IsEmpty())
+        src = dep.attribute.GetString();
+    AiMsgDebug("[usd] %s: %s (ref: %s, type: %s, src: %s, layer: %s)",
+               msg, !dep.resolvedPath.empty() ? dep.resolvedPath.c_str() : dep.authoredPath.c_str(),
+               dep.authoredPath.c_str(), USDDependency::GetTypeName(dep.type).c_str(), !src.empty() ? src.c_str() : "", 
+               dep.layer->GetIdentifier().c_str());
+}
+
+/**
+ * Removes the dependencies that are not used to render with the given ignore flags
+ * from the list. See UsdNodeGraph.
+ */
+inline void FilterUnusedDependencies(const UsdStageRefPtr& stage, const ArnoldIgnoreFlags& ignoreFlags,
+                                     bool isProcedural, std::vector<USDDependency>& dependencies)
+{
+    UsdNodeGraph graph(stage, ignoreFlags, isProcedural);
+    UsdPrimMap usdPrimMap;
+    CreateUsdPrimMap(stage, usdPrimMap);
+
+    std::vector<USDDependency> filtered;
+    std::copy_if(dependencies.begin(), dependencies.end(), std::back_inserter(filtered),
+        [&](const USDDependency& dep) {
+            // the image files of OSL shaders are textures
+            if (ignoreFlags.ignoreTextures && dep.isTexture)
+            {
+                LogDependency(dep, "skip dependency because it is unused or ignored");
+                return false;
+            }
+
+            // the textures of lights are translated to image nodes
+            if (ignoreFlags.ignoreTextures && dep.type == USDDependency::Type::Attribute
+                && dep.attribute.GetName() == "inputs:texture:file"
+                && (dep.primTypeName == TfToken("DomeLight") || dep.primTypeName == TfToken("RectLight")))
+            {
+                LogDependency(dep, "skip dependency because it is unused or ignored");
+                return false;
+            }
+
+            // dependencies that are not authored on a prim (sublayers) are always kept
+            if (!dep.layer || dep.primPath.IsEmpty())
+                return true;
+
+            // the dependency is skipped only if all the prims it contributes to are unused nodes
+            SdfPrimSpecHandle primSpec = dep.layer->GetPrimAtPath(dep.primPath);
+            if (!primSpec)
+                return true;
+            std::vector<UsdPrim> usdPrims = FindUsdPrims(primSpec, usdPrimMap);
+            if (usdPrims.empty())
+                return true;
+            for (const UsdPrim& usdPrim : usdPrims)
+            {
+                if (!graph.IsGraphNode(usdPrim) || graph.IsUsed(usdPrim.GetPath()))
+                    return true;
+            }
+
+            LogDependency(dep, "skip dependency because it is unused or ignored");
+            return false;
+        });
+    dependencies = std::move(filtered);
+}
+
+/**
  * Returns all assets found in the given USD scene.
  * 
  * The function collects all dependencies 
  * and converts them to Arnold assets.
  */
-bool CollectSceneAssets(const std::string& filename, bool isProcedural, std::vector<AtAsset*>& assets)
+bool CollectSceneAssets(const std::string& filename, const CollectSceneAssetsSettings& settings,
+                        std::vector<AtAsset*>& assets)
 {
     // open the scene file
     UsdStageRefPtr stage = UsdStage::Open(filename);
@@ -1051,7 +1456,8 @@ bool CollectSceneAssets(const std::string& filename, bool isProcedural, std::vec
     }
 
     // NOTE We need an open Arnold session to be able
-    // to collect assets from OSL shaders.
+    // to collect assets from OSL shaders,
+    // or filter dependencies by node entry type (ignore_shaders).
     ArnoldSession arnoldSession;
 
     // collect dependencies from the USD scene
@@ -1059,7 +1465,7 @@ bool CollectSceneAssets(const std::string& filename, bool isProcedural, std::vec
 
     // if the scene is loaded as a procedural, we need to ignore the render settings
     // only cameras, lights, shapes, shaders and operators are permitted
-    if (isProcedural)
+    if (settings.isProcedural)
     {
         std::vector<USDDependency> filtered;
         std::copy_if(dependencies.begin(), dependencies.end(), std::back_inserter(filtered),
@@ -1069,17 +1475,18 @@ bool CollectSceneAssets(const std::string& filename, bool isProcedural, std::vec
         dependencies = std::move(filtered);
     }
 
+    // skip the dependencies that are not used, according to the ignore flags
+    // NOTE A procedural gets the flags of the main scene in the settings,
+    // otherwise they are authored in the render settings of the scene.
+    if (settings.ignoreUnused)
+    {
+        ArnoldIgnoreFlags ignoreFlags = settings.isProcedural ? settings.ignoreFlags : ReadArnoldIgnoreFlags(stage);
+        FilterUnusedDependencies(stage, ignoreFlags, settings.isProcedural, dependencies);
+    }
+
     // log dependencies
     for (const USDDependency& dep : dependencies)
-    {
-        std::string src = GetNodeNameFromDependency(dep);        
-        if (dep.type == USDDependency::Type::Attribute && !dep.attribute.IsEmpty())
-            src = dep.attribute.GetString();
-        AiMsgDebug("[usd] scene dependency: %s (ref: %s, type: %s, src: %s, layer: %s)",
-            !dep.resolvedPath.empty() ? dep.resolvedPath.c_str() : dep.authoredPath.c_str(),
-            dep.authoredPath.c_str(), USDDependency::GetTypeName(dep.type).c_str(), !src.empty() ? src.c_str() : "", 
-            dep.layer->GetIdentifier().c_str());
-    }
+        LogDependency(dep, "scene dependency");
 
     // convert dependencies to assets
     for (const USDDependency& dep : dependencies)
