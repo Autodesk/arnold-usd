@@ -27,6 +27,7 @@
 #include <pxr/usd/usdGeom/xform.h>
 #include <pxr/usd/usdGeom/scope.h>
 #include <pxr/base/vt/dictionary.h>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -121,8 +122,17 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
         }
     }
 
-    if (!_upAxis.empty())
+    if (!_upAxis.empty()) {
         UsdGeomSetStageUpAxis(_stage, TfToken(_upAxis));
+    } else if (options && AiNodeLookUpUserParameter(options, str::up_axis) != nullptr) {
+        // No upAxis was requested explicitly, so we use the up_axis user data of the options, as set by the
+        // readers for a Z up stage (#2876). The stage upAxis is either "Y" or "Z".
+        std::string optionsUpAxis = AiNodeGetStr(options, str::up_axis).c_str();
+        for (char &c : optionsUpAxis)
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (optionsUpAxis == "Y" || optionsUpAxis == "Z")
+            UsdGeomSetStageUpAxis(_stage, TfToken(optionsUpAxis));
+    }
     if (_metersPerUnit > 0.f)
         UsdGeomSetStageMetersPerUnit(_stage, static_cast<double>(_metersPerUnit));
 
