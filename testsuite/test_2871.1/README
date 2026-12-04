@@ -1,0 +1,17 @@
+Render pass renderVisibility must still hide point instancer prototypes
+
+The render pass rules are not applied to the prototypes of native instances (see test_2871).
+Point instancer prototypes are also instanced prims, but they are authored prims that the
+collection can target, so the rules must still be applied to them.
+
+The pass only includes the box, so the point instances on the right must be hidden. The dome light
+is not in the collection either, so it is hidden too, and the box is only visible through its
+emission color.
+
+It works only in hydra2 mode with the scene index.
+
+See #2871 and HTOA-3434
+
+author: cyril.pichard
+
+PARAMS: {'scene':'scene.usda', 'kick_params': '-sceneload_arg render_pass /Render/Passes/box_only'}

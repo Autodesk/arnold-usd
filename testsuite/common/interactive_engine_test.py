@@ -168,6 +168,8 @@ class Image(object):
         self.rgba = rgba
         # Format of the render buffer, e.g. float32x4
         self.format = format
+        # Render stats of the renderer, set when the image is read from the engine
+        self.stats = {}
 
     def Average(self, u, v, radius=2):
         """Average RGBA of the pixels around a position"""
@@ -443,7 +445,10 @@ class _EngineRenderer(object):
                 self.aov, width, height, *self.buffer_size))
         rgba = array.array('f')
         rgba.frombytes(data)
-        return Image(width, height, rgba, format)
+        image = Image(width, height, rgba, format)
+        # GetRenderStats() of the engine when the image was read, e.g. the camera stats of the EXR headers
+        image.stats = self.engine.GetRenderStats()
+        return image
 
     def _Timeout(self):
         return FIRST_RENDER_TIMEOUT if self._first_render else RENDER_TIMEOUT
