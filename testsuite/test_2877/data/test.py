@@ -64,6 +64,7 @@ CASES = [
     ('test_ignore_unused', 'test.usda', ['ignore_unused'], USED),
     # all the image textures are skipped
     ('test_ignore_unused_textures', 'ignore_textures.usda', ['ignore_unused'], set()),
+    ('test_ignore_unused_textures_global', 'ignore_textures_global.usda', ['ignore_unused'], set()),
     # the shaders of the shapes are replaced by the default shader, the texture of the light and
     # the displacement are still used
     ('test_ignore_unused_shaders', 'ignore_shaders.usda', ['ignore_unused'], {'dome.png', 'disp.png'}),

@@ -7,6 +7,6 @@ def Scope "Render"
 {
     def RenderSettings "settings"
     {
-        custom bool arnold:global:ignore_bump = 1
+        bool arnold:ignore_textures = 1
     }
 }

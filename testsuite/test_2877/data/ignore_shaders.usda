@@ -7,6 +7,6 @@ def Scope "Render"
 {
     def RenderSettings "settings"
     {
-        custom bool arnold:global:ignore_lights = 1
+        bool arnold:ignore_shaders = 1
     }
 }

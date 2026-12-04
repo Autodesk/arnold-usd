@@ -1333,7 +1333,8 @@ inline void AddMissedDependencies(UsdStageRefPtr& stage, const std::vector<USDDe
 #endif // USE_COMPUTE_ALL_DEPENDENCIES
 
 /**
- * Reads the Arnold ignore flags (arnold:global:ignore_*) from the render settings prim.
+ * Reads the Arnold ignore flags (ignore_*) from the render settings prim, from the primvars:arnold:,
+ * arnold: and arnold:global: namespaces.
  */
 ArnoldIgnoreFlags ReadArnoldIgnoreFlags(UsdStageRefPtr stage)
 {
@@ -1348,11 +1349,18 @@ ArnoldIgnoreFlags ReadArnoldIgnoreFlags(UsdStageRefPtr stage)
     if (!options)
         return flags;
 
+    // The options are read from these namespaces, in this order. A value authored in a later
+    // namespace overrides the earlier ones, as when the render settings are translated
+    // (see ChooseRenderSettings/ReadRenderSettings in rendersettings_utils.cpp).
+    static const char* namespaces[] = {"primvars:arnold:", "arnold:", "arnold:global:"};
     auto readFlag = [&options](const char* name, bool& value) {
-        UsdAttribute attr = options.GetAttribute(TfToken(std::string("arnold:global:") + name));
-        bool authored = false;
-        if (attr && attr.Get(&authored))
-            value = authored;
+        for (const char* ns : namespaces)
+        {
+            UsdAttribute attr = options.GetAttribute(TfToken(std::string(ns) + name));
+            bool authored = false;
+            if (attr && attr.Get(&authored))
+                value = authored;
+        }
     };
 
     readFlag("ignore_textures", flags.ignoreTextures);
@@ -1363,6 +1371,17 @@ ArnoldIgnoreFlags ReadArnoldIgnoreFlags(UsdStageRefPtr stage)
     readFlag("ignore_bump", flags.ignoreBump);
     readFlag("ignore_displacement", flags.ignoreDisplacement);
     return flags;
+}
+
+inline void LogDependency(const USDDependency& dep, const char* msg)
+{
+    std::string src = GetNodeNameFromDependency(dep);        
+    if (dep.type == USDDependency::Type::Attribute && !dep.attribute.IsEmpty())
+        src = dep.attribute.GetString();
+    AiMsgDebug("[usd] %s: %s (ref: %s, type: %s, src: %s, layer: %s)",
+               msg, !dep.resolvedPath.empty() ? dep.resolvedPath.c_str() : dep.authoredPath.c_str(),
+               dep.authoredPath.c_str(), USDDependency::GetTypeName(dep.type).c_str(), !src.empty() ? src.c_str() : "", 
+               dep.layer->GetIdentifier().c_str());
 }
 
 /**
@@ -1381,13 +1400,19 @@ inline void FilterUnusedDependencies(const UsdStageRefPtr& stage, const ArnoldIg
         [&](const USDDependency& dep) {
             // the image files of OSL shaders are textures
             if (ignoreFlags.ignoreTextures && dep.isTexture)
+            {
+                LogDependency(dep, "skip dependency because it is unused or ignored");
                 return false;
+            }
 
             // the textures of lights are translated to image nodes
             if (ignoreFlags.ignoreTextures && dep.type == USDDependency::Type::Attribute
                 && dep.attribute.GetName() == "inputs:texture:file"
                 && (dep.primTypeName == TfToken("DomeLight") || dep.primTypeName == TfToken("RectLight")))
+            {
+                LogDependency(dep, "skip dependency because it is unused or ignored");
                 return false;
+            }
 
             // dependencies that are not authored on a prim (sublayers) are always kept
             if (!dep.layer || dep.primPath.IsEmpty())
@@ -1405,6 +1430,8 @@ inline void FilterUnusedDependencies(const UsdStageRefPtr& stage, const ArnoldIg
                 if (!graph.IsGraphNode(usdPrim) || graph.IsUsed(usdPrim.GetPath()))
                     return true;
             }
+
+            LogDependency(dep, "skip dependency because it is unused or ignored");
             return false;
         });
     dependencies = std::move(filtered);
@@ -1459,15 +1486,7 @@ bool CollectSceneAssets(const std::string& filename, const CollectSceneAssetsSet
 
     // log dependencies
     for (const USDDependency& dep : dependencies)
-    {
-        std::string src = GetNodeNameFromDependency(dep);        
-        if (dep.type == USDDependency::Type::Attribute && !dep.attribute.IsEmpty())
-            src = dep.attribute.GetString();
-        AiMsgDebug("[usd] scene dependency: %s (ref: %s, type: %s, src: %s, layer: %s)",
-            !dep.resolvedPath.empty() ? dep.resolvedPath.c_str() : dep.authoredPath.c_str(),
-            dep.authoredPath.c_str(), USDDependency::GetTypeName(dep.type).c_str(), !src.empty() ? src.c_str() : "", 
-            dep.layer->GetIdentifier().c_str());
-    }
+        LogDependency(dep, "scene dependency");
 
     // convert dependencies to assets
     for (const USDDependency& dep : dependencies)
