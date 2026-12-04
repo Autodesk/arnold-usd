@@ -114,7 +114,8 @@ if env['USD_BUILD_MODE'] != 'static':
     libenv.Append(CPPDEFINES = {'MFB_PACKAGE_NAME': 'usdArnold', 'MFB_ALT_PACKAGE_NAME': 'usdArnold'})
     source_files, usd_deps = dependencies.schemas_library(libenv, ['compute_extent.cpp'])
     libenv.Append(LIBS = usd_deps)
-    USD_ARNOLD = libenv.SharedLibrary('usdArnold', source_files, SHLIBPREFIX='')
+    # It exports no symbols, so on Windows the linker writes no import library
+    USD_ARNOLD = libenv.SharedLibrary('usdArnold', source_files, SHLIBPREFIX='', no_import_lib=True)
     # Relative to the plugin root, i.e. the schema usdArnold folder
     schemasLibraryPath = 'usdArnold{}'.format(LIB_EXTENSION)
 
