@@ -1,0 +1,29 @@
+#usda 1.0
+(
+    defaultPrim = "world"
+    upAxis = "Z"
+)
+
+# No camera and no light are authored. Arnold creates a default camera and default lights, and orients
+# them with the up_axis user data of the options, which is set from the stage upAxis (#2876).
+# With a Z up stage the box must be seen standing on its Z axis, taller than wide.
+def Scope "Render"
+{
+    def RenderSettings "rendersettings1"
+    {
+        custom int arnold:global:AA_samples = 4
+        rel products = None
+        int2 resolution = (160, 120)
+    }
+}
+
+def Xform "world"
+{
+    def Cube "box"
+    {
+        double size = 2
+        float3[] extent = [(-1, -1, -1), (1, 1, 1)]
+        double3 xformOp:scale = (0.5, 0.5, 2)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+    }
+}

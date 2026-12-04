@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "world"
+    upAxis = "Z"
+)
+
+# A Z up stage with a box taller along Z. It's loaded by a usd procedural, which must not set the up_axis user
+# data of the options of the host scene (#2876).
+def Xform "world"
+{
+    def Cube "box"
+    {
+        double size = 2
+        float3[] extent = [(-1, -1, -1), (1, 1, 1)]
+        double3 xformOp:scale = (0.5, 0.5, 2)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+    }
+}

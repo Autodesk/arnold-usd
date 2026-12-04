@@ -1,0 +1,13 @@
+A usd procedural doesn't set the up axis of the options of the host scene
+
+A Z up stage sets the up_axis user data of the Arnold options (see test_2876), but only when it's read as the main
+scene. When it's loaded by a usd procedural, the options belong to the host scene, so the procedural must leave them
+alone. The host scene is a Y up scene with a camera looking down at a box from a Z up stage and no light. The default
+lights Arnold creates must stay oriented for a Y up scene. If the procedural set up_axis to "z", they would be
+reoriented for a Z up scene and the lighting of the box would change in the reference image.
+
+See #2876
+
+author: peter.horvath@autodesk.com
+
+PARAMS: {'scene': 'test.ass', 'kick_params': '-default_nodes lights'}
