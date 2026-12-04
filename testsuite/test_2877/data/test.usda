@@ -76,7 +76,7 @@ def Material "Mat"
     out = color(1, 0, 0);
 }
 """
-        string inputs:filename = "osl.png"
+        string inputs:param_filename = "osl.png"
         color3f outputs:out
     }
 

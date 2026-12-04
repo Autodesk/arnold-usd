@@ -389,12 +389,10 @@ inline void CollectOslShaderDependencies(const SdfPrimSpecHandle& prim, Dependen
         if (IsArnoldPathParameter(nentry, pentry))
         {
             // read the parameter value from the USD prim
-            // NOTE Arnold prefixes the parameters of OSL shaders with "param_", but the usd shaders don't
-            // have the prefix (the usd reader adds it back).
-            std::string paramName = AiParamGetName(pentry).c_str();
-            if (TfStringStartsWith(paramName, "param_"))
-                paramName = paramName.substr(6);
-            SdfAttributeSpecHandle pathAttr = prim->GetAttributes().get(TfToken("inputs:" + paramName));
+            // NOTE The inputs of OSL shaders keep the "param_" prefix of the Arnold parameters
+            // (inputs:param_filename), the usd readers look the attribute name up as authored.
+            SdfAttributeSpecHandle pathAttr = prim->GetAttributes().get(
+                TfToken(std::string("inputs:") + AiParamGetName(pentry).c_str()));
             if (!pathAttr || !pathAttr->GetDefaultValue().IsHolding<std::string>())
                 continue;
 
