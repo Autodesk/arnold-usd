@@ -1099,6 +1099,7 @@ private:
     {
         const std::string id = GetShaderId(prim);
         return id == "arnold:image" || id == "UsdUVTexture" || TfStringStartsWith(id, "ND_image")
+            || TfStringStartsWith(id, "ARNOLD_ND_image")
             || prim.GetTypeName() == TfToken("ArnoldImage");
     }
 
@@ -1122,7 +1123,8 @@ private:
         {
             // normal maps are not bumps
             const std::string id = GetShaderId(consumer);
-            if ((id == "arnold:bump2d" || id == "arnold:bump3d") && param == "inputs:bump_map")
+            if ((id == "arnold:bump2d" || id == "arnold:bump3d" || id == "ARNOLD_ND_bump2d" || id == "ARNOLD_ND_bump3d")
+                && param == "inputs:bump_map")
                 return true;
             if (TfStringStartsWith(id, "ND_bump_") && param == "inputs:height")
                 return true;
