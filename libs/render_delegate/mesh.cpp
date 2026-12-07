@@ -464,7 +464,13 @@ void HdArnoldMesh::Sync(
         } else {
             AiArrayUnmap(dispMapArray);
             AiArrayDestroy(dispMapArray);
-            AiNodeResetParameter(node, str::disp_map);
+            // Arnold drops a disp_map holding no displacement to null, and resetting it from
+            // there counts as a change that rebuilds the mesh, so only reset one that still
+            // holds a displacement.
+            const auto* currentDispMap = AiNodeGetArray(node, str::disp_map);
+            if (currentDispMap != nullptr && AiArrayGetNumElements(currentDispMap) > 0) {
+                AiNodeResetParameter(node, str::disp_map);
+            }
         }
         AiArrayUnmap(shaderArray);
         AiNodeSetArray(node, str::shader, shaderArray);

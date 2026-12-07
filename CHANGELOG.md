@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Changelog
 
+## [7.5.4.3] (Unreleased)
+
+### Bug fixes
+
+- [usd#2880](https://github.com/Autodesk/arnold-usd/issues/2880) - Only reset a mesh's disp_map when it still holds a displacement to avoid slowdowns
+
 ## [7.5.4.1] (Unreleased)
 
 ### Bug fixes
