@@ -82,6 +82,11 @@ protected:
     HDARNOLD_API
     void _Execute(const HdRenderPassStateSharedPtr& renderPassState, const TfTokenVector& renderTags) override;
 
+    /// Computes the camera values reported through GetRenderStats() and hands them to the delegate.
+    ///
+    /// @param renderPassState Pointer to the Hydra Render Pass State.
+    void _UpdateStatsCamera(const HdRenderPassStateSharedPtr& renderPassState);
+
     /// Tells if the aov bindings has changed.
     ///
     /// \param aovBindings Hydra AOV bindings from the render pass.

@@ -18,6 +18,8 @@ import sys
 import filecmp
 import shutil
 
+import SCons.Errors
+
 from utils.system import is_windows, is_darwin, is_linux, LIB_EXTENSION
 from utils.pluginfo import update_plug_info
 from utils import dependencies
@@ -112,7 +114,8 @@ if env['USD_BUILD_MODE'] != 'static':
     libenv.Append(CPPDEFINES = {'MFB_PACKAGE_NAME': 'usdArnold', 'MFB_ALT_PACKAGE_NAME': 'usdArnold'})
     source_files, usd_deps = dependencies.schemas_library(libenv, ['compute_extent.cpp'])
     libenv.Append(LIBS = usd_deps)
-    USD_ARNOLD = libenv.SharedLibrary('usdArnold', source_files, SHLIBPREFIX='')
+    # It exports no symbols, so on Windows the linker writes no import library
+    USD_ARNOLD = libenv.SharedLibrary('usdArnold', source_files, SHLIBPREFIX='', no_import_lib=True)
     # Relative to the plugin root, i.e. the schema usdArnold folder
     schemasLibraryPath = 'usdArnold{}'.format(LIB_EXTENSION)
 
@@ -132,7 +135,9 @@ def create_schema(target, source, env):
         'output': schemasBuildFolder
     })
     print(cmd)
-    os.system(cmd)
+    # Report a failed usdGenSchema here, rather than as update_plug_info not finding plugInfo.json
+    if os.system(cmd) != 0:
+        raise SCons.Errors.BuildError(errstr='usdGenSchema failed to generate the schemas from {}'.format(schemaFile))
     update_plug_info(os.path.join(schemasBuildFolder, 'plugInfo.json'), schemasLibraryPath)
     # plugInfo.json for the executables linking the usdArnold code (e.g. turntable), it doesn't load any library
     if not os.path.exists(os.path.dirname(embeddedPlugInfo)):

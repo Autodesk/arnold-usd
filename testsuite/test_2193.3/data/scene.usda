@@ -1,0 +1,136 @@
+#usda 1.0
+(
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Per-instance overrides of instanced mesh lights (primvars:arnold:light), above a grey ground only lit by the
+# mesh light instances, seen from above. The instance-rate primvars of the point instancers override the light
+# parameters of each instance:
+# - top row: primvars:arnold:light:color, the left pool is red and the right one blue.
+# - middle row: primvars:arnold:light:intensity, the left pool is green and the right one black.
+# - bottom row: nested point instancers, the outer one overriding the color (red on the left, blue on the right)
+#   and the inner one the intensity (bright then dim, in each pair).
+# The prototype lights themselves don't emit.
+
+def PointInstancer "color_override"
+{
+    point3f[] positions = [(-4, 0, -3.5), (4, 0, -3.5)]
+    int[] protoIndices = [0, 0]
+    color3f[] primvars:arnold:light:color = [(1, 0, 0), (0, 0, 1)] (interpolation = "vertex")
+    rel prototypes = </color_override/Prototypes/lamp>
+
+    def Scope "Prototypes"
+    {
+        def Mesh "lamp"
+        {
+            bool primvars:arnold:light = 1 (interpolation = "constant")
+            color3f primvars:arnold:light:color = (1, 1, 1) (interpolation = "constant")
+            float primvars:arnold:light:intensity = 4 (interpolation = "constant")
+            bool primvars:arnold:visibility:camera = 0 (interpolation = "constant")
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            # facing down
+            point3f[] points = [(-0.4, 0, -0.4), (0.4, 0, -0.4), (0.4, 0, 0.4), (-0.4, 0, 0.4)]
+            float3[] extent = [(-0.4, 0, -0.4), (0.4, 0, 0.4)]
+            uniform token subdivisionScheme = "none"
+            double3 xformOp:translate = (0, 1, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+}
+
+def PointInstancer "intensity_override"
+{
+    point3f[] positions = [(-4, 0, 0), (4, 0, 0)]
+    int[] protoIndices = [0, 0]
+    float[] primvars:arnold:light:intensity = [4, 0] (interpolation = "vertex")
+    rel prototypes = </intensity_override/Prototypes/lamp>
+
+    def Scope "Prototypes"
+    {
+        def Mesh "lamp"
+        {
+            bool primvars:arnold:light = 1 (interpolation = "constant")
+            color3f primvars:arnold:light:color = (0, 1, 0) (interpolation = "constant")
+            float primvars:arnold:light:intensity = 1 (interpolation = "constant")
+            bool primvars:arnold:visibility:camera = 0 (interpolation = "constant")
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            # facing down
+            point3f[] points = [(-0.4, 0, -0.4), (0.4, 0, -0.4), (0.4, 0, 0.4), (-0.4, 0, 0.4)]
+            float3[] extent = [(-0.4, 0, -0.4), (0.4, 0, 0.4)]
+            uniform token subdivisionScheme = "none"
+            double3 xformOp:translate = (0, 1, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+}
+
+def PointInstancer "nested_override"
+{
+    point3f[] positions = [(-4, 0, 3.5), (4, 0, 3.5)]
+    int[] protoIndices = [0, 0]
+    color3f[] primvars:arnold:light:color = [(1, 0, 0), (0, 0, 1)] (interpolation = "vertex")
+    rel prototypes = </nested_override/Prototypes/inner>
+
+    def Scope "Prototypes"
+    {
+        def PointInstancer "inner"
+        {
+            point3f[] positions = [(-1.5, 0, 0), (1.5, 0, 0)]
+            int[] protoIndices = [0, 0]
+            float[] primvars:arnold:light:intensity = [4, 1] (interpolation = "vertex")
+            rel prototypes = </nested_override/Prototypes/inner/Prototypes/lamp>
+
+            def Scope "Prototypes"
+            {
+                def Mesh "lamp"
+                {
+                    bool primvars:arnold:light = 1 (interpolation = "constant")
+                    color3f primvars:arnold:light:color = (1, 1, 1) (interpolation = "constant")
+                    float primvars:arnold:light:intensity = 1 (interpolation = "constant")
+                    bool primvars:arnold:visibility:camera = 0 (interpolation = "constant")
+                    int[] faceVertexCounts = [4]
+                    int[] faceVertexIndices = [0, 1, 2, 3]
+                    # facing down
+                    point3f[] points = [(-0.4, 0, -0.4), (0.4, 0, -0.4), (0.4, 0, 0.4), (-0.4, 0, 0.4)]
+                    float3[] extent = [(-0.4, 0, -0.4), (0.4, 0, 0.4)]
+                    uniform token subdivisionScheme = "none"
+                    double3 xformOp:translate = (0, 1, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+    }
+}
+
+def Mesh "ground"
+{
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 3, 2, 1]
+    point3f[] points = [(-10, 0, -6), (10, 0, -6), (10, 0, 6), (-10, 0, 6)]
+    float3[] extent = [(-10, 0, -6), (10, 0, 6)]
+    color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)] (interpolation = "constant")
+    uniform token subdivisionScheme = "none"
+}
+
+def Camera "camera"
+{
+    float focalLength = 18
+    float horizontalAperture = 20.955
+    float verticalAperture = 15.2908
+    double3 xformOp:translate = (0, 12, 0)
+    float xformOp:rotateX = -90
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+}
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        rel camera = </camera>
+        int2 resolution = (160, 120)
+        int arnold:global:AA_samples = 3
+    }
+}

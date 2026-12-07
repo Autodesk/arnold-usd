@@ -32,6 +32,7 @@
 #include "render_delegate.h"
 #include "reader.h"
 
+#include <pxr/base/gf/vec2d.h>
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/envSetting.h>
 
@@ -103,6 +104,9 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (batchCommandLine)
     (percentDone)
     (totalClockTime)
+    (world_to_camera)
+    (world_to_screen)
+    (camera_near_far)
     (renderProgressAnnotation)
     (delegateRenderProducts)
     (orderedVars)
@@ -291,6 +295,7 @@ inline const TfTokenVector& _SupportedSprimTypes()
     // target ArnoldNodeGraph prims, which must therefore appear before light types.
     // Scene-index dependency forwarding dirties lights when graphs change but does
     // not reorder this pass.
+    // A new light type with its own transform must also be added to _ShutterSampledLightTypes.
     static const TfTokenVector r{HdPrimTypeTokens->camera,
                                  HdPrimTypeTokens->coordSys,
                                  HdPrimTypeTokens->material,
@@ -309,6 +314,17 @@ inline const TfTokenVector& _SupportedSprimTypes()
                                  _tokens->ArnoldOptions,
                                  HdPrimTypeTokens->extComputation
                                  /*HdPrimTypeTokens->simpleLight*/};
+    return r;
+}
+
+// The light Sprim types whose arnold light samples its own transform over the shutter, see
+// HdArnoldGenericLight::Sync. They are resynced when the shutter changes (HasPendingChanges). The mesh and
+// geometry lights aren't listed: the arnold mesh_light uses the transform of its mesh, an Rprim.
+inline const TfTokenVector& _ShutterSampledLightTypes()
+{
+    static const TfTokenVector r{HdPrimTypeTokens->distantLight, HdPrimTypeTokens->sphereLight,
+                                 HdPrimTypeTokens->diskLight,    HdPrimTypeTokens->rectLight,
+                                 HdPrimTypeTokens->cylinderLight, HdPrimTypeTokens->domeLight};
     return r;
 }
 
@@ -767,9 +783,11 @@ AtNode* HdArnoldRenderDelegate::_GetOrCreateColorManager()
         return colorManager;
 
     // The OCIO environment variable takes precedence over everything else, then comes the
-    // config path the host application gave us through the render settings (#2730).
+    // config set by the scene, and finally the config path the host application gave us
+    // through the render settings (#2730).
     const char* ocio_path = std::getenv("OCIO");
-    const AtString config(ocio_path ? ocio_path : _ocioConfigPath.c_str());
+    const AtString config(ocio_path ? ocio_path
+        : (!_sceneOcioConfigPath.empty() ? _sceneOcioConfigPath.c_str() : _ocioConfigPath.c_str()));
     if (!config.empty()) {
         // The reading paths create the same color manager when they read the render settings
         // prim, we must not end up with two of them
@@ -842,14 +860,21 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
     // environment variable is not set, as it always takes precedence.
     if (_key == _tokens->ocioConfigPath) {
         if (_value.IsHolding<std::string>()) {
+            const std::string previousConfigPath = _ocioConfigPath;
             _ocioConfigPath = _value.UncheckedGet<std::string>();
             if (!_ocioConfigPath.empty() && std::getenv("OCIO") == nullptr) {
                 // Create the color manager right away, the color spaces might never be set.
                 AtNode* colorManager = _GetOrCreateColorManager();
                 // The color manager could already exist, in which case the above returned it
-                // as-is and we still need to apply the config we just received.
-                if (colorManager != nullptr && AiNodeIs(colorManager, str::color_manager_ocio))
-                    AiNodeSetStr(colorManager, str::config, AtString(_ocioConfigPath.c_str()));
+                // as-is and we still need to apply the config we just received. A config
+                // authored in the scene (color_manager:config) takes precedence over the host
+                // one, as in the usd procedural, so we only replace an empty config or the
+                // one the host gave us before.
+                if (colorManager != nullptr && AiNodeIs(colorManager, str::color_manager_ocio)) {
+                    const AtString currentConfig = AiNodeGetStr(colorManager, str::config);
+                    if (currentConfig.empty() || previousConfigPath == currentConfig.c_str())
+                        AiNodeSetStr(colorManager, str::config, AtString(_ocioConfigPath.c_str()));
+                }
             }
         }
         return;
@@ -1071,6 +1096,10 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
         }
     } else if (TfStringStartsWith(key.GetString(), _tokens->colorManagerNamespace)) {
         const char* cmParamCStr = key.GetText() + _tokens->colorManagerNamespace.GetString().size();
+        // Remember the scene config, so that the color manager we create when the host sends
+        // its config path afterwards still uses it.
+        if (AtString(cmParamCStr) == str::config)
+            _sceneOcioConfigPath = VtValueGetString(value);
         AtNode* colorManager = _GetOrCreateColorManager();
         if (colorManager != nullptr) {
             AtString cmParamStr(cmParamCStr);
@@ -1328,6 +1357,17 @@ HdRenderSettingDescriptorList HdArnoldRenderDelegate::GetRenderSettingDescriptor
     return ret;
 }
 
+void HdArnoldRenderDelegate::SetStatsCamera(
+    const GfMatrix4d& worldToCamera, const GfMatrix4d& worldToNDC, double clipNear, double clipFar)
+{
+    std::lock_guard<std::mutex> lock(_statsCameraMutex);
+    _statsWorldToCamera = worldToCamera;
+    _statsWorldToNDC = worldToNDC;
+    _statsClipNear = clipNear;
+    _statsClipFar = clipFar;
+    _hasStatsCamera = true;
+}
+
 VtDictionary HdArnoldRenderDelegate::GetRenderStats() const
 {
     VtDictionary stats;
@@ -1338,6 +1378,15 @@ VtDictionary HdArnoldRenderDelegate::GetRenderStats() const
 
     const double elapsed = _renderParam->GetElapsedRenderTime() / 1000.0;
     stats[_tokens->totalClockTime] = VtValue(elapsed);
+
+    {
+        std::lock_guard<std::mutex> lock(_statsCameraMutex);
+        if (_hasStatsCamera) {
+            stats[_tokens->world_to_camera] = VtValue(_statsWorldToCamera);
+            stats[_tokens->world_to_screen] = VtValue(_statsWorldToNDC);
+            stats[_tokens->camera_near_far] = VtValue(GfVec2d(_statsClipNear, _statsClipFar));
+        }
+    }
 
     std::string renderStatus = _renderParam->GetRenderStatusString();
     if(!renderStatus.empty())
@@ -2190,7 +2239,8 @@ bool HdArnoldRenderDelegate::HasPendingChanges(HdRenderIndex* renderIndex, const
 
     // When shutter open and shutter close significantly changes, we might not have enough samples for transformation
     // and deformation, so we need to force re-syncing all the prims.
-    if (_renderParam->UpdateShutter(shutter)) {
+    const bool shutterChanged = _renderParam->UpdateShutter(shutter);
+    if (shutterChanged) {
         bits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyTransform | HdChangeTracker::DirtyInstancer |
                 HdChangeTracker::DirtyPrimvar;
         // If the shutter has changed, we also need to update the render camera
@@ -2292,6 +2342,38 @@ bool HdArnoldRenderDelegate::HasPendingChanges(HdRenderIndex* renderIndex, const
             changeTracker.MarkSprimDirty(source, bits);
         }
     };
+    // The lights sample their transform over the shutter interval too. They are Sprims, so they
+    // aren't dirtied with the Rprims above, and we have to resync their transform separately.
+    if (shutterChanged) {
+#ifdef ENABLE_SCENE_INDEX
+        // Like for the Rprims, all the lights are dirtied with a single system message
+        TfHashMap<SdfPath, HdDataSourceLocatorSet, SdfPath::Hash> dirtyLights;
+#endif
+        for (const auto& lightType : _ShutterSampledLightTypes()) {
+            for (const SdfPath& lightId : renderIndex->GetSprimSubtree(lightType, SdfPath::AbsoluteRootPath())) {
+                changes = true;
+#ifdef ENABLE_SCENE_INDEX
+                if (terminalSceneIndex) {
+                    HdDataSourceLocatorSet locators;
+                    HdDirtyBitsTranslator::SprimDirtyBitsToLocatorSet(
+                        terminalSceneIndex->GetPrim(lightId).primType, HdLight::DirtyTransform, &locators);
+                    if (!locators.IsEmpty())
+                        dirtyLights.insert({lightId, locators});
+                    continue;
+                }
+#endif
+                changeTracker.MarkSprimDirty(lightId, HdLight::DirtyTransform);
+            }
+        }
+#ifdef ENABLE_SCENE_INDEX
+        if (!dirtyLights.empty()) {
+            auto dataSource =
+                HdRetainedTypedSampledDataSource<TfHashMap<SdfPath, HdDataSourceLocatorSet, SdfPath::Hash>>::New(
+                    dirtyLights);
+            terminalSceneIndex->SystemMessage(str::t_ArnoldMarkPrimsDirty, dataSource);
+        }
+#endif
+    }
     // First let's process all the dependencies that were removed.
     // We need to remove it from all our maps, and mark all the 
     // sources as being dirty, so that they can update their 
