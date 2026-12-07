@@ -7,7 +7,7 @@
 
 - [usd#2880](https://github.com/Autodesk/arnold-usd/issues/2880) - Only reset a mesh's disp_map when it still holds a displacement to avoid slowdowns
 
-## [7.5.4.1] (Unreleased)
+## [7.5.4.1] 2026-11-10
 
 ### Bug fixes
 
