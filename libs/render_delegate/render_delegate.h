@@ -591,6 +591,13 @@ public:
     HDARNOLD_API
     AtNode* GetShaderOverride(HdRenderIndex* renderIndex);
 
+    /// Get the operator node.
+    ///
+    /// @param renderIndex Pointer to the Hydra render index.
+    /// @return Pointer to the operator node, nullptr if no operator is set.
+    HDARNOLD_API
+    AtNode* GetOperator(HdRenderIndex* renderIndex);
+
     // Store the list of cryptomatte driver names, so that we can get the cryptomatte
     // metadatas in their attribute "custom_attributes"
     /// @param driver Name of a driver used for a cryptomatte AOVs (crypto_material, crypto_asset, crypto_object)
@@ -1070,6 +1077,7 @@ private:
     SdfPath _imager;      ///< Path to the root imager node.
     SdfPath _subdiv_dicing_camera;  ///< Path to the subdiv dicing camera
     SdfPath _shader_override;  ///< Path to the shader_override material
+    SdfPath _operator;  ///< Path to the operator node graph
     AtUniverse* _universe = nullptr; ///< Universe used by the Render Delegate.
     AtRenderSession* _renderSession = nullptr; ///< Render session used by the Render Delegate.
     AtNode* _options = nullptr;          ///< Pointer to the Arnold Options Node.
