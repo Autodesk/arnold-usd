@@ -1,0 +1,15 @@
+Per-instance overrides of instanced mesh lights authored with primvars:arnold:light
+
+see #2193 and #2437
+
+The instance-rate primvars of the point instancers override the light parameters of each mesh light instance.
+Top row: primvars:arnold:light:color, the left pool is red and the right one blue.
+Middle row: primvars:arnold:light:intensity, the left pool is green and the right one black.
+Bottom row: nested point instancers, the outer one overriding the color (red on the left, blue on the right) and the
+inner one the intensity (bright then dim in each pair), which are expanded over the flattened instances of the light.
+The legacy usd reader doesn't instance these mesh lights yet, the test is skipped in the 'usd' pass (see the
+testsuite groups).
+
+author: cyril.pichard
+
+PARAMS: {'scene': 'scene.usda'}
