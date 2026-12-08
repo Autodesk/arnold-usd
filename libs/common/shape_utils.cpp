@@ -18,6 +18,8 @@
 #include "shape_utils.h"
 
 #include "constant_strings.h"
+#include <algorithm>
+#include <mutex>
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/gf/vec4f.h>
@@ -498,5 +500,41 @@ void ArnoldUsdSetGaussianSplatColorSpace(AtNode* node, const TfToken& colorSpace
     if (AiNodeGetStr(node, str::gs_input_color_space) != arnoldColorSpace)
         AiNodeSetStr(node, str::gs_input_color_space, arnoldColorSpace);
 }
+
+#if ARNOLD_VERSION_NUM >= 70504
+std::unordered_map<std::string, int> ArnoldUsdGetVolumeFileChannelTypes(
+    AtUniverse* universe, const AtNode* procParent, const std::string& filename)
+{
+    static std::mutex queryMutex;
+    static bool openVdbInitialized = false;
+    std::lock_guard<std::mutex> lock(queryMutex);
+
+    if (!openVdbInitialized) {
+        // The volume plugin initializes OpenVDB when the first volume node is created, and never uninitializes it.
+        // Creating that first node here, before any query, means the queries find OpenVDB initialized and leave
+        // it alone. Otherwise a query could initialize OpenVDB, let the plugin believe it was already done, and
+        // uninitialize it on return.
+        AtNode* tmpVolume = AiNode(universe, str::volume, AtString(), procParent);
+        if (tmpVolume)
+            AiNodeDestroy(tmpVolume);
+        openVdbInitialized = true;
+    }
+
+    std::unordered_map<std::string, int> types;
+    AtArray* channels = AiVolumeFileGetChannels(filename.c_str());
+    AtArray* channelTypes = AiVolumeFileGetChannelTypes(filename.c_str());
+    if (channels != nullptr && channelTypes != nullptr) {
+        const uint32_t numChannels = std::min(AiArrayGetNumElements(channels), AiArrayGetNumElements(channelTypes));
+        for (uint32_t i = 0; i < numChannels; ++i) {
+            types[AiArrayGetStr(channels, i).c_str()] = AiArrayGetInt(channelTypes, i);
+        }
+    }
+    if (channels != nullptr)
+        AiArrayDestroy(channels);
+    if (channelTypes != nullptr)
+        AiArrayDestroy(channelTypes);
+    return types;
+}
+#endif
 
 PXR_NAMESPACE_CLOSE_SCOPE

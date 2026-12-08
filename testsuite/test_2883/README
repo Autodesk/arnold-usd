@@ -1,0 +1,16 @@
+Several vdb volumes must all load
+
+Since #2740, the channel types of each vdb file are queried with AiVolumeFileGetChannels and
+AiVolumeFileGetChannelTypes while the volume prims are read, which happens in parallel. These
+functions aren't thread-safe: they initialize and uninitialize OpenVDB when it's not initialized
+yet, so concurrent queries could leave the OpenVDB registry empty. Most volumes then failed to
+load ("Grid type Tree_float_5_4_3 is not registered") and rendered empty. The queries are now
+serialized, and the volume plugin initializes OpenVDB before the first one.
+
+The eight volumes of this scene, all reading torus01.vdb, must be rendered.
+
+See #2883
+
+author: sebastien ortega
+
+PARAMS: {'scene': 'test.usda'}
