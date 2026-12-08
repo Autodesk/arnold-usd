@@ -29,6 +29,7 @@
 #include <common_utils.h>
 #include <rendersettings_utils.h>
 #include <pxr/usd/usdGeom/imageable.h>
+#include <pxr/usd/usdGeom/subset.h>
 #include <pxr/usd/usdShade/material.h>
 #include <pxr/usd/usdShade/materialBindingAPI.h>
 #include <pxr/usd/usdShade/nodeGraph.h>
@@ -1175,8 +1176,8 @@ private:
             }
         }
 
-        // material bound to the geometry
-        if (GetKind(prim) == Kind::Other && prim.IsA<UsdGeomImageable>())
+        // material bound to the geometry or to its subsets (UsdGeomSubset is not Imageable)
+        if (GetKind(prim) == Kind::Other && (prim.IsA<UsdGeomImageable>() || prim.IsA<UsdGeomSubset>()))
         {
             // use the same purpose as the reader
             UsdShadeMaterial material = UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial(
