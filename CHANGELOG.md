@@ -11,6 +11,7 @@
 - [usd#2799](https://github.com/Autodesk/arnold-usd/issues/2799) - Support UsdLux `light:filters` on lights and mesh lights in the hydra render delegate and the usd procedural
 - [usd#740](https://github.com/Autodesk/arnold-usd/issues/740) - Support the `arnold:global:operator` render setting in the hydra render delegate legacy render settings path, to assign an operator node graph to the options
 - [usd#2866](https://github.com/Autodesk/arnold-usd/issues/2866) - Support camera transform render settings
+- [usd#2885](https://github.com/Autodesk/arnold-usd/pull/2885) - Run the testsuite of the CMake build without SCons, selecting the tests at build time with the TESTSUITE_PATTERNS environment variable
 
 ### Bug fixes
 
