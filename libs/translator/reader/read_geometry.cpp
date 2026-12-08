@@ -2157,13 +2157,10 @@ AtNode* UsdArnoldReadVolume::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
     // reopens and reparses the whole file, so its result is cached per filename. Prims are read
     // in parallel, and the query isn't thread-safe, see ArnoldUsdGetVolumeFileChannelTypes (#2883).
     std::unordered_map<std::string, std::unordered_map<std::string, int>> channelTypesCache;
-    auto getChannelType = [&](const std::string &file, const std::string &grid) -> int {
+    auto getChannelType = [&channelTypesCache](const std::string &file, const std::string &grid) -> int {
         auto cacheIt = channelTypesCache.find(file);
         if (cacheIt == channelTypesCache.end()) {
-            cacheIt = channelTypesCache
-                          .emplace(file, ArnoldUsdGetVolumeFileChannelTypes(
-                                             reader->GetUniverse(), reader->GetProceduralParent(), file))
-                          .first;
+            cacheIt = channelTypesCache.emplace(file, ArnoldUsdGetVolumeFileChannelTypes(file)).first;
         }
         auto typeIt = cacheIt->second.find(grid);
         return typeIt == cacheIt->second.end() ? AI_VOLUME_CHANNEL_TYPE_UNKNOWN : typeIt->second;

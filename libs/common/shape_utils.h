@@ -241,16 +241,13 @@ void ArnoldUsdSetGaussianSplatColorSpace(AtNode* node, const TfToken& colorSpace
 /// AiVolumeFileGetChannels and AiVolumeFileGetChannelTypes are not thread-safe: when OpenVDB isn't initialized
 /// yet, each call initializes it and uninitializes it before returning. Concurrent calls, or a call running while
 /// the first volume node is created, can then leave the OpenVDB registry empty for the rest of the session, and
-/// every volume fails to load (#2883). This function serializes the queries, and makes sure the volume plugin
-/// initialized OpenVDB for good before the first one, so that the queries never touch the registry.
+/// every volume fails to load (#2883). Before the first query, this function makes sure the volume plugin
+/// initialized OpenVDB for good, so that the queries never touch the registry and can run in parallel.
 ///
-/// @param universe Universe in which a temporary volume node is created, the first time only.
-/// @param procParent Procedural parent of that temporary node, or nullptr.
 /// @param filename Path to the volume file.
 /// @return Channel types keyed by channel name, empty if the file can't be read.
 ARCH_HIDDEN
-std::unordered_map<std::string, int> ArnoldUsdGetVolumeFileChannelTypes(
-    AtUniverse* universe, const AtNode* procParent, const std::string& filename);
+std::unordered_map<std::string, int> ArnoldUsdGetVolumeFileChannelTypes(const std::string& filename);
 #endif
 
 

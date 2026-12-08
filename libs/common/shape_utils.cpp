@@ -502,23 +502,30 @@ void ArnoldUsdSetGaussianSplatColorSpace(AtNode* node, const TfToken& colorSpace
 }
 
 #if ARNOLD_VERSION_NUM >= 70504
-std::unordered_map<std::string, int> ArnoldUsdGetVolumeFileChannelTypes(
-    AtUniverse* universe, const AtNode* procParent, const std::string& filename)
+std::unordered_map<std::string, int> ArnoldUsdGetVolumeFileChannelTypes(const std::string& filename)
 {
-    static std::mutex queryMutex;
+    // The volume plugin initializes OpenVDB when the first volume node is created, and never uninitializes it.
+    // Creating that first node here, before any query, means the queries find OpenVDB initialized and leave it
+    // alone, so they can run in parallel. Otherwise a query could initialize OpenVDB, let the plugin believe it
+    // was already done, and uninitialize it on return. Plugin initialization is process-wide, so the temporary
+    // node goes into a throwaway universe, which leaves the scene untouched.
+    static std::once_flag initFlag;
     static bool openVdbInitialized = false;
-    std::lock_guard<std::mutex> lock(queryMutex);
+    std::call_once(initFlag, []() {
+        AtUniverse* tmpUniverse = AiUniverse();
+        AtNode* tmpVolume = AiNode(tmpUniverse, str::volume);
+        openVdbInitialized = tmpVolume != nullptr;
+        AiUniverseDestroy(tmpUniverse);
+        if (!openVdbInitialized)
+            AiMsgWarning("[usd] Could not create a volume node to initialize OpenVDB, vdb files will be queried serially");
+    });
 
-    if (!openVdbInitialized) {
-        // The volume plugin initializes OpenVDB when the first volume node is created, and never uninitializes it.
-        // Creating that first node here, before any query, means the queries find OpenVDB initialized and leave
-        // it alone. Otherwise a query could initialize OpenVDB, let the plugin believe it was already done, and
-        // uninitialize it on return.
-        AtNode* tmpVolume = AiNode(universe, str::volume, AtString(), procParent);
-        if (tmpVolume)
-            AiNodeDestroy(tmpVolume);
-        openVdbInitialized = true;
-    }
+    // Fallback in case OpenVDB couldn't be initialized: serialize the queries, which can then still
+    // initialize and uninitialize OpenVDB.
+    static std::mutex queryMutex;
+    std::unique_lock<std::mutex> lock(queryMutex, std::defer_lock);
+    if (!openVdbInitialized)
+        lock.lock();
 
     std::unordered_map<std::string, int> types;
     AtArray* channels = AiVolumeFileGetChannels(filename.c_str());
