@@ -459,8 +459,6 @@ void ComputeMotionRange(UsdStageRefPtr _stage, const UsdPrim &options,  TimeSett
 static bool IsRenderSettingsPath(const UsdStageRefPtr &stage, const std::string &path) {
     UsdPrim options = stage->GetPrimAtPath(SdfPath(path));
     return options && (options.GetTypeName() == str::t_ArnoldOptions || options.IsA<UsdRenderSettings>());
-    // TODO We should be able to compute the motion range after
-    //ComputeMotionRange(_stage, options, _time);
 }
 
 // Searches the stage for a render settings primitive
@@ -474,7 +472,6 @@ static std::string SearchRenderSettingsPath(const UsdStageRefPtr &stage) {
             const UsdPrim &prim(*iter);
             if (prim.IsA<UsdRenderSettings>()) {
                 return prim.GetPath().GetString();
-                //ComputeMotionRange(_stage, prim, _time);
             }
         }
     } else {
@@ -485,7 +482,6 @@ static std::string SearchRenderSettingsPath(const UsdStageRefPtr &stage) {
             const UsdPrim &prim(*iter);
             if (prim.IsA<UsdRenderSettings>() || prim.GetTypeName() == str::t_ArnoldOptions) {
                 return prim.GetPath().GetString();
-                //ComputeMotionRange(_stage, prim, _time);
             }
         }
     }
@@ -537,6 +533,7 @@ void ChooseRenderSettings(UsdStageRefPtr _stage, std::string &_renderSettings, T
     // If nothing is found, the render settings name is left untouched.
     if (!found.empty())
         _renderSettings = found;
+    // TODO We should be able to compute the motion range after choosing the render settings
 }
 
 void SetArnoldDefaultOptions(AtUniverse *universe)
