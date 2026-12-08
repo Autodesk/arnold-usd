@@ -574,7 +574,7 @@ void ReadStageUpAxis(const UsdStageRefPtr &stage, AtUniverse *universe)
     AiNodeSetStr(options, str::up_axis, str::z);
 }
 
-AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &context,
+AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &context, 
     ProceduralReader *reader, const TimeSettings &time, AtUniverse *universe, SdfPath& cameraPath) {
 
     AtNode *options = AiUniverseGetOptions(universe);
