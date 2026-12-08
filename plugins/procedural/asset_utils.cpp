@@ -1435,7 +1435,12 @@ inline void FilterUnusedDependencies(const UsdStageRefPtr& stage, const ArnoldIg
                 return false;
             }
 
-            // dependencies that are not authored on a prim (sublayers) are always kept
+            // only the assets of attributes are filtered. The composition arcs (references, payloads, clips)
+            // and the sublayers are always kept, the stage composes them whether or not the prim is rendered.
+            if (dep.type != USDDependency::Type::Attribute)
+                return true;
+
+            // dependencies that are not authored on a prim are always kept
             if (!dep.layer || dep.primPath.IsEmpty())
                 return true;
 
