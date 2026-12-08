@@ -4,7 +4,6 @@ options
  outputs "RGBA RGBA myfilter mydriver"
  xres 160
  yres 120
- camera "cam"
 }
 
 gaussian_filter
@@ -19,16 +18,9 @@ driver_tiff
  color_space "sRGB"
 }
 
-# The host scene has no light, so Arnold creates its default lights. They are oriented with the up_axis user data
-# of the options, which is not set by the host scene, so they stay oriented for a Y up scene.
-persp_camera
-{
- name cam
- position 8 8 8
- look_at 0 0 0
- up 0 1 0
- fov 40
-}
+# The host scene has no camera and no light, so Arnold creates a default camera and default lights. They are
+# oriented with the up_axis user data of the options, which is not set by the host scene, so they stay oriented for
+# a Y up scene. If the procedural set up_axis to "z", the framing of the box would be obviously different.
 
 usd
 {

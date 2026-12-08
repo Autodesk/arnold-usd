@@ -4,8 +4,8 @@
     upAxis = "Z"
 )
 
-# A Z up stage with a box taller along Z. It's loaded by a usd procedural, which must not set the up_axis user
-# data of the options of the host scene (#2876).
+# A Z up stage with a box taller along Z, rotated so the default camera sees its front, side and top faces.
+# It's loaded by a usd procedural, which must not set the up_axis user data of the options of the host scene (#2876).
 def Xform "world"
 {
     def Material "grey"
@@ -29,6 +29,7 @@ def Xform "world"
         double size = 2
         float3[] extent = [(-1, -1, -1), (1, 1, 1)]
         double3 xformOp:scale = (0.5, 0.5, 2)
-        uniform token[] xformOpOrder = ["xformOp:scale"]
+        float3 xformOp:rotateXYZ = (30, 40, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ", "xformOp:scale"]
     }
 }
