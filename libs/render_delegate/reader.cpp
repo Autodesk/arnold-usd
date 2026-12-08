@@ -313,6 +313,8 @@ void HydraArnoldReader::ReadStage(UsdStageRefPtr stage,
                 _renderCameraPath = SdfPath(cameraPrim.GetPath());
         }
 
+        // Unlike UsdArnoldReader, this isn't gated on the AI_NODE_OPTIONS mask: the mask given to SetMask() is
+        // overwritten with AI_NODE_ALL above when there's no procedural parent, and the delegate has no getter for it.
         ReadStageUpAxis(stage, _universe);
 
         {
