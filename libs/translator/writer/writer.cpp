@@ -56,6 +56,13 @@ static UsdArnoldWriterRegistry *s_writerRegistry = nullptr;
 static const SdfPath s_renderScope("/Render");
 static const SdfPath s_renderProductsScope("/Render/Products");
 static const SdfPath s_renderVarsScope("/Render/Vars");
+
+// AiNodeLookUpUserParameter succeeds for any type, so we also need to check that it's a string
+static bool IsStringUserParam(const AtNode *node, AtString name)
+{
+    const AtUserParamEntry *entry = AiNodeLookUpUserParameter(node, name);
+    return entry != nullptr && AiUserParamGetType(entry) == AI_TYPE_STRING;
+}
 /**
  *  Write out a given Arnold universe to a USD stage.
  **/
@@ -124,7 +131,7 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
 
     if (!_upAxis.empty()) {
         UsdGeomSetStageUpAxis(_stage, TfToken(_upAxis));
-    } else if (options && AiNodeLookUpUserParameter(options, str::up_axis) != nullptr) {
+    } else if (options && IsStringUserParam(options, str::up_axis)) {
         // No upAxis was requested explicitly, so we use the up_axis user data of the options, as set by the
         // readers for a Z up stage (#2876). The stage upAxis is either "Y" or "Z".
         std::string optionsUpAxis = AiNodeGetStr(options, str::up_axis).c_str();
