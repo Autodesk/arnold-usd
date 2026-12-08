@@ -1059,10 +1059,37 @@ private:
         return it != typeMap.end() ? it->second : -1;
     }
 
+    static Kind GetKindFromNodeType(int nodeType)
+    {
+        switch (nodeType)
+        {
+            case AI_NODE_LIGHT: return Kind::Light;
+            case AI_NODE_SHADER: return Kind::Shader;
+            case AI_NODE_OPERATOR: return Kind::Operator;
+            case AI_NODE_IMAGER: return Kind::Imager;
+            case AI_NODE_DRIVER: return Kind::Driver;
+            default: return Kind::Other;
+        }
+    }
+
     static Kind GetKind(const UsdPrim& prim)
     {
         if (prim.IsA<UsdShadeShader>())
+        {
+            // imagers and operators are authored as Shader prims with an arnold: shader id
+            TfToken id;
+            if (UsdShadeShader(prim).GetShaderId(&id) && TfStringStartsWith(id.GetString(), "arnold:"))
+            {
+                const AtNodeEntry* entry = AiNodeEntryLookUp(AtString(id.GetText() + 7));
+                if (entry)
+                {
+                    const Kind kind = GetKindFromNodeType(AiNodeEntryGetType(entry));
+                    if (kind == Kind::Imager || kind == Kind::Operator)
+                        return kind;
+                }
+            }
             return Kind::Shader;
+        }
         // Material is a node graph
         if (prim.IsA<UsdShadeNodeGraph>())
             return Kind::NodeGraph;
@@ -1075,15 +1102,7 @@ private:
         if (lightTypes.count(typeName))
             return Kind::Light;
 
-        switch (GetArnoldNodeType(typeName))
-        {
-            case AI_NODE_LIGHT: return Kind::Light;
-            case AI_NODE_SHADER: return Kind::Shader;
-            case AI_NODE_OPERATOR: return Kind::Operator;
-            case AI_NODE_IMAGER: return Kind::Imager;
-            case AI_NODE_DRIVER: return Kind::Driver;
-            default: return Kind::Other;
-        }
+        return GetKindFromNodeType(GetArnoldNodeType(typeName));
     }
 
     static std::string GetShaderId(const UsdPrim& prim)

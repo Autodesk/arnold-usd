@@ -20,6 +20,8 @@ only used by the displacement shader is skipped; ignore_shaders keeps it. With i
 the parameter defines arnold_texture_asset=0). Without ignore_unused nothing is
 skipped.
 
+imagers_operators.usda has an imager (imager_overlay) and an operator (materialx) authored as Shader prims with an arnold: id, in node graphs, each with an asset. ignore_imagers.usda and ignore_operators.usda author the flags, and the asset of the ignored node is skipped.
+
 author: peter.horvath@autodesk.com
 
 PARAMS: {}

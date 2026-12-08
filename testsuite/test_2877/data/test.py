@@ -33,6 +33,7 @@ if get_arnold_version() < MIN_ARNOLD_VERSION:
 
 USED = {'bump_only.png', 'shared.png', 'chain.png', 'normal.png', 'base.png', 'lone.png', 'dome.png', 'disp.png', 'osl.png'}
 ALL = USED | {'orphan.png'}
+IMAGER_OPERATOR = {'imager_font.ttf', 'operator_look.mtlx'}
 
 
 def get_textures(scene, flags):
@@ -74,6 +75,11 @@ CASES = [
     ('test_ignore_unused_bump', 'ignore_bump.usda', ['ignore_unused'], USED - {'bump_only.png', 'chain.png'}),
     # the displacement of the materials is cut
     ('test_ignore_unused_displacement', 'ignore_displacement.usda', ['ignore_unused'], USED - {'disp.png'}),
+    # imagers and operators authored as Shader prims with an arnold: id
+    ('test_imagers_operators_without_ignore_unused', 'imagers_operators.usda', [], IMAGER_OPERATOR),
+    ('test_ignore_unused_imagers_operators', 'imagers_operators.usda', ['ignore_unused'], IMAGER_OPERATOR),
+    ('test_ignore_unused_imagers', 'ignore_imagers.usda', ['ignore_unused'], IMAGER_OPERATOR - {'imager_font.ttf'}),
+    ('test_ignore_unused_operators', 'ignore_operators.usda', ['ignore_unused'], IMAGER_OPERATOR - {'operator_look.mtlx'}),
 ]
 
 AiBegin()
