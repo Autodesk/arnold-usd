@@ -1041,10 +1041,13 @@ private:
     };
 
     /// Arnold node types of the Arnold schema prim types (ArnoldGobo, ArnoldSetParameter...)
-    static int GetArnoldNodeType(const std::string& primTypeName)
+    /// The map is built on the first lookup, from the node entries that are loaded at that time. It is not shared
+    /// between the graphs, so the plugins that are loaded for a scene are taken into account.
+    int GetArnoldNodeType(const std::string& primTypeName) const
     {
-        static const std::unordered_map<std::string, int> typeMap = []() {
-            std::unordered_map<std::string, int> map;
+        if (!m_nodeTypesBuilt)
+        {
+            m_nodeTypesBuilt = true;
             AtNodeEntryIterator* iter = AiUniverseGetNodeEntryIterator(AI_NODE_ALL);
             while (!AiNodeEntryIteratorFinished(iter))
             {
@@ -1053,13 +1056,12 @@ private:
                 if (usdName.empty())
                     continue;
                 usdName[0] = (char)std::toupper(usdName[0]);
-                map["Arnold" + usdName] = AiNodeEntryGetType(entry);
+                m_nodeTypes["Arnold" + usdName] = AiNodeEntryGetType(entry);
             }
             AiNodeEntryIteratorDestroy(iter);
-            return map;
-        }();
-        auto it = typeMap.find(primTypeName);
-        return it != typeMap.end() ? it->second : -1;
+        }
+        auto it = m_nodeTypes.find(primTypeName);
+        return it != m_nodeTypes.end() ? it->second : -1;
     }
 
     static Kind GetKindFromNodeType(int nodeType)
@@ -1075,7 +1077,7 @@ private:
         }
     }
 
-    static Kind GetKind(const UsdPrim& prim)
+    Kind GetKind(const UsdPrim& prim) const
     {
         if (prim.IsA<UsdShadeShader>())
         {
@@ -1292,6 +1294,8 @@ private:
     bool m_isProcedural;
 
     bool m_built = false;
+    mutable bool m_nodeTypesBuilt = false;
+    mutable std::unordered_map<std::string, int> m_nodeTypes;
     std::unordered_set<SdfPath, SdfPath::Hash> m_used;
     UsdShadeMaterialBindingAPI::BindingsCache m_bindingsCache;
     UsdShadeMaterialBindingAPI::CollectionQueryCache m_collectionQueryCache;
