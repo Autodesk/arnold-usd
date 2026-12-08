@@ -562,7 +562,8 @@ void SetRegion(AtNode* options, const GfVec4f& windowNDC, const GfVec2i& resolut
 
 void ReadStageUpAxis(const UsdStageRefPtr &stage, AtUniverse *universe)
 {
-    // Only translate Z, as Y is the default
+    // Only translate Z, as Y is the default. A Y up stage doesn't reset an up_axis that was previously set on the
+    // options (e.g. when several stages are loaded in the same universe, or if it was declared on purpose in an .ass).
     if (!stage || UsdGeomGetStageUpAxis(stage) != UsdGeomTokens->z)
         return;
     AtNode *options = AiUniverseGetOptions(universe);
