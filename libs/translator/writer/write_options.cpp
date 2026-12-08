@@ -23,13 +23,13 @@
 #include <pxr/base/tf/token.h>
 #include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/base/tf/pathUtils.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/usd/usdRender/product.h>
 #include <pxr/usd/usdRender/settings.h>
 #include <pxr/usd/usdRender/var.h>
 
-#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -353,13 +353,10 @@ void UsdArnoldWriteOptions::Write(const AtNode *node, UsdArnoldWriter &writer)
     // explicitly set on the writer, as it would contradict the stage and take precedence over it when read back.
     const AtUserParamEntry *upAxisEntry = AiNodeLookUpUserParameter(node, str::up_axis);
     if (upAxisEntry != nullptr && AiUserParamGetType(upAxisEntry) == AI_TYPE_STRING) {
-        std::string optionsUpAxis = AiNodeGetStr(node, str::up_axis).c_str();
-        std::string stageUpAxis = UsdGeomGetStageUpAxis(stage).GetString();
-        for (char &c : optionsUpAxis)
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        for (char &c : stageUpAxis)
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (!writer.GetUpAxis().empty() || optionsUpAxis == stageUpAxis)
+        const AtString optionsUpAxis = AiNodeGetStr(node, str::up_axis);
+        const TfToken stageUpAxis = UsdGeomGetStageUpAxis(stage);
+        if (!writer.GetUpAxis().empty() || (optionsUpAxis == str::z && stageUpAxis == UsdGeomTokens->z) ||
+            (optionsUpAxis == str::y && stageUpAxis == UsdGeomTokens->y))
             _exportedAttrs.insert("up_axis");
     }
 

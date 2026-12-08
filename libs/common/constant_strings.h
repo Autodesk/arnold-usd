@@ -608,6 +608,7 @@ ASTR(wrap_mode);
 ASTR(wrapS);
 ASTR(wrapT);
 ASTR(xres);
+ASTR(y);
 ASTR(yres);
 ASTR(Z);
 ASTR(z);

@@ -24,10 +24,10 @@
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdGeom/xform.h>
 #include <pxr/usd/usdGeom/scope.h>
 #include <pxr/base/vt/dictionary.h>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -133,12 +133,12 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
         UsdGeomSetStageUpAxis(_stage, TfToken(_upAxis));
     } else if (options && IsStringUserParam(options, str::up_axis)) {
         // No upAxis was requested explicitly, so we use the up_axis user data of the options, as set by the
-        // readers for a Z up stage (#2876). The stage upAxis is either "Y" or "Z".
-        std::string optionsUpAxis = AiNodeGetStr(options, str::up_axis).c_str();
-        for (char &c : optionsUpAxis)
-            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        if (optionsUpAxis == "Y" || optionsUpAxis == "Z")
-            UsdGeomSetStageUpAxis(_stage, TfToken(optionsUpAxis));
+        // readers for a Z up stage (#2876). Arnold only supports "y" and "z".
+        const AtString optionsUpAxis = AiNodeGetStr(options, str::up_axis);
+        if (optionsUpAxis == str::z)
+            UsdGeomSetStageUpAxis(_stage, UsdGeomTokens->z);
+        else if (optionsUpAxis == str::y)
+            UsdGeomSetStageUpAxis(_stage, UsdGeomTokens->y);
     }
     if (_metersPerUnit > 0.f)
         UsdGeomSetStageMetersPerUnit(_stage, static_cast<double>(_metersPerUnit));
