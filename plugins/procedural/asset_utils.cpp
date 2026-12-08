@@ -31,6 +31,8 @@
 #include <parameters_utils.h>
 #include <pxr/usd/usdGeom/imageable.h>
 #include <pxr/usd/usdGeom/subset.h>
+#include <pxr/usd/usdLux/boundableLightBase.h>
+#include <pxr/usd/usdLux/nonboundableLightBase.h>
 #include <pxr/usd/usdShade/material.h>
 #include <pxr/usd/usdShade/materialBindingAPI.h>
 #include <pxr/usd/usdShade/nodeGraph.h>
@@ -1101,9 +1103,8 @@ private:
             return Kind::NodeGraph;
         if (typeName == "LightFilter")
             return Kind::Shader;
-        static const std::unordered_set<std::string> lightTypes = {
-            "DistantLight", "DomeLight", "DiskLight", "SphereLight", "RectLight", "GeometryLight", "CylinderLight"};
-        if (lightTypes.count(typeName))
+        // all the UsdLux lights, including PortalLight, PluginLight and the custom ones
+        if (prim.IsA<UsdLuxBoundableLightBase>() || prim.IsA<UsdLuxNonboundableLightBase>())
             return Kind::Light;
 
         return GetKindFromNodeType(GetArnoldNodeType(typeName));
