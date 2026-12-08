@@ -28,6 +28,7 @@
 #include <pxr/usd/usdRender/settings.h>
 #include <common_utils.h>
 #include <rendersettings_utils.h>
+#include <parameters_utils.h>
 #include <pxr/usd/usdGeom/imageable.h>
 #include <pxr/usd/usdGeom/subset.h>
 #include <pxr/usd/usdShade/material.h>
@@ -1095,6 +1096,9 @@ private:
             return Kind::NodeGraph;
 
         const std::string typeName = prim.GetTypeName().GetString();
+        // The graphs that the render settings, the lights, the shapes... refer to, they are not Imageable roots
+        if (typeName == "ArnoldNodeGraph")
+            return Kind::NodeGraph;
         if (typeName == "LightFilter")
             return Kind::Shader;
         static const std::unordered_set<std::string> lightTypes = {
@@ -1168,6 +1172,16 @@ private:
         return IsIgnoredNode(input);
     }
 
+    /// Appends a link if the string is the path of a prim of the stage.
+    void AddPathLink(const UsdPrim& prim, const UsdAttribute& attr, const std::string& str, std::vector<Link>& links) const
+    {
+        if (str.empty() || str[0] != '/' || !SdfPath::IsValidPathString(str))
+            return;
+        const SdfPath path(str);
+        if (path != prim.GetPath() && m_stage->GetPrimAtPath(path))
+            links.push_back({path, attr.GetName().GetString()});
+    }
+
     /// Appends all the links of the prim: the prims that it refers to.
     void GetLinks(const UsdPrim& prim, std::vector<Link>& links)
     {
@@ -1182,6 +1196,27 @@ private:
                 if (target.GetPrimPath() != prim.GetPath())
                     links.push_back({target.GetPrimPath(), attr.GetName().GetString()});
             }
+        }
+
+        // Node parameters that the reader resolves from strings holding a prim path: arnold:shader of the shapes,
+        // arnold:filters of the lights, arnold:global:background, atmosphere, imager... of the render settings.
+        // The paths are resolved on the stage, a prim that was remapped by a reference (primvars:arnold:name)
+        // is not found.
+        for (const UsdAttribute& attr : prim.GetAuthoredAttributes())
+        {
+            const SdfValueTypeName typeName = attr.GetTypeName();
+            if (typeName != SdfValueTypeNames->String && typeName != SdfValueTypeNames->StringArray)
+                continue;
+            VtValue value;
+            if (!attr.Get(&value, UsdTimeCode::EarliestTime()))
+                continue;
+            if (value.IsHolding<VtArray<std::string>>())
+            {
+                for (const std::string& str : value.UncheckedGet<VtArray<std::string>>())
+                    AddPathLink(prim, attr, str, links);
+            }
+            else
+                AddPathLink(prim, attr, VtValueGetString(value), links);
         }
 
         // light filters

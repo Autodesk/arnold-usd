@@ -31,3 +31,12 @@ def Scope "materials"
         }
     }
 }
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        custom string arnold:global:imager = "/materials/imager"
+        custom string arnold:global:operator = "/materials/operator"
+    }
+}
