@@ -266,6 +266,33 @@ The build script will now try to find the `pxrConfig.cmake` file coming with any
 - `PREFIX_BIN`: Directory to install the binaries under.
 - `PREFIX_DOCS`: Directory to install the documentation under.
 
+### Running the testsuite
+
+With `BUILD_TESTSUITE`, the `testsuite` target builds the test programs, installs the build and runs the tests of the testsuite folder against the install, with `tools/run_testsuite.py` (SCons isn't needed). These cache variables set what it runs:
+
+- `TESTSUITE_PATTERNS`: The tests to run: test names, globs or groups (e.g. `test_1234`, `test_00*`, `testsuite:interactive_engine`, or `testsuite` for all of them), separated by spaces or semicolons. Defaults to `testsuite`.
+- `TESTSUITE_WORKERS`: How many tests run in parallel. Defaults to 8.
+- `TESTSUITE_OUTPUT`: Folder of the test results and reports. Defaults to `testsuite_results` in the build folder.
+- `TESTSUITE_JUNIT_NAME`: Name of the JUnit report, none when empty.
+- `TESTSUITE_REPORT_ONLY_FAILED`: Keep only the results of the failed tests in the HTML report.
+- `TESTSUITE_TIMELIMIT`: Time limit of each test, in seconds. Defaults to 60.
+
+An environment variable with the same name overrides each of them when the target is built, without reconfiguring. `TESTSUITE_UPDATE_REFERENCE=1` also updates the references of the tests that run, and `TESTSUITE_PASSES` selects the passes (`usd`, `hydra`, `hydra2`). To run two tests, in PowerShell:
+
+~~~powershell
+$env:TESTSUITE_PATTERNS="test_1234 test_1235"; cmake --build build --config Release --target testsuite
+~~~
+
+With a POSIX shell:
+
+~~~bash
+TESTSUITE_PATTERNS="test_1234 test_1235" cmake --build build --target testsuite
+~~~
+
+The tests whose `data/test.cpp` is a program are built by the `testsuite` target, all of them, whatever tests run. The interactive USD tests (`program_env` `interactive_usd`) share a single program.
+
+The `testlist`, `testgroups` and `testerrors` targets list the tests of `TESTSUITE_PATTERNS`, the groups of tests, and the tests that didn't pass in the results folder. The `maketest` target creates the test named by the `TESTSUITE_TEST` environment variable (e.g. `test_2900`) from the templates of `testsuite/common`.
+
 ## Examples
 
 In our examples we create a subfolder inside the source repository named `build` then run the cmake cmake configuration from there.
