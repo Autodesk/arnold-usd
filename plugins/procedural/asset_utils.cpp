@@ -1178,8 +1178,9 @@ private:
         // material bound to the geometry
         if (GetKind(prim) == Kind::Other && prim.IsA<UsdGeomImageable>())
         {
+            // use the same purpose as the reader
             UsdShadeMaterial material = UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial(
-                &m_bindingsCache, &m_collectionQueryCache);
+                &m_bindingsCache, &m_collectionQueryCache, UsdShadeTokens->full);
             if (material)
                 links.push_back({material.GetPath(), "material:binding"});
         }
