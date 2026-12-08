@@ -1204,7 +1204,7 @@ private:
     void CollectUsedPrims()
     {
         std::vector<SdfPath> stack;
-        for (const UsdPrim& prim : UsdPrimRange::Stage(m_stage))
+        for (const UsdPrim& prim : UsdPrimRange::Stage(m_stage, UsdTraverseInstanceProxies()))
         {
             if (IsRoot(prim) && m_used.insert(prim.GetPath()).second)
                 stack.push_back(prim.GetPath());
