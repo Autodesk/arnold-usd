@@ -8,6 +8,8 @@ no arnold primvar, so its instances keep their UsdLux links. The prototype of th
 (primvars:arnold:use_light_group / primvars:arnold:light_group) holding only the green light, which UsdLux links to
 nothing: it takes precedence over the per-instance links, and the three instances are only lit in green. The prototype
 of the back row only has an arnold shadow group, so its instances keep their UsdLux light links, like the front row.
+The red and blue lights only cast shadows (UsdLux shadowLink) from shadow_1 and shadow_2: the instancer gets per-instance
+shadow groups, and the arnold shadow group of the back row (the white light only) must remove these shadows from the ground.
 Before the fix, the per-instance light groups set on the instancer overrode the light group of the middle row.
 The "usd" pass has its own reference image (ref/reference.usd.tif): the legacy reader doesn't apply the arnold light
 group of the prototype to the native instances yet, the middle row keeps its UsdLux links.

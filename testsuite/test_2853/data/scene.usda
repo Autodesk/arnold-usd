@@ -152,7 +152,7 @@ def Xform "world"
         }
 
         def DistantLight "red" (
-            prepend apiSchemas = ["CollectionAPI:lightLink"]
+            prepend apiSchemas = ["CollectionAPI:lightLink", "CollectionAPI:shadowLink"]
         )
         {
             uniform bool collection:lightLink:includeRoot = 0
@@ -162,6 +162,8 @@ def Xform "world"
                 </world/instances/group_1>,
                 </world/instances/shadow_1>,
             ]
+            uniform bool collection:shadowLink:includeRoot = 0
+            rel collection:shadowLink:includes = </world/instances/shadow_1>
             float inputs:angle = 1
             color3f inputs:color = (1, 0, 0)
             bool inputs:normalize = 1
@@ -171,7 +173,7 @@ def Xform "world"
         }
 
         def DistantLight "blue" (
-            prepend apiSchemas = ["CollectionAPI:lightLink"]
+            prepend apiSchemas = ["CollectionAPI:lightLink", "CollectionAPI:shadowLink"]
         )
         {
             uniform bool collection:lightLink:includeRoot = 0
@@ -180,6 +182,8 @@ def Xform "world"
                 </world/instances/group_2>,
                 </world/instances/shadow_2>,
             ]
+            uniform bool collection:shadowLink:includeRoot = 0
+            rel collection:shadowLink:includes = </world/instances/shadow_2>
             float inputs:angle = 1
             color3f inputs:color = (0, 0, 1)
             bool inputs:normalize = 1

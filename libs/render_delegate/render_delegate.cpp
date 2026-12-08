@@ -1993,8 +1993,7 @@ VtArray<TfToken> HdArnoldRenderDelegate::_GetRprimCategories(
 namespace {
 // The light (or shadow) group of a shape can be authored with its arnold primvars, e.g.
 // primvars:arnold:use_light_group and primvars:arnold:light_group holding arnold node names, as C4DtoA
-// does. It then takes precedence over the UsdLux light linking (#2835). Returns true if the rprim enables it,
-// in which case its group is set again, to resolve the node names against the current lights.
+// does. It then takes precedence over the UsdLux light linking (#2835).
 // Returns true if the rprim enables its light (or shadow) group with the arnold primvar useGroup.
 bool _HasArnoldGroupPrimvar(HdSceneDelegate* sceneDelegate, const SdfPath& id, const TfToken& useGroup)
 {
@@ -2002,6 +2001,8 @@ bool _HasArnoldGroupPrimvar(HdSceneDelegate* sceneDelegate, const SdfPath& id, c
     return !useValue.IsEmpty() && VtValueGetBool(useValue);
 }
 
+// Returns true if the rprim enables it, in which case its group is set again, to resolve the node names against the
+// current lights.
 bool _ApplyArnoldGroupPrimvar(
     HdSceneDelegate* sceneDelegate, const SdfPath& id, AtNode* node, const TfToken& useGroup, const TfToken& group,
     const AtString& useGroupParam, const AtString& groupParam, HdArnoldRenderDelegate* renderDelegate)
@@ -2061,11 +2062,20 @@ void HdArnoldRenderDelegate::ApplyInstanceLightLinking(
     if (instancerNode == nullptr)
         return;
 
+    // The groups authored by the arnold primvars of the prototype, already set on the shape by ApplyLightLinking,
+    // take precedence over the UsdLux light linking (#2835). They are constant, so they apply to all the instances,
+    // and the per-instance groups, which would override them, are removed (#2853).
+    const bool keepLightGroup =
+        !instanceCategories.empty() && _HasArnoldGroupPrimvar(sceneDelegate, id, _tokens->arnoldUseLightGroup);
+    const bool keepShadowGroup =
+        !instanceCategories.empty() && _HasArnoldGroupPrimvar(sceneDelegate, id, _tokens->arnoldUseShadowGroup);
+
     // Group the instances by categories, so that each unique light list is only stored once on the
-    // instancer, and indexed per instance through the valueidxs_ parameters.
+    // instancer, and indexed per instance through the valueidxs_ parameters. Nothing to group when both groups
+    // are kept.
     std::vector<VtArray<TfToken>> groups;
     std::vector<uint32_t> valueIdxs;
-    if (!instanceCategories.empty()) {
+    if (!instanceCategories.empty() && !(keepLightGroup && keepShadowGroup)) {
         // The instance categories are combined with the shape and instancer categories.
         const VtArray<TfToken> categories = _GetRprimCategories(sceneDelegate, id, instanceCategories);
         std::map<std::vector<TfToken>, uint32_t> groupIndices;
@@ -2100,14 +2110,6 @@ void HdArnoldRenderDelegate::ApplyInstanceLightLinking(
         resetUserParam(instancerNode, instanceIdxs);
         resetUserParam(instancerNode, valueIdxsParam);
     };
-
-    // The groups authored by the arnold primvars of the prototype, already set on the shape by ApplyLightLinking,
-    // take precedence over the UsdLux light linking (#2835). They are constant, so they apply to all the instances,
-    // and the per-instance groups, which would override them, are removed (#2853).
-    const bool keepLightGroup =
-        !groups.empty() && _HasArnoldGroupPrimvar(sceneDelegate, id, _tokens->arnoldUseLightGroup);
-    const bool keepShadowGroup =
-        !groups.empty() && _HasArnoldGroupPrimvar(sceneDelegate, id, _tokens->arnoldUseShadowGroup);
 
     std::lock_guard<std::mutex> guard(_lightLinkingMutex);
     const auto lightEmpty = groups.empty() || keepLightGroup || _lightLinks.empty() ||
