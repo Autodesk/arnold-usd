@@ -1,0 +1,11 @@
+Disk lights with shaping are translated as spot lights
+
+A DiskLight with shaping:cone:angle must be an arnold spot light, so that the spot light
+filters (gobo here) work on it. It must render like the SphereLight with the same radius
+and shaping on the left, which is already a spot light.
+
+See #1541
+
+author: sebastien.blaineau.ortega@autodesk.com
+
+PARAMS: {'scene':'test.usda'}

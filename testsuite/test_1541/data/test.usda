@@ -1,0 +1,113 @@
+#usda 1.0
+(
+    endTimeCode = 1
+    framesPerSecond = 24
+    metersPerUnit = 1
+    startTimeCode = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def Scope "Render"
+{
+    def RenderSettings "rendersettings1"
+    {
+        custom int arnold:global:AA_samples = 3
+        int arnold:global:AA_seed = 1
+        custom int arnold:global:GI_diffuse_depth = 0
+        rel camera = </cameras/camera1>
+        float4 dataWindowNDC = (0, 0, 1, 1)
+        token[] includedPurposes = ["default"]
+        float pixelAspectRatio = 1
+        int2 resolution = (160, 120)
+    }
+}
+
+def Xform "cameras"
+{
+    def Camera "camera1"
+    {
+        float2 clippingRange = (0.01, 1000)
+        float focalLength = 25
+        float horizontalAperture = 36
+        token projection = "perspective"
+        float verticalAperture = 27
+        double3 xformOp:translate = (0, 9, 0)
+        float3 xformOp:rotateXYZ = (-90, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}
+
+def Mesh "ground"
+{
+    float3[] extent = [(-10, 0, -10), (10, 0, 10)]
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    point3f[] points = [(-10, 0, -10), (-10, 0, 10), (10, 0, 10), (10, 0, -10)]
+}
+
+def Scope "materials"
+{
+    def ArnoldNodeGraph "gobo_graph"
+    {
+        token outputs:filters:i1.connect = </materials/gobo_graph/gobo1.outputs:shader>
+
+        def Shader "checker"
+        {
+            uniform token info:id = "arnold:checkerboard"
+            color3f inputs:color1 = (1, 0.1, 0.1)
+            color3f inputs:color2 = (0.1, 0.1, 1)
+            float inputs:u_frequency = 4
+            float inputs:v_frequency = 4
+            color3f outputs:out
+        }
+
+        def Shader "gobo1"
+        {
+            uniform token info:id = "arnold:gobo"
+            float inputs:density = 0
+            token inputs:filter_mode = "blend"
+            color3f inputs:slidemap.connect = </materials/gobo_graph/checker.outputs:out>
+            token outputs:shader
+        }
+    }
+}
+
+def Xform "lights"
+{
+    # This sphere light with shaping is already an arnold spot light, it's the reference for the disk light
+    def SphereLight "sphere_spot" (
+        prepend apiSchemas = ["ShapingAPI"]
+    )
+    {
+        float inputs:exposure = 3
+        float inputs:intensity = 4
+        float inputs:radius = 0.5
+        float inputs:shaping:cone:angle = 25
+        float inputs:shaping:cone:softness = 0.2
+        string primvars:arnold:shaders = "/materials/gobo_graph" (
+            interpolation = "constant"
+        )
+        double3 xformOp:translate = (-2.5, 4, 0)
+        float3 xformOp:rotateXYZ = (-90, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    # The disk light with the same shaping must be translated as the same arnold spot light (#1541)
+    def DiskLight "disk_spot" (
+        prepend apiSchemas = ["ShapingAPI"]
+    )
+    {
+        float inputs:exposure = 3
+        float inputs:intensity = 4
+        float inputs:radius = 0.5
+        float inputs:shaping:cone:angle = 25
+        float inputs:shaping:cone:softness = 0.2
+        string primvars:arnold:shaders = "/materials/gobo_graph" (
+            interpolation = "constant"
+        )
+        double3 xformOp:translate = (2.5, 4, 0)
+        float3 xformOp:rotateXYZ = (-90, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}

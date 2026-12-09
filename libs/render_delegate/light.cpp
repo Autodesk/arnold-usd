@@ -195,7 +195,8 @@ void readUserData(
         }
     }
 }
-AtString getLightType(HdSceneDelegate* delegate, const SdfPath& id, HdArnoldRenderDelegate* renderDelegate)
+AtString getLightType(
+    HdSceneDelegate* delegate, const SdfPath& id, HdArnoldRenderDelegate* renderDelegate, bool isDiskLight)
 {
     auto isDefault = [&](const TfToken& paramName, float defaultVal) -> bool {
         auto val = delegate->GetLightParamValue(id, paramName);
@@ -227,6 +228,20 @@ AtString getLightType(HdSceneDelegate* delegate, const SdfPath& id, HdArnoldRend
         }
         return false;
     };
+    auto hasShaping = [&]() -> bool {
+        return !isDefault(UsdLuxTokens->inputsShapingFocus, 0.0f) ||
+               !isDefault(UsdLuxTokens->inputsShapingConeAngle, 180.0f) ||
+               !isDefault(UsdLuxTokens->inputsShapingConeSoftness, 0.0f);
+    };
+    if (isDiskLight) {
+        // A disk light with shaping is translated as an arnold spot light, which is a disk emitter with a cone,
+        // so that the spot light filters (gobo, barndoor) work on it (#1541). When usdlux_version is set, arnold
+        // disk lights support the UsdLux shaping natively. The spot light doesn't support IES profiles.
+        AtNode* options = AiUniverseGetOptions(renderDelegate->GetUniverse());
+        if (AiNodeGetInt(options, str::usdlux_version) == 0 && !hasIesFile() && hasShaping())
+            return str::spot_light;
+        return str::disk_light;
+    }
     // USD can have a light with spot shaping + photometric IES profile, but arnold 
     // doesn't support both together. Here we first check if a IES Path is set (#1316), 
     // and if so we translate this as an arnold photometric light (which won't have any spot cone).
@@ -240,9 +255,7 @@ AtString getLightType(HdSceneDelegate* delegate, const SdfPath& id, HdArnoldRend
     }
 
     // Then, if any of the shaping params exists or non-default we have a spot light.
-    if (!isDefault(UsdLuxTokens->inputsShapingFocus, 0.0f) ||
-        !isDefault(UsdLuxTokens->inputsShapingConeAngle, 180.0f) ||
-        !isDefault(UsdLuxTokens->inputsShapingConeSoftness, 0.0f)) {
+    if (hasShaping()) {
         // If usdlux_version is enabled use a point light
         AtNode* options = AiUniverseGetOptions(renderDelegate->GetUniverse());
         if (AiNodeGetInt(options, str::usdlux_version) != 0)
@@ -522,9 +535,10 @@ public:
     /// @param sync Function object syncing light specific parameters between
     ///  the Hydra Primitive and the Arnold Light.
     /// @param supportsTexture Value to indicate if the light supports textures.
+    /// @param isDiskLight Value to indicate a disk light, whose arnold type (disk or spot) is chosen in Sync.
     HdArnoldGenericLight(
         HdArnoldRenderDelegate* delegate, const SdfPath& id, const AtString& arnoldType, const SyncParams& sync,
-        bool supportsTexture = false);
+        bool supportsTexture = false, bool isDiskLight = false);
 
     /// Destructor for the Arnold Light.
     ///
@@ -562,19 +576,21 @@ private:
     TfToken _lightLink;                ///< Light Link collection the light belongs to.
     TfToken _shadowLink;               ///< Shadow Link collection the light belongs to.
     bool _supportsTexture = false;     ///< Value indicating texture support.
+    bool _isDiskLight = false;         ///< Value indicating a UsdLux disk light, which can be an arnold spot light.
     bool _hasNodeGraphs = false;
     std::vector<AtNode*> _instancers;        ///< Pointer to the Arnold instancer and its parent instancers if any.
 };
 
 HdArnoldGenericLight::HdArnoldGenericLight(
     HdArnoldRenderDelegate* delegate, const SdfPath& id, const AtString& arnoldType,
-    const HdArnoldGenericLight::SyncParams& sync, bool supportsTexture)
+    const HdArnoldGenericLight::SyncParams& sync, bool supportsTexture, bool isDiskLight)
     : HdLight(id),
       _syncParams(sync),
       _delegate(delegate),
       _lightLink(_tokens->emptyLink),
       _shadowLink(_tokens->emptyLink),
-      _supportsTexture(supportsTexture)
+      _supportsTexture(supportsTexture),
+      _isDiskLight(isDiskLight)
 {
     if (!arnoldType.empty()) {
         _light = delegate->CreateArnoldNode(arnoldType, AtString(id.GetText()));
@@ -621,9 +637,9 @@ void HdArnoldGenericLight::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* r
         param->Interrupt();
 
         // If the params have changed, we need to see if any of the shaping parameters were applied to the
-        // sphere light.
-        if (_light == nullptr || lightType == str::spot_light || lightType == str::point_light || lightType == str::photometric_light) {
-            const auto newLightType = getLightType(sceneDelegate, id, _delegate);
+        // sphere or disk light.
+        if (_light == nullptr || _isDiskLight || lightType == str::spot_light || lightType == str::point_light || lightType == str::photometric_light) {
+            const auto newLightType = getLightType(sceneDelegate, id, _delegate, _isDiskLight);
             if (newLightType != lightType) {
                 if (_light) {
                     AiNodeSetStr(_light, str::name, AtString());
@@ -636,6 +652,8 @@ void HdArnoldGenericLight::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* r
                     _syncParams = pointLightSync;
                 } else if (newLightType == str::spot_light) {
                     _syncParams = spotLightSync;
+                } else if (newLightType == str::disk_light) {
+                    _syncParams = diskLightSync;
                 } else {
                     _syncParams = photometricLightSync;
                 }
@@ -924,7 +942,9 @@ HdLight* CreateDistantLight(HdArnoldRenderDelegate* renderDelegate, const SdfPat
 
 HdLight* CreateDiskLight(HdArnoldRenderDelegate* renderDelegate, const SdfPath& id)
 {
-    return new HdArnoldGenericLight(renderDelegate, id, str::disk_light, diskLightSync);
+    // Disk lights with shaping are arnold spot lights (#1541), so like point lights the node creation is deferred
+    // to the Sync function, where the actual type is known.
+    return new HdArnoldGenericLight(renderDelegate, id, AtString(), diskLightSync, false, true);
 }
 
 HdLight* CreateRectLight(HdArnoldRenderDelegate* renderDelegate, const SdfPath& id)
