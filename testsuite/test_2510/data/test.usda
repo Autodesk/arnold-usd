@@ -1,0 +1,45 @@
+#usda 1.0
+
+def Xform "World"
+{
+    def Mesh "mesh"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
+        string primvars:myShader = "myRefShader" (
+            interpolation = "constant"
+        )
+        string[] primvars:myShaderList = ["notAShader", "myRefShaderList"] (
+            interpolation = "constant"
+        )
+        string primvars:myLabel = "notAShader" (
+            interpolation = "constant"
+        )
+    }
+}
+
+def Scope "mtl"
+{
+    def ArnoldNodeGraph "ArnoldUnassignedShaders"
+    {
+        token outputs:arnold:i1.connect = </mtl/myRefShader.outputs:out>
+        token outputs:arnold:i2.connect = </mtl/myRefShaderList.outputs:out>
+    }
+
+    def Shader "myRefShader"
+    {
+        uniform token info:id = "arnold:standard_surface"
+        string inputs:name = "myRefShader"
+        color3f inputs:base_color = (1, 0, 0)
+        token outputs:out
+    }
+
+    def Shader "myRefShaderList"
+    {
+        uniform token info:id = "arnold:flat"
+        string inputs:name = "myRefShaderList"
+        color3f inputs:color = (0, 1, 0)
+        token outputs:out
+    }
+}
