@@ -68,8 +68,9 @@ not_implemented: test_2608
 # delegate only, so the procedural 'usd' pass would abort on the unresolved
 # coordinate space. test_18101.2 checks the geometry deduplication, which only
 # exists in the render delegate (the 'usd' pass also ignores the visibility
-# primvars of point-instancer prototypes).
-pass_usd: test_13221 test_13221.1 test_13221.2 test_13221.3 test_2731 test_2731.1 test_2731.2 test_18101.2
+# primvars of point-instancer prototypes). test_2368 checks uint primvar indices,
+# only supported in the render delegate.
+pass_usd: test_13221 test_13221.1 test_13221.2 test_13221.3 test_2731 test_2731.1 test_2731.2 test_18101.2 test_2368
 
 ############################
 # USER-DEFINED TEST GROUPS #
