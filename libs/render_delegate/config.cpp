@@ -44,7 +44,7 @@ TF_DEFINE_ENV_SETTING(HDARNOLD_bucket_size, 24, "Bucket size.");
 
 TF_DEFINE_ENV_SETTING(HDARNOLD_abort_on_error, false, "Abort on error.");
 
-TF_DEFINE_ENV_SETTING(HDARNOLD_log_verbosity, 2, "Control the amount of log output. (0-5)");
+TF_DEFINE_ENV_SETTING(HDARNOLD_log_verbosity, 2, "Control the amount of log output. (0-6)");
 
 TF_DEFINE_ENV_SETTING(HDARNOLD_log_file, "", "Set a filepath to output logging information to.");
 

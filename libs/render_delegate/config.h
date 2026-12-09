@@ -82,7 +82,7 @@ struct HdArnoldConfig {
 
     /// Use HDARNOLD_log_verbosity to set the value.
     ///
-    int log_verbosity; ///< Control how many messages are output (0-5).
+    int log_verbosity; ///< Control how many messages are output (0-6).
 
     /// Use HDARNOLD_log_file to set the value.
     ///

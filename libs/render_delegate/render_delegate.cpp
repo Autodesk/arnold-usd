@@ -414,7 +414,7 @@ const SupportedRenderSettings& _GetSupportedRenderSettings()
         // HTML Report Settings
         {str::t_report_file, {"HTML Report Path", config.report_file}},
         // Log Settings
-        {str::t_log_verbosity, {"Log Verbosity (0-5)", config.log_verbosity}},
+        {str::t_log_verbosity, {"Log Verbosity (0-6)", config.log_verbosity}},
         {str::t_log_file, {"Log File Path", config.log_file}},
         // Profiling Settings
         {str::t_profile_file, {"File Output for Profiling", config.profile_file}},
