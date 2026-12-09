@@ -1,295 +1,288 @@
-00:00:00    89MB         | log started Wed May 17 21:04:33 2023
-00:00:00    89MB         | Arnold 7.2.2.0 [16d4b1c9] windows x86_64 clang-15.0.7 oiio-2.4.1 osl-1.12.9 vdb-7.1.1 adlsdk-7.4.2.47 clmhub-3.1.1.43 rlm-14.2.5 optix-6.6.0 2023/05/03 17:26:56
-00:00:00    89MB         | running on REMS4QL1726, pid=24344
-00:00:00    89MB         |  2 x Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz (32 cores, 64 logical) with 65154MB
-00:00:00   102MB         |  NVIDIA driver version 522.06 (Optix 60804)
-00:00:00   102MB         |  GPU 0: Quadro RTX 4000 @ 1545MHz (compute 7.5) with 8191MB (6201MB available) (NVLink:0)
-00:00:00   102MB         |  Windows 10 (version 10.0, build 19044)
-00:00:00   102MB         |  soft limit for open files is set at 2048
-00:00:00   102MB         |  
-00:00:00   113MB         | [color_manager_ocio] default ocio.config found in C:\arnold\sdk\latest\bin\../ocio/configs/arnold/config.ocio
-00:00:00   113MB         | loading plugins from C:\arnold\arnold-usd\build\windows_x86_64\msvc_opt\usd-0.22.11_arnold-7.2.2.0\procedural ...
-00:00:00   119MB         |  usd_proc.dll: usd uses Arnold 7.2.2.0
-00:00:00   119MB         | loaded 1 plugins from 1 lib(s) in 0:00.10
-00:00:00   119MB         | loading plugins from C:\arnold\sdk\latest\bin\..\plugins ...
-00:00:00   119MB         |  alembic_proc.dll: alembic uses Arnold 7.2.2.0
-00:00:00   119MB         |  cryptomatte.dll: cryptomatte uses Arnold 7.2.2.0
-00:00:00   119MB         |  cryptomatte.dll: cryptomatte_filter uses Arnold 7.2.2.0
-00:00:00   119MB         |  cryptomatte.dll: cryptomatte_manifest_driver uses Arnold 7.2.2.0
-00:00:00   119MB         |  skipping already loaded plugin: C:\arnold\sdk\latest\bin\..\plugins\usd_proc.dll ...
-00:00:00   119MB         | loaded 4 plugins from 2 lib(s) in 0:00.00
-00:00:00   120MB         | [color_manager_ocio] default ocio.config found in C:\arnold\sdk\latest\bin\../ocio/configs/arnold/config.ocio
-00:00:00   124MB         | [kick] command: C:\arnold\sdk\latest\bin\kick test.usda -dw -r 160 120 -sm lambert -bs 16 -o testrender.tif -set driver_tiff.dither false -nocrashpopup -dp -v 6
-00:00:00   124MB         | loading plugins from . ...
-00:00:00   124MB         | no plugins loaded
-00:00:00   124MB         | ARNOLD_ADP_DISABLE envar passed in -- ADP is disabled for this session
-00:00:00   173MB         | [kick] applying 2 attr value overrides
-00:00:00   173MB         | 
-00:00:00   173MB         | authorizing with license manager: network ...
-00:00:00   174MB WARNING | rendering with watermarks because of failed authorization:
-00:00:00   174MB         |  [clm.v1] license server was not set (51)
-00:00:00   174MB         |  environment variables:
-00:00:00   174MB         |         ARNOLD_LICENSE_ORDER   = (not set)
-00:00:00   174MB         |         ARNOLD_LICENSE_MANAGER = (not set)
-00:00:00   174MB         |  [rlm]  solidangle_LICENSE     = (not set)
-00:00:00   174MB         |  [rlm]  RLM_LICENSE            = (not set)
-00:00:00   174MB         |  [clm]  ADSKFLEX_LICENSE_FILE  = (not set)
-00:00:00   174MB         |  [clm]  LM_LICENSE_FILE        = (not set)
+Executing kick test.usda -dw -r 160 120 -bs 16 -sm lambert -sl -o D:\arnold\arnold-usd\testsuite_results\test_0237\testrender.tif -set driver_tiff.dither false -nocrashpopup -dp -v 6
+00:00:00    97MB         | log started Thu Feb  5 17:04:01 2026
+00:00:00    97MB         | Arnold 7.5.0.0 [2a538adb] windows x86_64 clang-20.1.8 oiio-2.6.3 osl-1.13.3 vdb-11.0.0 adlsdk-10.0.1.66 clmhub-3.3.0.15 rlm-17.0.1 optix-8.0.0 2026/02/05 05:35:33
+00:00:00    97MB         | running on ADSKEM00ZH29, pid=5684
+00:00:00    97MB         |  1 x Intel(R) Xeon(R) w7-2495X (24 cores, 48 logical) with 64987MB
+00:00:00   110MB         |  NVIDIA driver version 591.59
+00:00:00   110MB         |  GPU 0: NVIDIA T1000 8GB @ 1395MHz (compute 7.5) with 8191MB (5228MB available) (NVLink:0)
+00:00:00   110MB         |  Windows 10 (version 10.0, build 26100)
+00:00:00   110MB         |  soft limit for open files is set at 2048
+00:00:00   110MB         |  
+00:00:00   110MB         | Installing system handler with mask 255
+00:00:00   121MB         | loading plugins from D:\arnold\arnold-usd\build\windows_x86_64\msvc_opt\usd-0.25.5_arnold-7.5.0.0\plugins\procedural ...
+00:00:00   129MB         |  usd_proc.dll: usd uses Arnold 7.5.0.0
+00:00:00   129MB         | loaded 1 plugins from 1 lib(s) in 0:00.01
+00:00:00   129MB         | loading plugins from D:\arnold\sdk\latest\bin\..\plugins ...
+00:00:00   129MB         |  alembic_proc.dll: alembic uses Arnold 7.5.0.0
+00:00:00   129MB         |  skipping already loaded plugin: D:\arnold\sdk\latest\bin\..\plugins\usd_proc.dll ...
+00:00:00   129MB         | loaded 1 plugins from 1 lib(s) in 0:00.00
+00:00:00   133MB         | [kick] command: kick test.usda -dw -r 160 120 -bs 16 -sm lambert -sl -o D:\arnold\arnold-usd\testsuite_results\test_0237\testrender.tif -set driver_tiff.dither false -nocrashpopup -dp -v 6
+00:00:00   133MB         | loading plugins from . ...
+00:00:00   133MB         | no plugins loaded
+00:00:00   133MB         | ARNOLD_ADP_DISABLE envar passed in -- ADP is disabled for this session
+00:00:00   170MB WARNING | A node named "/root/instances/geo/root/rock_scatter/Prototypes/root/rock_01" already exists: this newly added usd node will be renamed to an empty string
+00:00:00   173MB WARNING | A node named "/root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter/Prototypes/root/rock_01" already exists: this newly added usd node will be renamed to an empty string
+00:00:00   174MB         | [kick] applying 2 attr value overrides
 00:00:00   174MB         | 
-00:00:00   174MB         | [color_manager] using color manager of type "color_manager_ocio"
-00:00:00   175MB         | [color_manager_ocio] using config file C:\arnold\sdk\latest\bin\../ocio/configs/arnold/config.ocio
-00:00:00   175MB         | [color_manager] rendering color space is "ACEScg"
-00:00:00   228MB         |  
-00:00:00   228MB         | there are 1 light and 24 objects:
-00:00:00   228MB         |       1 persp_camera
-00:00:00   228MB         |       1 skydome_light
-00:00:00   228MB         |       2 utility
-00:00:00   228MB         |       1 standard_surface
-00:00:00   228MB         |       1 user_data_rgb
-00:00:00   228MB         |       1 driver_tiff
-00:00:00   228MB         |       2 box_filter
-00:00:00   228MB         |       1 gaussian_filter
-00:00:00   228MB         |       5 polymesh
-00:00:00   228MB         |       4 ginstance
-00:00:00   228MB         |       2 list_aggregate
-00:00:00   228MB         |       6 instancer
-00:00:00   228MB         |       2 color_manager_ocio
-00:00:00   228MB         |       8 usd
-00:00:00   228MB         |  
-00:00:00   228MB         | rendering image at 160 x 120, 5 AA samples
-00:00:00   228MB         |   AA samples max    <disabled>
-00:00:00   228MB         |   AA sample clamp   <disabled>
-00:00:00   228MB         |   diffuse           samples  2 / depth  1
-00:00:00   228MB         |   specular          samples  2 / depth  1
-00:00:00   228MB         |   transmission      samples  2 / depth  2
-00:00:00   228MB         |   volume indirect   <disabled by depth>
-00:00:00   228MB         |   total                          depth 10
-00:00:00   228MB         |   bssrdf            samples  2
-00:00:00   228MB         |   light             <using per light samples>
-00:00:00   228MB         |   transparency      depth 10
-00:00:00   228MB         | initializing 34 nodes
-00:00:00   228MB         |  [instancer] /root/references/geo/root/rock_scatter: creating 1000 instances
-00:00:00   233MB         |  [proc] /root/references/geo/root/rock_scatter/Prototypes/root/rock_01: loaded 3 nodes (1 objects, 2 shaders)
-00:00:00   233MB WARNING |  /root/references/geo/root/rock_scatter_instance_1: parameter "opaque" is deprecated
-00:00:00   233MB WARNING |  /root/references/geo/root/rock_scatter_instance_2: parameter "opaque" is deprecated
-00:00:00   233MB WARNING |  /root/references/geo/root/rock_scatter_instance_3: parameter "opaque" is deprecated
-00:00:00   233MB WARNING |  /root/references/geo/root/rock_scatter_instance_4: parameter "opaque" is deprecated
-00:00:00   233MB WARNING |  /root/references/geo/root/rock_scatter_instance_5: parameter "opaque" is deprecated
-00:00:00   233MB         |  [proc] /root/references/geo/root/rock_scatter: loaded 1000 nodes (1000 objects, 0 shaders)
-00:00:00   233MB         |  [instancer] /root/instances/geo/root/rock_scatter: creating 1000 instances
+00:00:00   174MB WARNING | rendering with watermarks because the skip_license_check option was enabled
+00:00:00   174MB         | 
+00:00:00   174MB         | [color_manager] using color manager ai_default_color_manager_ocio of type "color_manager_ocio"
+00:00:00   175MB         | [color_manager_ocio] ai_default_color_manager_ocio : using builtin OCIO configuration file D:\arnold\sdk\latest\bin\../ocio/configs/arnold/config.ocio
+00:00:00   176MB         | [color_manager] rendering color space is "ACEScg"
+00:00:00   229MB         |  
+00:00:00   229MB         | there are 1 light and 24 objects:
+00:00:00   229MB         |       1 render_output
+00:00:00   229MB         |       1 persp_camera
+00:00:00   229MB         |       1 skydome_light
+00:00:00   229MB         |       2 utility
+00:00:00   229MB         |       1 standard_surface
+00:00:00   229MB         |       1 user_data_rgb
+00:00:00   229MB         |       1 driver_tiff
+00:00:00   229MB         |       2 box_filter
+00:00:00   229MB         |       1 gaussian_filter
+00:00:00   229MB         |       5 polymesh
+00:00:00   229MB         |       4 ginstance
+00:00:00   229MB         |       2 list_aggregate
+00:00:00   229MB         |       6 instancer
+00:00:00   229MB         |       2 color_manager_ocio
+00:00:00   229MB         |       8 usd
+00:00:00   229MB         |  
+00:00:00   229MB         | rendering image at 160 x 120, 5 AA samples
+00:00:00   229MB         |   AA samples max    <disabled>
+00:00:00   229MB         |   AA sample clamp   <disabled>
+00:00:00   229MB         |   diffuse           samples  2 / depth  1
+00:00:00   229MB         |   specular          samples  2 / depth  1
+00:00:00   229MB         |   transmission      samples  2 / depth  8
+00:00:00   229MB         |   volume indirect   <disabled by depth>
+00:00:00   229MB         |   total                          depth 10
+00:00:00   229MB         |   bssrdf            samples  2
+00:00:00   229MB         |   light             <using per light samples>
+00:00:00   229MB         |   transparency      depth 10
+00:00:00   229MB         | full scene initialize (35 nodes)
+00:00:00   232MB         |  [proc] /__Prototype_2: loaded 3 nodes (1 objects, 2 shaders)
+00:00:00   232MB         |  [instancer] /root/instances/geo/root/rock_scatter: creating 1000 instances
+00:00:00   233MB         |  [proc] /__Prototype_1: loaded 3 nodes (1 objects, 2 shaders)
+00:00:00   234MB         |  [instancer] /root/references/geo/root/rock_scatter: creating 1000 instances
+00:00:00   235MB         |  [instancer] /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter: creating 1000 instances
+00:00:00   236MB WARNING |  A node named "/root/instances/geo/root/rock_scatter/Prototypes/root/rock_01" already exists: this newly added ginstance node will be renamed to an empty string
 00:00:00   236MB         |  [proc] : loaded 1 nodes (1 objects, 0 shaders)
-00:00:00   236MB         |  [proc] /root/instances/geo/root/rock_scatter: loaded 1000 nodes (1000 objects, 0 shaders)
 00:00:00   236MB         |  [instancer] /root/pointinstance_reference/instancer: processing per instance parameter 'instance_P'
 00:00:00   236MB         |  [instancer] /root/pointinstance_reference/instancer: creating 1 instance
-00:00:00   238MB         |  [proc] /root/pointinstance_reference/instancer/Prototypes/root/references/geo: loaded 6 nodes (4 objects, 2 shaders)
-00:00:00   238MB         |  [proc] /root/pointinstance_reference/instancer: loaded 1 nodes (1 objects, 0 shaders)
-00:00:00   238MB         |  [instancer] /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter: creating 1000 instances
-00:00:00   241MB         |  [proc] /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter/Prototypes/root/rock_01: loaded 3 nodes (1 objects, 2 shaders)
+00:00:00   236MB         |  [proc] /root/pointinstance_reference/instancer: loaded 1 nodes (1 objects, 0 shaders)
+00:00:00   237MB WARNING |  A node named "/root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter/Prototypes/root/rock_01" already exists: this newly added usd node will be renamed to an empty string
+00:00:00   237MB         |  [instancer] /root/pointinstance_instance/instancer: processing per instance parameter 'instance_P'
+00:00:00   237MB         |  [instancer] /root/pointinstance_instance/instancer: creating 1 instance
+00:00:00   237MB         |  [proc] /root/pointinstance_instance/instancer: loaded 1 nodes (1 objects, 0 shaders)
+00:00:00   238MB         |  [proc] /root/references/geo/root/rock_scatter/Prototypes/root/rock_01: loaded 3 nodes (1 objects, 2 shaders)
+00:00:00   239MB         |  [proc] /root/pointinstance_reference/instancer/Prototypes/root/references/geo: loaded 6 nodes (4 objects, 2 shaders)
+00:00:00   239MB         |  [proc] /root/pointinstance_instance/instancer/Prototypes/root/instances/geo: loaded 4 nodes (4 objects, 0 shaders)
+00:00:00   239MB         |  [instancer] /root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter: creating 1000 instances
+00:00:00   240MB         |  [proc] /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter/Prototypes/root/rock_01: loaded 3 nodes (1 objects, 2 shaders)
+00:00:00   240MB WARNING |  A node named "/root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter/Prototypes/root/rock_01" already exists: this newly added ginstance node will be renamed to an empty string
+00:00:00   240MB         |  [proc] : loaded 1 nodes (1 objects, 0 shaders)
+00:00:00   240MB         |  [proc] /root/references/geo/root/rock_scatter: loaded 1000 nodes (1000 objects, 0 shaders)
+00:00:00   241MB         |  [proc] /root/instances/geo/root/rock_scatter: loaded 1000 nodes (1000 objects, 0 shaders)
 00:00:00   242MB         |  [proc] /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter: loaded 1000 nodes (1000 objects, 0 shaders)
-00:00:00   242MB         |  [instancer] /root/pointinstance_instance/instancer: processing per instance parameter 'instance_P'
-00:00:00   242MB         |  [instancer] /root/pointinstance_instance/instancer: creating 1 instance
-00:00:00   243MB         |  [proc] /root/pointinstance_instance/instancer/Prototypes/root/instances/geo: loaded 4 nodes (4 objects, 0 shaders)
-00:00:00   243MB         |  [proc] /root/pointinstance_instance/instancer: loaded 1 nodes (1 objects, 0 shaders)
-00:00:00   243MB         |  [instancer] /root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter: creating 1000 instances
-00:00:00   250MB         |  [proc] : loaded 1 nodes (1 objects, 0 shaders)
-00:00:00   251MB         |  [proc] /root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter: loaded 1000 nodes (1000 objects, 0 shaders)
-00:00:00   251MB         |  [instancer] /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter: creating 1000 instances
-00:00:00   263MB         |  [proc] /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter/Prototypes/root/rock_01: loaded 3 nodes (1 objects, 2 shaders)
-00:00:00   263MB         |  [proc] /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter: loaded 1000 nodes (1000 objects, 0 shaders)
-00:00:00   263MB         |  [instancer] /root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter: creating 1000 instances
-00:00:00   264MB         |  [proc] : loaded 1 nodes (1 objects, 0 shaders)
-00:00:00   265MB         |  [proc] /root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter: loaded 1000 nodes (1000 objects, 0 shaders)
-00:00:00   267MB         |  [proc] /__Prototype_1: loaded 3 nodes (1 objects, 2 shaders)
-00:00:00   268MB         |  [proc] /__Prototype_2: loaded 3 nodes (1 objects, 2 shaders)
-00:00:00   268MB         |  creating root object list ...
-00:00:00   268MB         |  the following procedurals were initialized serially:
-00:00:00   268MB         |     instancer (8 instances)
-00:00:00   268MB         | node initialization done in 0:00.11 (multithreaded)
-00:00:00   268MB         | updating 6065 nodes
-00:00:00   268MB         |  /dome: skydome_light using 1 sample, 2 volume samples
-00:00:00   268MB         |  scene bounds: (-308.413727 -41.1264801 -309.263763) -> (2440.95288 528.937988 309.624512)
-00:00:00   268MB         | node update done in 0:00.01 (multithreaded)
-00:00:00   268MB         | [aov] parsing 1 output statements ...
-00:00:00   268MB         | [aov] registered driver: "kick_driver" (driver_tiff)
-00:00:00   268MB         | [aov]  * "RGBA" of type RGBA filtered by "kick_filter" (gaussian_filter)
-00:00:00   268MB         | [aov] done preparing 2 AOVs for 1 output to 1 driver (0 deep AOVs)
-00:00:00   269MB         | starting 64 bucket workers of size 16x16 ...
-00:00:00   279MB         |  [accel] list_aggregate bvh4 done - 0:00.00 (wall time) - 7 prims, 1 key
-00:00:00   302MB         |    0% done - 348 rays/pixel
-00:00:00   315MB         |    5% done - 73 rays/pixel
-00:00:00   316MB         |  [accel] procedural bvh4 done - 0:00.01 (wall time) - 4 prims, 1 key
-00:00:00   316MB         |   10% done - 55 rays/pixel
-00:00:00   316MB         |  [accel] procedural bvh4 done - 0:00.01 (wall time) - 4 prims, 1 key
-00:00:00   317MB         |   15% done - 22 rays/pixel
-00:00:00   320MB         |  [accel] polymesh bvh4 done - 0:00.01 (wall time) - 3720 prims, 1 key
-00:00:00   320MB         |  [accel] polymesh bvh4 done - 0:00.01 (wall time) - 3720 prims, 1 key
-00:00:00   320MB         |   20% done - 102 rays/pixel
-00:00:00   320MB         |   25% done - 14 rays/pixel
-00:00:00   318MB         |   30% done - 15 rays/pixel
-00:00:00   318MB         |   35% done - 6 rays/pixel
-00:00:00   317MB         |   40% done - 4 rays/pixel
-00:00:00   317MB         |  [accel] procedural bvh4_motion done - 0:00.01 - 1000 prims, 2 keys
-00:00:00   318MB         |  [accel] procedural bvh4_motion done - 0:00.01 - 1000 prims, 2 keys
-00:00:00   318MB         |   45% done - 9 rays/pixel
-00:00:00   320MB         |  [accel] polymesh bvh4 done - 0:00.02 (wall time) - 24242 prims, 1 key
-00:00:00   320MB         |   50% done - 4 rays/pixel
-00:00:00   320MB         |  [accel] polymesh bvh4 done - 0:00.01 (wall time) - 3720 prims, 1 key
-00:00:00   320MB         |   55% done - 4 rays/pixel
-00:00:00   318MB         |   60% done - 2 rays/pixel
-00:00:00   315MB         |  [accel] procedural bvh4_motion done - 0:00.01 - 1000 prims, 2 keys
-00:00:00   315MB         |  [accel] polymesh bvh4 done - 0:00.00 (wall time) - 180 prims, 1 key
-00:00:00   315MB         |  [accel] procedural bvh4_motion done - 0:00.01 - 1000 prims, 2 keys
-00:00:00   319MB         |  [accel] polymesh bvh4 done - 0:00.00 (wall time) - 180 prims, 1 key
-00:00:00   321MB         |  [accel] polymesh bvh4 done - 0:00.00 (wall time) - 180 prims, 1 key
-00:00:00   327MB         |   65% done - 197 rays/pixel
-00:00:00   329MB         |   70% done - 58 rays/pixel
-00:00:00   330MB         |   75% done - 36 rays/pixel
-00:00:00   331MB         |   80% done - 45 rays/pixel
-00:00:00   335MB         |   85% done - 120 rays/pixel
-00:00:00   336MB         |   90% done - 29 rays/pixel
-00:00:00   336MB         |   95% done - 18 rays/pixel
-00:00:00   337MB         |  100% done - 15 rays/pixel
-00:00:00   337MB         | render done in 0:00.097
-00:00:00   337MB         | [driver_tiff] writing file `testrender.tif'
-00:00:00   336MB         | render done
-00:00:00   337MB         |  
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | scene creation time          0:00.46    machine utilization (6.88%) 
-00:00:00   337MB         |  unaccounted                 0:00.45 
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | frame time                   0:00.30    machine utilization (36.43%) 
-00:00:00   337MB         |  node init                   0:00.13 
-00:00:00   337MB         |  driver init/close           0:00.01 
-00:00:00   337MB         |  rendering                   0:00.09 
-00:00:00   337MB         |   accel building             0:00.01 
-00:00:00   337MB         |   pixel rendering            0:00.07 
-00:00:00   337MB         |  unaccounted                 0:00.05 
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | top session self-times by category 
-00:00:00   337MB         |  PostInitializeProcs                                                0:00.01 ( 9.83%) 
-00:00:00   337MB         |  thread blocked                                                     0:00.01 ( 9.49%) 
-00:00:00   337MB         |  PreInitializeProcs                                                 0:00.01 ( 9.36%) 
-00:00:00   337MB         |  UpdateNodes                                                        0:00.01 ( 9.01%) 
-00:00:00   337MB         |  TraceCameraRay                                                     0:00.01 ( 8.50%) 
-00:00:00   337MB         |  InitializeNodes                                                    0:00.01 ( 7.85%) 
-00:00:00   337MB         |  sampleNextBatch                                                    0:00.00 ( 5.49%) 
-00:00:00   337MB         |  BVH_motion::intersect                                              0:00.00 ( 4.75%) 
-00:00:00   337MB         |   /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter     0:00.00 ( 1.65%) 
-00:00:00   337MB         |   /root/references/geo/root/rock_scatter                            0:00.00 ( 1.18%) 
-00:00:00   337MB         |   /root/instances/geo/root/rock_scatter                             0:00.00 ( 1.14%) 
-00:00:00   337MB         |   /root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter     0:00.00 ( 0.78%) 
-00:00:00   337MB         |  RenderBucket                                                       0:00.00 ( 4.47%) 
-00:00:00   337MB         |  BVH::intersect                                                     0:00.00 ( 4.26%) 
-00:00:00   337MB         |   root                                                              0:00.00 ( 1.30%) 
-00:00:00   337MB         |   /__Prototype_2/mesh_0                                             0:00.00 ( 1.03%) 
-00:00:00   337MB         |  polymesh::intersect                                                0:00.00 ( 3.80%) 
-00:00:00   337MB         |   /__Prototype_2/mesh_0                                             0:00.00 ( 1.23%) 
-00:00:00   337MB         |   /__Prototype_1/mesh_0                                             0:00.00 ( 1.18%) 
-00:00:00   337MB         |  accumulateBucketSamples                                            0:00.00 ( 3.34%) 
-00:00:00   337MB         |  BVH::build                                                         0:00.00 ( 2.89%) 
-00:00:00   337MB         |  surface closure                                                    0:00.00 ( 2.48%) 
-00:00:00   337MB         |   _default_arnold_shader                                            0:00.00 ( 2.08%) 
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | top session self-times by node 
-00:00:00   337MB         |  PostInitializeProcs                                                0:00.01 ( 9.83%) 
-00:00:00   337MB         |  PreInitializeProcs                                                 0:00.01 ( 9.36%) 
-00:00:00   337MB         |  UpdateNodes                                                        0:00.01 ( 9.01%) 
-00:00:00   337MB         |  TraceCameraRay                                                     0:00.01 ( 8.50%) 
-00:00:00   337MB         |  InitializeNodes                                                    0:00.01 ( 7.85%) 
-00:00:00   337MB         |  sampleNextBatch                                                    0:00.00 ( 5.49%) 
-00:00:00   337MB         |  RenderBucket                                                       0:00.00 ( 4.47%) 
-00:00:00   337MB         |  polymesh:/__Prototype_2/mesh_0                                     0:00.00 ( 4.24%) 
-00:00:00   337MB         |   thread blocked                                                    0:00.00 ( 1.52%) 
-00:00:00   337MB         |   polymesh::intersect                                               0:00.00 ( 1.23%) 
-00:00:00   337MB         |   BVH::intersect                                                    0:00.00 ( 1.03%) 
-00:00:00   337MB         |  standard_surface:_default_arnold_shader                            0:00.00 ( 4.18%) 
-00:00:00   337MB         |   surface closure                                                   0:00.00 ( 2.08%) 
-00:00:00   337MB         |  polymesh:/root/references/geo/root/rock_scatter/Prototypes/root/rock_01/mesh_0     0:00.00 ( 3.85%) 
-00:00:00   337MB         |   thread blocked                                                    0:00.00 ( 3.36%) 
-00:00:00   337MB         |  accumulateBucketSamples                                            0:00.00 ( 3.34%) 
-00:00:00   337MB         |  usd:                                                               0:00.00 ( 2.23%) 
-00:00:00   337MB         |   BVH::intersect                                                    0:00.00 ( 0.55%) 
-00:00:00   337MB         |  polymesh:/labels/mesh_0                                            0:00.00 ( 2.23%) 
-00:00:00   337MB         |   BVH::build                                                        0:00.00 ( 1.69%) 
-00:00:00   337MB         |  polymesh:/root/references/geo/root/mountain_01/mesh_0              0:00.00 ( 2.16%) 
-00:00:00   337MB         |   thread blocked                                                    0:00.00 ( 1.07%) 
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | peak CPU memory used      338.35MB 
-00:00:00   337MB         |  at startup               102.22MB 
-00:00:00   337MB         |  plugins                    0.02MB 
-00:00:00   337MB         |  AOV samples                7.75MB 
-00:00:00   337MB         |  output buffers             0.33MB 
-00:00:00   337MB         |  framebuffers               0.31MB 
-00:00:00   337MB         |  node overhead              3.62MB 
-00:00:00   337MB         |  instance overhead          2.38MB 
-00:00:00   337MB         |  message passing            0.13MB 
-00:00:00   337MB         |  memory pools              66.02MB 
-00:00:00   337MB         |  geometry                   0.87MB 
-00:00:00   337MB         |   polymesh                  0.82MB 
-00:00:00   337MB         |  accel structs              1.55MB 
-00:00:00   337MB         |  strings                   24.50MB 
-00:00:00   337MB         |  profiler                   0.08MB 
-00:00:00   337MB         |  unaccounted              128.57MB 
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | ray counts                       ( /pixel, /sample) (% total) (avg. hits) (max hits)
-00:00:00   337MB         |  camera                   540080 (  28.13,    1.00) ( 63.76%) (     0.07) (       1)
-00:00:00   337MB         |  shadow                   162501 (   8.46,    0.30) ( 19.18%) (     0.31) (       1)
-00:00:00   337MB         |  diffuse_reflect           75168 (   3.91,    0.14) (  8.87%) (     0.28) (       1)
-00:00:00   337MB         |  specular_reflect          69276 (   3.61,    0.13) (  8.18%) (     0.31) (       1)
-00:00:00   337MB         |  total                    847025 (  44.12,    1.57) (100.00%) (     0.15) (       1)
-00:00:00   337MB         | by ray depth:              0     1     2
-00:00:00   337MB         |  total                   79.9% 19.0%  1.1% 
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | shader calls                     (  /pixel,  /sample) (% total)
-00:00:00   337MB         |  primary                  162848 (    8.48,     0.30) (100.00%)
-00:00:00   337MB         |  total                    162848 (    8.48,     0.30) (100.00%)
-00:00:00   337MB         | by ray depth:              0     1     2
-00:00:00   337MB         |  total                   48.1% 47.5%  4.4% 
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | geometry                         (% hit ) (instances) (  init mem,  final mem)
-00:00:00   337MB         |  lists                         1 (100.0%) (        0) (      0.00,       0.00)
-00:00:00   337MB         |  procs                        18 ( 77.8%) (     6011) (      0.05,       0.05)
-00:00:00   337MB         |  polymeshes                   12 ( 58.3%) (        0) (      0.73,       0.82)
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | geometric elements               (      min) (       avg.) (      max)
-00:00:00   337MB         |  objects (top level)           1 (        1) (        1.0) (        1)
-00:00:00   337MB         |  objects (procs)            6018 (        1) (      334.3) (     1000)
-00:00:00   337MB         |  polygons                  40382 (      180) (     3365.2) (    24242)
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | triangle tessellation            (      min) (       avg.) (      max) (/ element) (% total)
-00:00:00   337MB         |  polymeshes                36242 (      180) (     5177.4) (    24242) (     1.01) (100.00%)
-00:00:00   337MB         |  unique triangles          36242 
-00:00:00   337MB         |  visible triangles        759522 
-00:00:00   337MB         |  CPU memory use             0.75MB 
-00:00:00   337MB         |   vertices                  0.35MB 
-00:00:00   337MB         |   vertex indices            0.18MB 
-00:00:00   337MB         |   packed normals            0.11MB 
-00:00:00   337MB         |   normal indices            0.05MB 
-00:00:00   337MB         |   uniform indices           0.06MB 
-00:00:00   337MB         |  largest polymeshes by triangle count 
-00:00:00   337MB         |      24242 tris -- /labels/mesh_0
-00:00:00   337MB         |       3820 tris -- /__Prototype_2/mesh_0
-00:00:00   337MB         |       3820 tris -- /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/mountain_01/mesh_0
-00:00:00   337MB         |       3820 tris -- /root/references/geo/root/mountain_01/mesh_0
-00:00:00   337MB         |        180 tris -- /__Prototype_1/mesh_0
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | acceleration structures:         (% total)
-00:00:00   337MB         |  list                          8 ( 36.36%)
-00:00:00   337MB         |  bvh                          10 ( 45.45%)
-00:00:00   337MB         |  bvh motion (2 keys)           4 ( 18.18%)
-00:00:00   337MB         |  total                        22 (100.00%)
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   337MB         | number of warnings, warning type:
-00:00:00   337MB         |  6011:  %s: parameter "%s" is deprecated
-00:00:00   337MB         |     1:  rendering with watermarks because of failed authorization:
-00:00:00   337MB         | -----------------------------------------------------------------------------------
-00:00:00   336MB         |  
-00:00:00   336MB         | releasing resources
-00:00:00   218MB         |   
-00:00:00   218MB         |  releasing resources
-00:00:00   205MB         |   unloading 3 plugins
-00:00:00   205MB         |    closing usd_proc.dll ...
-00:00:00   205MB         |    closing alembic_proc.dll ...
-00:00:00   205MB         |    closing cryptomatte.dll ...
-00:00:00   205MB         |   unloading plugins done
-00:00:00   205MB         |  Arnold shutdown
+00:00:00   242MB         |  [proc] /root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter: loaded 1000 nodes (1000 objects, 0 shaders)
+00:00:00   250MB         |  [instancer] /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter: creating 1000 instances
+00:00:00   258MB         |  [instancer] /root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter: creating 1000 instances
+00:00:00   261MB         |  [proc] /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter: loaded 1000 nodes (1000 objects, 0 shaders)
+00:00:00   261MB         |  [proc] /root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter: loaded 1000 nodes (1000 objects, 0 shaders)
+00:00:00   261MB         |  [proc] : loaded 1 nodes (1 objects, 0 shaders)
+00:00:00   262MB         |  [proc] /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/rock_scatter/Prototypes/root/rock_01: loaded 3 nodes (1 objects, 2 shaders)
+00:00:00   264MB         |  creating root object list ...
+00:00:00   264MB         | full scene initialize done in 0:00.04 (multithreaded)
+00:00:00   264MB         | fast scene update (6065 of 6066 nodes)
+00:00:00   265MB         |  /dome: skydome_light using 1 sample, 2 volume samples
+00:00:00   265MB         |  [color_manager_ocio] ai_default_color_manager_ocio : using builtin OCIO configuration file D:\arnold\sdk\latest\bin\../ocio/configs/arnold/config.ocio
+00:00:00   265MB         |  procedural instancing optimization done in 0:00.00 (0 object promoted)
+00:00:00   265MB         |  scene bounds: (-308.413727 -41.1264801 -309.263763) -> (2440.95288 528.937988 309.624512)
+00:00:00   265MB         | fast scene update done in 0:00.02 (multithreaded)
+00:00:00   265MB         | [light_sampler] Group 0: Total number of lights 1, sampled lights 0, fixed lights 1
+00:00:00   265MB         | [light_sampler] Group 0: Took 0.008000 ms to build the tree
+00:00:00   265MB         | [aov] parsing 1 drivers ...
+00:00:00   265MB         | [aov] parsing 1 render_outputs for driver: kick_driver
+00:00:00   265MB         | [aov] registered driver: "kick_driver" (driver_tiff)
+00:00:00   265MB         | [aov]  * "RGBA" of type RGBA filtered by "kick_filter" (gaussian_filter)
+00:00:00   265MB         | [aov] done preparing 2 AOVs for 1 output to 1 driver (0 deep AOVs)
+00:00:00   266MB         | starting 48 bucket workers of size 16x16 ...
+00:00:00   268MB         |  [accel] list_aggregate bvh4 done - 0:00.00 (wall time) - 7 prims, 1 key
+00:00:00   288MB         |  [accel] procedural bvh4_motion done - 0:00.00 - 4 prims, 2 keys
+00:00:00   293MB         |  [accel] procedural bvh4 done - 0:00.00 (wall time) - 4 prims, 1 key
+00:00:00   298MB         |  [accel] procedural bvh4_motion done - 0:00.00 - 1000 prims, 2 keys
+00:00:00   300MB         |    1% done - 28 rays/pixel
+00:00:00   299MB         |    5% done - 29 rays/pixel
+00:00:00   300MB         |   10% done - 30 rays/pixel
+00:00:00   300MB         |   15% done - 29 rays/pixel
+00:00:00   300MB         |   20% done - 31 rays/pixel
+00:00:00   301MB         |   25% done - 30 rays/pixel
+00:00:00   301MB         |  [accel] polymesh bvh4 done - 0:00.00 (wall time) - 3720 prims, 1 key
+00:00:00   302MB         |   30% done - 32 rays/pixel
+00:00:00   300MB         |  [accel] procedural bvh4_motion done - 0:00.01 - 1000 prims, 2 keys
+00:00:00   295MB         |  [accel] polymesh bvh4 done - 0:00.00 (wall time) - 3720 prims, 1 key
+00:00:00   292MB         |  [accel] procedural bvh4_motion done - 0:00.00 - 1000 prims, 2 keys
+00:00:00   298MB         |  [accel] polymesh bvh4 done - 0:00.00 (wall time) - 24242 prims, 1 key
+00:00:00   298MB         |   35% done - 70 rays/pixel
+00:00:00   293MB         |  [accel] polymesh bvh4 done - 0:00.00 (wall time) - 180 prims, 1 key
+00:00:00   293MB         |  [accel] polymesh bvh4 done - 0:00.00 (wall time) - 180 prims, 1 key
+00:00:00   294MB         |   40% done - 29 rays/pixel
+00:00:00   295MB         |  [accel] polymesh bvh4 done - 0:00.01 (wall time) - 3720 prims, 1 key
+00:00:00   295MB         |  [accel] procedural bvh4_motion done - 0:00.00 - 1000 prims, 2 keys
+00:00:00   293MB         |  [accel] polymesh bvh4 done - 0:00.00 (wall time) - 180 prims, 1 key
+00:00:00   299MB         |   45% done - 52 rays/pixel
+00:00:00   300MB         |   50% done - 59 rays/pixel
+00:00:00   302MB         |   55% done - 34 rays/pixel
+00:00:00   303MB         |   60% done - 26 rays/pixel
+00:00:00   305MB         |   65% done - 73 rays/pixel
+00:00:00   306MB         |   70% done - 35 rays/pixel
+00:00:00   308MB         |   75% done - 70 rays/pixel
+00:00:00   314MB         |   80% done - 153 rays/pixel
+00:00:00   317MB         |   85% done - 120 rays/pixel
+00:00:00   319MB         |   90% done - 105 rays/pixel
+00:00:00   321MB         |   95% done - 112 rays/pixel
+00:00:00   321MB         |  100% done - 33 rays/pixel
+00:00:00   321MB         | render done in 0:00.091
+00:00:00   321MB         | [driver_tiff] writing file `D:\arnold\arnold-usd\testsuite_results\test_0237\testrender.tif'
+00:00:00   322MB         | render done
+00:00:00   322MB         |  
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         | frame time                   0:00.37    machine utilization (18.92%) 
+00:00:00   322MB         |  scene creation time         0:00.16 
+00:00:00   322MB         |   unaccounted                0:00.16 
+00:00:00   322MB         |  node init                   0:00.06 
+00:00:00   322MB         |  driver init/close           0:00.01 
+00:00:00   322MB         |  rendering                   0:00.09 
+00:00:00   322MB         |   pixel rendering            0:00.08 
+00:00:00   322MB         |  unaccounted                 0:00.03 
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         | top frame self-times by category 
+00:00:00   322MB         |  RenderBucket                                                       0:00.02 (23.25%) 
+00:00:00   322MB         |  sampleNextBatch                                                    0:00.00 (10.00%) 
+00:00:00   322MB         |  accumulateBucketSamples                                            0:00.00 ( 8.87%) 
+00:00:00   322MB         |  BVH::intersect                                                     0:00.00 ( 7.37%) 
+00:00:00   322MB         |   root                                                              0:00.00 ( 3.67%) 
+00:00:00   322MB         |   /__Prototype_1/mesh_0                                             0:00.00 ( 2.22%) 
+00:00:00   322MB         |   /__Prototype_2/mesh_0                                             0:00.00 ( 1.10%) 
+00:00:00   322MB         |  BVH::build                                                         0:00.00 ( 6.63%) 
+00:00:00   322MB         |  TraceCameraRay                                                     0:00.00 ( 6.31%) 
+00:00:00   322MB         |  surface closure (_default_arnold_shader)                           0:00.00 ( 5.48%) 
+00:00:00   322MB         |  polymesh::intersect                                                0:00.00 ( 3.67%) 
+00:00:00   322MB         |   /__Prototype_1/mesh_0                                             0:00.00 ( 1.11%) 
+00:00:00   322MB         |   /__Prototype_2/mesh_0                                             0:00.00 ( 1.09%) 
+00:00:00   322MB         |   /root/references/geo/root/rock_scatter/Prototypes/root/rock_01/mesh_0     0:00.00 ( 0.73%) 
+00:00:00   322MB         |  proc::intersect                                                    0:00.00 ( 3.29%) 
+00:00:00   322MB         |   /root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter     0:00.00 ( 1.09%) 
+00:00:00   322MB         |  BVH_motion::intersect                                              0:00.00 ( 2.96%) 
+00:00:00   322MB         |   /root/instances/geo/root/rock_scatter                             0:00.00 ( 1.12%) 
+00:00:00   322MB         |   /root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter     0:00.00 ( 0.73%) 
+00:00:00   322MB         |  standard_surface (_default_arnold_shader)                          0:00.00 ( 2.96%) 
+00:00:00   322MB         |  AiSceneLoad                                                        0:00.00 ( 2.22%) 
+00:00:00   322MB         |  thread blocked                                                     0:00.00 ( 2.21%) 
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         | top frame self-times by node 
+00:00:00   322MB         |  RenderBucket                                                       0:00.02 (23.25%) 
+00:00:00   322MB         |  standard_surface:_default_arnold_shader                            0:00.01 (11.75%) 
+00:00:00   322MB         |   surface closure                                                   0:00.00 ( 5.48%) 
+00:00:00   322MB         |   AiLightsTrace                                                     0:00.00 ( 1.83%) 
+00:00:00   322MB         |   ray traversal+intersection                                        0:00.00 ( 0.74%) 
+00:00:00   322MB         |  sampleNextBatch                                                    0:00.00 (10.00%) 
+00:00:00   322MB         |  accumulateBucketSamples                                            0:00.00 ( 8.87%) 
+00:00:00   322MB         |  TraceCameraRay                                                     0:00.00 ( 6.31%) 
+00:00:00   322MB         |  polymesh:/__Prototype_2/mesh_0                                     0:00.00 ( 4.76%) 
+00:00:00   322MB         |   BVH::build                                                        0:00.00 ( 2.58%) 
+00:00:00   322MB         |   BVH::intersect                                                    0:00.00 ( 1.10%) 
+00:00:00   322MB         |   polymesh::intersect                                               0:00.00 ( 1.09%) 
+00:00:00   322MB         |  instancer:/root/references/geo/root/rock_scatter                   0:00.00 ( 4.00%) 
+00:00:00   322MB         |   thread blocked                                                    0:00.00 ( 1.10%) 
+00:00:00   322MB         |   AiNode                                                            0:00.00 ( 1.06%) 
+00:00:00   322MB         |   BVH_motion::build                                                 0:00.00 ( 0.74%) 
+00:00:00   322MB         |  list_aggregate:root (BVH::intersect)                               0:00.00 ( 3.67%) 
+00:00:00   322MB         |  polymesh:/__Prototype_1/mesh_0                                     0:00.00 ( 3.33%) 
+00:00:00   322MB         |   BVH::intersect                                                    0:00.00 ( 2.22%) 
+00:00:00   322MB         |   polymesh::intersect                                               0:00.00 ( 1.11%) 
+00:00:00   322MB         |  polymesh:/labels/mesh_0                                            0:00.00 ( 3.31%) 
+00:00:00   322MB         |   BVH::build                                                        0:00.00 ( 2.95%) 
+00:00:00   322MB         |  instancer:/root/pointinstance_instance/instancer/Prototypes/root/instances/geo/root/rock_scatter     0:00.00 ( 2.91%) 
+00:00:00   322MB         |   proc::intersect                                                   0:00.00 ( 1.09%) 
+00:00:00   322MB         |   BVH_motion::intersect                                             0:00.00 ( 0.73%) 
+00:00:00   322MB         |  AiSceneLoad                                                        0:00.00 ( 2.22%) 
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         | peak CPU memory used      322.57MB 
+00:00:00   322MB         |  at startup                80.55MB 
+00:00:00   322MB         |  AOV samples                0.52MB 
+00:00:00   322MB         |  output buffers             0.27MB 
+00:00:00   322MB         |  framebuffers               0.31MB 
+00:00:00   322MB         |  node overhead              3.72MB 
+00:00:00   322MB         |  instance overhead          2.39MB 
+00:00:00   322MB         |  message passing            0.09MB 
+00:00:00   322MB         |  memory pools              52.89MB 
+00:00:00   322MB         |  geometry                   0.87MB 
+00:00:00   322MB         |   top level                 0.00MB 
+00:00:00   322MB         |   polymesh                  0.82MB 
+00:00:00   322MB         |    vertices                 0.35MB 
+00:00:00   322MB         |    vertex indices           0.18MB 
+00:00:00   322MB         |    packed normals           0.11MB 
+00:00:00   322MB         |    normal indices           0.05MB 
+00:00:00   322MB         |    uniform indices          0.06MB 
+00:00:00   322MB         |  accel structs              1.55MB 
+00:00:00   322MB         |  strings                   24.50MB 
+00:00:00   322MB         |  profiler                   0.03MB 
+00:00:00   322MB         |  backtrace handler         30.43MB 
+00:00:00   322MB         |  unaccounted              124.44MB 
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         | ray counts                       ( /pixel, /sample) (% total) (avg. hits) (max hits)
+00:00:00   322MB         |  camera                   540080 (  28.13,    1.00) ( 48.57%) (     0.07) (       1)
+00:00:00   322MB         |  shadow                   312641 (  16.28,    0.58) ( 28.12%) (     0.29) (       1)
+00:00:00   322MB         |  diffuse_reflect          103506 (   5.39,    0.19) (  9.31%) (     0.35) (       1)
+00:00:00   322MB         |  specular_reflect         155756 (   8.11,    0.29) ( 14.01%) (     0.23) (       1)
+00:00:00   322MB         |  total                   1111983 (  57.92,    2.06) (100.00%) (     0.18) (       1)
+00:00:00   322MB         | by ray depth:              0     1     2
+00:00:00   322MB         |  total                   70.1% 27.7%  2.2% 
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         | shader calls                     (  /pixel,  /sample) (% total)
+00:00:00   322MB         |  primary                  222886 (   11.61,     0.41) (100.00%)
+00:00:00   322MB         |  total                    222886 (   11.61,     0.41) (100.00%)
+00:00:00   322MB         | by ray depth:              0     1     2
+00:00:00   322MB         |  total                   35.1% 55.7%  9.2% 
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         | geometry                         (% hit ) (instances) (  init mem,  final mem)
+00:00:00   322MB         |  top level                     1 (100.0%) (        0) (      0.00,       0.00)
+00:00:00   322MB         |  procs                        18 ( 77.8%) (     6011) (      0.05,       0.05)
+00:00:00   322MB         |  polymeshes                   12 ( 58.3%) (        0) (      0.73,       0.82)
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         | geometric elements               (      min) (       avg.) (      max)
+00:00:00   322MB         |  objects (top level)           7 (        7) (        7.0) (        7)
+00:00:00   322MB         |  objects (procs)            6018 (        1) (      334.3) (     1000)
+00:00:00   322MB         |  polygons                  40382 (      180) (     3365.2) (    24242)
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         | triangle tessellation            (      min) (       avg.) (      max) (/ element) (% total)
+00:00:00   322MB         |  polymeshes                36242 (      180) (     5177.4) (    24242) (     1.01) (100.00%)
+00:00:00   322MB         |  unique triangles          36242 
+00:00:00   322MB         |  visible triangles        759522 
+00:00:00   322MB         |  largest polymeshes by triangle count 
+00:00:00   322MB         |      24242 tris -- /labels/mesh_0
+00:00:00   322MB         |       3820 tris -- /__Prototype_2/mesh_0
+00:00:00   322MB         |       3820 tris -- /root/references/geo/root/mountain_01/mesh_0
+00:00:00   322MB         |       3820 tris -- /root/pointinstance_reference/instancer/Prototypes/root/references/geo/root/mountain_01/mesh_0
+00:00:00   322MB         |        180 tris -- /__Prototype_1/mesh_0
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         | acceleration structures:         (% total)
+00:00:00   322MB         |  list                          8 ( 36.36%)
+00:00:00   322MB         |  bvh                           9 ( 40.91%)
+00:00:00   322MB         |  bvh motion (2 keys)           5 ( 22.73%)
+00:00:00   322MB         |  total                        22 (100.00%)
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         | number of warnings, warning type:
+00:00:00   322MB         |     5:  A node named "%s" already exists: this newly added %s node will be renamed to an empty string
+00:00:00   322MB         |     1:  rendering with watermarks because the skip_license_check option was enabled
+00:00:00   322MB         | -----------------------------------------------------------------------------------
+00:00:00   322MB         |  
+00:00:00   322MB         | releasing resources
+00:00:00   211MB         |   
+00:00:00   211MB         |  releasing resources
+00:00:00   199MB         |   unloading 2 plugins
+00:00:00   199MB         |    closing usd_proc.dll ...
+00:00:00   199MB         |    closing alembic_proc.dll ...
+00:00:00   199MB         |   unloading plugins done
+00:00:00   199MB         |  Arnold shutdown
+00:00:00   185MB         |  Installing system handler with mask 0

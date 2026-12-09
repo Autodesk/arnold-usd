@@ -38,6 +38,7 @@
 #include "api.h"
 
 #include <pxr/base/gf/matrix4d.h>
+#include <pxr/imaging/cameraUtil/framing.h>
 #include <pxr/imaging/hd/renderPass.h>
 
 #include "hdarnold.h"
@@ -48,6 +49,8 @@
 #include <ai.h>
 
 PXR_NAMESPACE_OPEN_SCOPE
+
+class HdArnoldRenderSettings;
 
 /// Utility class for handling Render Passes.
 class HdArnoldRenderPass : public HdRenderPass {
@@ -79,6 +82,11 @@ protected:
     HDARNOLD_API
     void _Execute(const HdRenderPassStateSharedPtr& renderPassState, const TfTokenVector& renderTags) override;
 
+    /// Computes the camera values reported through GetRenderStats() and hands them to the delegate.
+    ///
+    /// @param renderPassState Pointer to the Hydra Render Pass State.
+    void _UpdateStatsCamera(const HdRenderPassStateSharedPtr& renderPassState);
+
     /// Tells if the aov bindings has changed.
     ///
     /// \param aovBindings Hydra AOV bindings from the render pass.
@@ -90,14 +98,15 @@ protected:
     HDARNOLD_API
     void _ClearRenderBuffers();
 
+#if PXR_VERSION >= 2308
+    /// Gets the driving hydra render settings prim.
+    ///
+    /// @return Pointer to the HdArnoldRenderSettings prim.
+    HdArnoldRenderSettings* _GetHydraRenderSettingsPrim() const;
+#endif
+
 private:
     HdArnoldRenderBufferStorage _renderBuffers;   ///< Render buffer storage.
-    HdArnoldRenderBufferStorage _fallbackBuffers; ///< Render buffer storage if there are no aov bindings.
-    HdArnoldRenderBuffer _fallbackColor;          ///< Color render buffer if there are no aov bindings.
-    HdArnoldRenderBuffer _fallbackDepth;          ///< Depth render buffer if there are no aov bindings.
-    HdArnoldRenderBuffer _fallbackPrimId;         ///< Prim ID buffer if there are no aov bindings.
-    AtArray* _fallbackOutputs;                    ///< AtArray storing the fallback outputs definitions.
-    AtArray* _fallbackAovShaders;                 ///< AtArray storing the fallback AOV shaders.
     std::vector<AtNode*> _aovShaders;             ///< Pointer to list of user aov shaders
 
     HdArnoldRenderDelegate* _renderDelegate; ///< Pointer to the Render Delegate.
@@ -115,6 +124,11 @@ private:
         AtNode* writer = nullptr;
         /// Optional reader node for each AOV.
         AtNode* reader = nullptr;
+        /// Optional per-RenderVar filter node. Previously the AOV-specific filter
+        /// returned by _CreateFilter was only referenced from the output string and
+        /// never destroyed, leaking one Arnold filter per RenderVar on every
+        /// custom-product rebuild.
+        AtNode* filter = nullptr;
     };
 
     // Each arnold driver can handle multiple AOVs.
@@ -132,14 +146,23 @@ private:
     GfMatrix4d _viewMtx; ///< View matrix of the camera.
     GfMatrix4d _projMtx; ///< Projection matrix of the camera.
 
-    int _width = 0;  ///< Width of the render buffer.
-    int _height = 0; ///< Height of the render buffer.
+    /// Scratch buffer of zero bytes used to clear HdArnoldRenderBuffers between
+    /// render iterations. Kept as a per-instance member so it grows monotonically
+    /// without being shared across HdArnoldRenderPass instances (which would
+    /// be the case for a function-local static).
+    std::vector<uint8_t> _zeroData;
+
+    CameraUtilFraming _framing;
+    SdfPath _conformedCameraId; ///< The scene camera conformed to the host framing, see HdArnoldCamera::SetHostConform.
 
     // Window NDC region, that can be used for overscan, or to adjust the frustum
     GfVec4f _windowNDC =  GfVec4f(0.f, 0.f, 1.f, 1.f);
 
+    bool _acceleratedViewport = false;
+    bool _useFraming = false;           ///< The host framing is used to place the film and the data window.
+    bool _framingWarned = false;        ///< The data window warning has been issued, avoids flooding the log.
+    bool _acceleratedFramingWarned = false; ///< Same for the accelerated viewport warning.
     bool _isConverged = false;          ///< State of the render convergence.
-    bool _usingFallbackBuffers = false; ///< If the render pass is using the fallback buffers.
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

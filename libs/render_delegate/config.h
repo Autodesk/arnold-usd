@@ -43,8 +43,21 @@
 #include "api.h"
 
 #include <string>
+#include <ai.h>
 
 PXR_NAMESPACE_OPEN_SCOPE
+
+// The fast/accelerated viewport relies on Hgi/GL interop APIs that are not
+// available on macOS, so keep it disabled there regardless of USD/Arnold version.
+#if ARNOLD_VERSION_NUM >= 70503 && defined(USD_HAS_HGI_GL) && !defined(__APPLE__)
+#define SUPPORT_ACCELERATED_VIEWPORT 1
+#endif
+
+// Reading the accelerated viewport into GL textures needs hgi, hgiGL and garch. Reading it into CPU buffers
+// needs none of them, so those builds leave the GL texture code out.
+#if defined(SUPPORT_ACCELERATED_VIEWPORT) && !defined(DIRECT_OUTPUTS_CPU_BUFFER)
+#define ACCELERATED_VIEWPORT_GL_TEXTURES 1
+#endif
 
 /// Class that holds the global configuration values for the Render Delegate.
 ///
@@ -163,22 +176,31 @@ struct HdArnoldConfig {
     ///
     std::string profile_file; ///< Output file for profiling data.
 
+    /// Use HDARNOLD_report_file to set the value.
+    ///
+    std::string report_file; ///< Output file for html report data.
+
     /// Use HDARNOLD_stats_file to set the value.
     ///
     std::string stats_file; ///< Output file for stats data.
-
-    /// Use HDARNOLD_texture_searchpath to set the value.
-    ///
-    std::string texture_searchpath; ///< Texture search path.
 
     /// Use HDARNOLD_plugin_searchpath to set the value.
     ///
     std::string plugin_searchpath; ///< Plugin search path.
 
+#if ARNOLD_VERSION_NUM <= 70403
+    /// Use HDARNOLD_texture_searchpath to set the value.
+    ///
+    std::string texture_searchpath; ///< Texture search path.
+
     /// Use HDARNOLD_procedural_searchpath to set the value.
     ///
     std::string procedural_searchpath; ///< Procedural search path.
-
+#else
+    /// Use HDARNOLD_asset_searchpath to set the value.
+    ///
+    std::string asset_searchpath; ///< Asset search path.
+#endif
     /// Use HDARNOLD_osl_includepath to set the value.
     ///
     std::string osl_includepath; ///< OSL includepath.
@@ -186,6 +208,21 @@ struct HdArnoldConfig {
     /// Use HDARNOLD_auto_generate_tx to set the value.
     ///
     bool auto_generate_tx;
+
+    /// Use HDARNOLD_accelerated_viewport to set the value.
+    ///
+    bool accelerated_viewport = false;
+
+    /// Flip coordinate-system camera projections vertically (all named spaces).
+    /// Disabled by default; set HDARNOLD_coordsys_flip_v=1 for the opposite orientation.
+    ///
+    bool coordsys_flip_v;
+
+    /// Give the .NDC space an extra vertical flip relative to the other named spaces
+    /// (Arnold's NDC is Y-opposite to its screen/raster). Enabled by default; set
+    /// HDARNOLD_coordsys_flip_ndc_v=0 for Arnold's native NDC orientation.
+    ///
+    bool coordsys_flip_ndc_v;
 
 
 private:

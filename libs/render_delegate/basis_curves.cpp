@@ -16,10 +16,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 #include "basis_curves.h"
+#include <pxr/base/trace/trace.h>
 
 #include <constant_strings.h>
 #include <shape_utils.h>
 
+#include "coord_sys.h"
 #include "node_graph.h"
 #include "utils.h"
 
@@ -83,20 +85,32 @@ HdArnoldBasisCurves::HdArnoldBasisCurves(HdArnoldRenderDelegate* delegate, const
 {
 }
 
+HdArnoldBasisCurves::~HdArnoldBasisCurves()
+{
+    _ReleaseGeometryDedup();
+}
+
 void HdArnoldBasisCurves::Sync(
     HdSceneDelegate* sceneDelegate, HdRenderParam* renderParam, HdDirtyBits* dirtyBits, const TfToken& reprToken)
 {
+    AiProfileBlock("hydra_proc:sync:HdArnoldBasisCurves"); 
+    TRACE_FUNCTION();
     if (!GetRenderDelegate()->CanUpdateScene())
         return;
  
     TF_UNUSED(reprToken);
     HdArnoldRenderParamInterrupt param(renderParam);
     const auto& id = GetId();
+    AtNode* node = GetArnoldNode();
+
+    // If the primitive is invisible for hydra, we want to skip it here
+    if (SkipHiddenPrim(sceneDelegate, id, dirtyBits, param))
+        return;
 
     HdArnoldSampledPrimvarType pointsSample;
     bool dirtyTopology = HdChangeTracker::IsTopologyDirty(*dirtyBits, id);
     bool dirtyPrimvars = HdArnoldGetComputedPrimvars(sceneDelegate, id, *dirtyBits, _primvars, nullptr, &pointsSample) ||
-                               (*dirtyBits & HdChangeTracker::DirtyPrimvar);
+                               (*dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyWidths));
     // We need to set the deform keys first if it is specified
     VtValue deformKeysVal = sceneDelegate->Get(id, str::t_deformKeys);
     if (deformKeysVal.IsHolding<int>()) {
@@ -105,20 +119,36 @@ void HdArnoldBasisCurves::Sync(
         SetDeformKeys(-1);
     }
     bool dirtyPoints = HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, HdTokens->points);
+    // The primvars that don't exist anymore, whose values must be removed from the curves
+    TfTokenVector removedPrimvars;
     if (dirtyPrimvars) {
         // This needs to be called before HdArnoldSetPositionFromPrimvar otherwise
         // the velocity primvar might not be present in our list #1994
-        HdArnoldGetPrimvars(sceneDelegate, id, *dirtyBits, _primvars);
+        HdArnoldGetPrimvars(sceneDelegate, id, *dirtyBits, _primvars, nullptr, &removedPrimvars);
     }
-        
-    TfToken curveType;
+
     HdBasisCurvesTopology topology;
+    bool hasTopology = false;
+    _SyncGeometryDedup(
+        sceneDelegate, id, str::curves, _primvars, pointsSample, false, dirtyBits, dirtyPrimvars, param,
+        [&](uint64_t& hash) {
+            topology = GetBasisCurvesTopology(sceneDelegate);
+            hasTopology = true;
+            hash = topology.ComputeHash();
+            return true;
+        });
+    node = GetArnoldNode();
+    dirtyTopology = HdChangeTracker::IsTopologyDirty(*dirtyBits, id);
+    dirtyPoints = HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, HdTokens->points);
+
+    TfToken curveType;
 
     if (dirtyTopology || dirtyPoints || dirtyPrimvars) {
         // If topology / points / primvars have changed and this curve has a linear basis
         // then we need to ensure all of these attributes are updated, because
         // Arnold converts linear curves to bezier on the fly #1861
-        topology = GetBasisCurvesTopology(sceneDelegate);
+        if (!hasTopology)
+            topology = GetBasisCurvesTopology(sceneDelegate);
         curveType = topology.GetCurveType();
         if (curveType == HdTokens->linear) {
             dirtyTopology = dirtyPoints = dirtyPrimvars = true;
@@ -127,36 +157,39 @@ void HdArnoldBasisCurves::Sync(
 
     // Points can either come through accessing HdTokens->points, or driven by UsdSkel.
     // If we already have a primvar for points, it will be translated below, in the 
-    // primvars conversion section
-    if (dirtyPoints && _primvars.count(HdTokens->points) == 0) {
+    // primvars conversion section. A duplicate shares the geometry of its canonical.
+    if (dirtyPoints && _primvars.count(HdTokens->points) == 0 && !_IsDuplicate()) {
         param.Interrupt();
-        HdArnoldSetPositionFromPrimvar(GetArnoldNode(), id, sceneDelegate, str::points, param(), GetDeformKeys(), &_primvars, &pointsSample);
+        HdArnoldSetPositionFromPrimvar(node, id, sceneDelegate, str::points, param(), GetDeformKeys(), &_primvars, &pointsSample);
+
+        // We need to set the widths/radius along with the positions. If they are not set, it will create a default value
+        HdArnoldSetRadiusFromPrimvar(node, id, sceneDelegate);
     }
 
-    if (dirtyTopology) {
+    if (dirtyTopology && !_IsDuplicate()) {
         param.Interrupt();
         const auto curveBasis = topology.GetCurveBasis();            
         const auto curveWrap = topology.GetCurveWrap();
         if (curveType == HdTokens->linear) {
-            AiNodeSetStr(GetArnoldNode(), str::basis, str::linear);
+            AiNodeSetStr(node, str::basis, str::linear);
             _interpolation = HdTokens->linear;
         } else {
             if (curveBasis == HdTokens->bezier) {
-                AiNodeSetStr(GetArnoldNode(), str::basis, str::bezier);
+                AiNodeSetStr(node, str::basis, str::bezier);
                 _interpolation = HdTokens->bezier;
             } else if (curveBasis == HdTokens->bSpline) {
-                AiNodeSetStr(GetArnoldNode(), str::basis, str::b_spline);
+                AiNodeSetStr(node, str::basis, str::b_spline);
                 _interpolation = HdTokens->bSpline;
             } else if (curveBasis == HdTokens->catmullRom) {
-                AiNodeSetStr(GetArnoldNode(), str::basis, str::catmull_rom);
+                AiNodeSetStr(node, str::basis, str::catmull_rom);
                 _interpolation = HdTokens->catmullRom;
             } else {
-                AiNodeSetStr(GetArnoldNode(), str::basis, str::linear);
+                AiNodeSetStr(node, str::basis, str::linear);
                 _interpolation = HdTokens->linear;
             }
 #if ARNOLD_VERSION_NUM >= 70103
             if (curveBasis == HdTokens->bSpline || curveBasis == HdTokens->catmullRom)
-                AiNodeSetStr(GetArnoldNode(), str::wrap_mode, AtString{curveWrap.GetText()});
+                AiNodeSetStr(node, str::wrap_mode, AtString{curveWrap.GetText()});
 #endif
         }
         const auto& vertexCounts = topology.GetCurveVertexCounts();
@@ -176,7 +209,7 @@ void HdArnoldBasisCurves::Sync(
             });
             AiArrayUnmap(numPointsArray);
         }
-        AiNodeSetArray(GetArnoldNode(), str::num_points, numPointsArray);
+        AiNodeSetArray(node, str::num_points, numPointsArray);
     }
 
     CheckVisibilityAndSidedness(sceneDelegate, id, dirtyBits, param);
@@ -184,31 +217,33 @@ void HdArnoldBasisCurves::Sync(
     auto transformDirtied = false;
     if (HdChangeTracker::IsTransformDirty(*dirtyBits, id)) {
         param.Interrupt();
-        HdArnoldSetTransform(GetArnoldNode(), sceneDelegate, GetId());
+        HdArnoldRenderParam * renderParam = reinterpret_cast<HdArnoldRenderParam*>(_renderDelegate->GetRenderParam());
+        HdArnoldSetTransform(node, sceneDelegate, GetId(), renderParam->GetShutterRange());
         transformDirtied = true;
     }
 
-    if (*dirtyBits & HdChangeTracker::DirtyMaterialId) {
+    // DirtyCategories carries the coordinate-system bindings, and the material's
+    // "space" inputs are rewritten to the cameras bound here, so a binding change
+    // has to re-assign the material (see HdArnoldGetCoordSysBinding).
+    if (*dirtyBits & (HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyCategories)) {
         param.Interrupt();
         const auto materialId = sceneDelegate->GetMaterialId(id);
         // Ensure the reference from this shape to its material is properly tracked
         // by the render delegate
         GetRenderDelegate()->TrackDependencies(id, HdArnoldRenderDelegate::PathSetWithDirtyBits {{materialId, HdChangeTracker::DirtyMaterialId}});
-
-        const auto* material = reinterpret_cast<const HdArnoldNodeGraph*>(
-            sceneDelegate->GetRenderIndex().GetSprim(HdPrimTypeTokens->material, materialId));
+        auto* material = HdArnoldNodeGraph::GetNodeGraph(sceneDelegate->GetRenderIndex(), materialId, _renderDelegate);
         if (material != nullptr) {
-            AiNodeSetPtr(GetArnoldNode(), str::shader, material->GetSurfaceShader());
+            AiNodeSetPtr(node, str::shader, material->GetCachedSurfaceShader(HdArnoldGetCoordSysBinding(sceneDelegate, id)));
         } else {
-            AiNodeSetPtr(GetArnoldNode(), str::shader, GetRenderDelegate()->GetFallbackSurfaceShader());
+            AiNodeSetPtr(node, str::shader, GetRenderDelegate()->GetFallbackSurfaceShader());
         }
     }
     if (*dirtyBits & HdChangeTracker::DirtyCategories) {
         param.Interrupt();
-        GetRenderDelegate()->ApplyLightLinking(sceneDelegate, GetArnoldNode(), id);
+        GetRenderDelegate()->ApplyLightLinking(sceneDelegate, node, id);
     }
 
-    if (dirtyPrimvars) {
+    if (dirtyPrimvars && !_IsDuplicate()) {
         _visibilityFlags.ClearPrimvarFlags();
         _sidednessFlags.ClearPrimvarFlags();
         param.Interrupt();
@@ -218,7 +253,13 @@ void HdArnoldBasisCurves::Sync(
         ArnoldUsdCurvesData curvesData(vmin, vstep, _vertexCounts);
 
         // For pinned curves, we might have to remap primvars differently #1240
-        bool isPinned = (AiNodeGetStr(GetArnoldNode(), str::wrap_mode) == str::pinned);
+        bool isPinned = (AiNodeGetStr(node, str::wrap_mode) == str::pinned);
+        // These primvars set builtin parameters of the curves (see below)
+        static const HdArnoldBuiltinPrimvars builtinPrimvars = {
+            {str::t_uv, str::uvs}, {str::t_st, str::uvs}, {HdTokens->normals, str::orientations}};
+        HdArnoldRemovePrimvars(node, removedPrimvars, builtinPrimvars);
+        if (std::find(removedPrimvars.begin(), removedPrimvars.end(), HdTokens->widths) != removedPrimvars.end())
+            HdArnoldSetRadiusFromPrimvar(node, id, sceneDelegate); // Sets the default radius
 
         for (auto& primvar : _primvars) {
             auto& desc = primvar.second;
@@ -233,9 +274,9 @@ void HdArnoldBasisCurves::Sync(
                     _interpolation != HdTokens->linear) {
                     auto value = desc.value;
                     curvesData.RemapCurvesVertexPrimvar<float, double, GfHalf>(value);
-                    ArnoldUsdCurvesData::SetRadiusFromValue(GetArnoldNode(), value);
+                    ArnoldUsdCurvesData::SetRadiusFromValue(node, value);
                 } else {
-                    ArnoldUsdCurvesData::SetRadiusFromValue(GetArnoldNode(), desc.value);
+                    ArnoldUsdCurvesData::SetRadiusFromValue(node, desc.value);
                 }
                 continue;
             }
@@ -260,33 +301,33 @@ void HdArnoldBasisCurves::Sync(
                 // The number of motion keys has to be matched between points and orientations, so if there are multiple
                 // position keys, so we are forcing the user to use the SamplePrimvars function.
                 if (primvar.first == _tokens->orientations) {
-                    HdArnoldSetNormalsFromPrimvar(GetArnoldNode(), id, _tokens->orientations, str::orientations, sceneDelegate);
+                    HdArnoldSetNormalsFromPrimvar(node, id, _tokens->orientations, str::orientations, sceneDelegate, param());
                 } else if (primvar.first != _tokens->basis) {
                     // We skip reading the basis for now as it would require remapping the vertices, widths and
                     // all the primvars.
                     HdArnoldSetConstantPrimvar(
-                        GetArnoldNode(), arnoldAttributeName, desc.role, value, &_visibilityFlags, &_sidednessFlags,
+                        node, arnoldAttributeName, desc.role, value, &_visibilityFlags, &_sidednessFlags,
                         nullptr, GetRenderDelegate());
                 }
 
             } else if (desc.interpolation == HdInterpolationUniform) {
                 if (forceDeclare) {
-                    DeclareAndAssignParameter(GetArnoldNode(), arnoldAttributeName, 
+                    DeclareAndAssignParameter(node, arnoldAttributeName, 
                         str::t_uniform, value, GetRenderDelegate()->GetAPIAdapter(), 
                         desc.role == HdPrimvarRoleTokens->color);
 
                 } else {
-                    HdArnoldSetUniformPrimvar(GetArnoldNode(), arnoldAttributeName, desc.role, value, 
+                    HdArnoldSetUniformPrimvar(node, arnoldAttributeName, desc.role, value, &desc.valueIndices,
                         GetRenderDelegate());
                 }
             } else if (desc.interpolation == HdInterpolationVertex || desc.interpolation == HdInterpolationVarying) {
                 if (primvar.first == HdTokens->points) {
-                    HdArnoldSetPositionFromValue(GetArnoldNode(), str::points, value);
+                    HdArnoldSetPositionFromValue(node, str::points, value);
                 } else if (primvar.first == HdTokens->normals) {
                     if (_interpolation == HdTokens->linear)
-                        AiMsgWarning("%s : Orientations not supported on linear curves", AiNodeGetName(GetArnoldNode()));
+                        AiMsgWarning("%s : Orientations not supported on linear curves", AiNodeGetName(node));
                     else
-                        curvesData.SetOrientationFromValue(GetArnoldNode(), value);
+                        curvesData.SetOrientationFromValue(node, value);
                 } else {
                     if (!desc.valueIndices.empty()) {
                         // This vertex-interpolated primvar is also indexed. Since we might have to remap them 
@@ -304,17 +345,36 @@ void HdArnoldBasisCurves::Sync(
                             std::string, TfToken, SdfAssetPath>(value);
                     }
                     if (forceDeclare) {
-                        DeclareAndAssignParameter(GetArnoldNode(), arnoldAttributeName, 
+                        DeclareAndAssignParameter(node, arnoldAttributeName, 
                             str::t_varying, value, GetRenderDelegate()->GetAPIAdapter(), 
                             desc.role == HdPrimvarRoleTokens->color);
                     } else {
-                        HdArnoldSetVertexPrimvar(GetArnoldNode(), arnoldAttributeName, desc.role, value, 
-                            GetRenderDelegate());
+                        // we're not assing the valueIndices here as we already flattened the values above
+                        // (before the remapping)
+                        HdArnoldSetVertexPrimvar(node, arnoldAttributeName, desc.role, value, 
+                            nullptr, GetRenderDelegate());
                     }
                 }
             }
         }
         UpdateVisibilityAndSidedness();
+    }
+
+    if (dirtyPrimvars && _IsNonInstancedDuplicate()) {
+        _SyncDuplicateConstantPrimvars(_primvars, param, [](const TfToken& name) {
+            return name == _tokens->orientations || name == _tokens->basis;
+        });
+    } else if (dirtyPrimvars && _IsDuplicate()) {
+        _SyncInstancedDuplicateVisibility(_primvars, param);
+    }
+
+    // Set motion_start / motion_end if we have a non null shutter range
+    if (!_IsDuplicate()) {
+        HdArnoldRenderParam * renderParam = reinterpret_cast<HdArnoldRenderParam*>(_renderDelegate->GetRenderParam());
+        if (renderParam->GetShutterRange()[0] != renderParam->GetShutterRange()[1]) {
+            AiNodeSetFlt(node, str::motion_start, renderParam->GetShutterRange()[0]);
+            AiNodeSetFlt(node, str::motion_end, renderParam->GetShutterRange()[1]);
+        }
     }
 
     SyncShape(*dirtyBits, sceneDelegate, param, transformDirtied);
@@ -327,7 +387,8 @@ HdDirtyBits HdArnoldBasisCurves::GetInitialDirtyBitsMask() const
     return HdChangeTracker::Clean | HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyTopology |
            HdChangeTracker::DirtyTransform | HdChangeTracker::DirtyVisibility | HdChangeTracker::DirtyDoubleSided |
            HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyWidths |
-           HdChangeTracker::DirtyMaterialId | HdArnoldShape::GetInitialDirtyBitsMask();
+           HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyCategories |
+           HdArnoldShape::GetInitialDirtyBitsMask();
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

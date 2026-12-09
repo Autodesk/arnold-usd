@@ -55,6 +55,7 @@ def Scope "Render"
         custom int arnold:global:AA_samples = 4
         custom int arnold:global:AA_samples_max = 8
         custom int arnold:global:AA_seed
+        int arnold:global:AA_seed = 1001
         int arnold:global:AA_seed.timeSamples = {
             1001: 1001,
         }
@@ -108,7 +109,6 @@ def Scope "Render"
         custom float arnold:global:texture_max_memory_MB = 4096
         custom int arnold:global:texture_max_open_files = 0
         custom bool arnold:global:texture_use_existing_tx = 1
-        custom int arnold:global:threads = 0
         uniform token aspectRatioConformPolicy = "expandAperture"
         rel camera = </cameras/camera1>
         uniform float4 dataWindowNDC = (0, 0, 1, 1)

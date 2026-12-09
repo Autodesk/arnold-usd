@@ -25,7 +25,7 @@ public:
     MaterialReader() {}
 
     virtual AtNode* CreateArnoldNode(const char* nodeType, const char* nodeName) = 0;
-    virtual void ConnectShader(AtNode* node, const std::string& attrName, 
+    virtual void ConnectShader(AtNode* node, const std::string& attrName,
             const SdfPath& target, ArnoldAPIAdapter::ConnectionType type) = 0;
     virtual bool GetShaderInput(const SdfPath& shaderPath, const TfToken& param,
                         VtValue& value, TfToken& shaderId) = 0;
@@ -44,3 +44,8 @@ public:
 AtNode* ReadShader(const std::string& nodeName, const TfToken& shaderId, 
     const InputAttributesList& inputAttrs, ArnoldAPIAdapter& context, 
     const TimeSettings& time, MaterialReader& materialReader);
+
+inline std::string GetArnoldShaderName(const SdfPath& nodePath, const SdfPath& materialPath)
+{
+    return nodePath.HasPrefix(materialPath) ? nodePath.GetString() : materialPath.GetString() + nodePath.GetString();
+}

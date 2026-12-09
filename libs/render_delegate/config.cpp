@@ -89,26 +89,50 @@ TF_DEFINE_ENV_SETTING(HDARNOLD_shutter_start, "-0.25f", "Shutter start for the c
 
 TF_DEFINE_ENV_SETTING(HDARNOLD_shutter_end, "0.25f", "Shutter end for the camera.");
 
-TF_DEFINE_ENV_SETTING(HDARNOLD_interactive_target_fps, "30.0", "Interactive target fps for progressive rendering.");
+TF_DEFINE_ENV_SETTING(HDARNOLD_interactive_target_fps, "32.0", "Interactive target fps for progressive rendering.");
 
 TF_DEFINE_ENV_SETTING(
-    HDARNOLD_interactive_target_fps_min, "20.0", "Min interactive target fps for progressive rendering.");
+    HDARNOLD_interactive_target_fps_min, "8.0", "Min interactive target fps for progressive rendering.");
 
-TF_DEFINE_ENV_SETTING(HDARNOLD_interactive_fps_min, "5.0", "Minimum fps for progressive rendering.");
+TF_DEFINE_ENV_SETTING(HDARNOLD_interactive_fps_min, "2.0", "Minimum fps for progressive rendering.");
 
 TF_DEFINE_ENV_SETTING(HDARNOLD_profile_file, "", "Output file for profiling information.");
 
-TF_DEFINE_ENV_SETTING(HDARNOLD_stats_file, "", "Output file for stats information.");
+TF_DEFINE_ENV_SETTING(HDARNOLD_report_file, "", "Output file for the Arnold HTML report file");
 
-TF_DEFINE_ENV_SETTING(HDARNOLD_texture_searchpath, "", "Texture search path.");
+TF_DEFINE_ENV_SETTING(HDARNOLD_stats_file, "", "Output file for stats information.");
 
 TF_DEFINE_ENV_SETTING(HDARNOLD_plugin_searchpath, "", "Plugin search path.");
 
-TF_DEFINE_ENV_SETTING(HDARNOLD_procedural_searchpath, "", "Procedural search path.");
-
 TF_DEFINE_ENV_SETTING(HDARNOLD_osl_includepath, "", "OSL include path.");
 
+#if ARNOLD_VERSION_NUM <= 70403
+TF_DEFINE_ENV_SETTING(HDARNOLD_texture_searchpath, "", "Texture search path.");
+
+TF_DEFINE_ENV_SETTING(HDARNOLD_procedural_searchpath, "", "Procedural search path.");
+#else
+TF_DEFINE_ENV_SETTING(HDARNOLD_asset_searchpath, "", "Asset search path.");
+#endif
+
 TF_DEFINE_ENV_SETTING(HDARNOLD_auto_generate_tx, true, "Auto-generate Textures to TX");
+
+#ifdef SUPPORT_ACCELERATED_VIEWPORT
+TF_DEFINE_ENV_SETTING(HDARNOLD_accelerated_viewport, false, "Enable accelerated viewport");
+#endif
+
+TF_DEFINE_ENV_SETTING(
+    HDARNOLD_coordsys_flip_v, false,
+    "Flip the coordinate-system camera projections vertically (V axis) for every named "
+    "space (.camera/.NDC/.screen/.raster). Disabled by default; set to 1 for the opposite "
+    "orientation. See HDARNOLD_coordsys_flip_ndc_v for the NDC-only correction.");
+
+TF_DEFINE_ENV_SETTING(
+    HDARNOLD_coordsys_flip_ndc_v, true,
+    "Give the .NDC space an extra vertical (V axis) flip relative to the other named "
+    "spaces. Arnold's NDC convention is Y-opposite to its screen/raster, so this is "
+    "enabled by default to make the NDC projection agree with the others (and Karma). "
+    "The .NDC space is routed to a dedicated flipped camera node, leaving .camera/"
+    ".screen/.raster untouched. Set to 0 for Arnold's native NDC orientation.");
 
 HdArnoldConfig::HdArnoldConfig()
 {
@@ -118,6 +142,7 @@ HdArnoldConfig::HdArnoldConfig()
     log_file = TfGetEnvSetting(HDARNOLD_log_file);
     log_flags_console = TfGetEnvSetting(HDARNOLD_log_flags_console);
     log_flags_file = TfGetEnvSetting(HDARNOLD_log_flags_file);
+    report_file = TfGetEnvSetting(HDARNOLD_report_file);
     stats_file = TfGetEnvSetting(HDARNOLD_stats_file);
     threads = TfGetEnvSetting(HDARNOLD_threads);
     AA_samples = TfGetEnvSetting(HDARNOLD_AA_samples);
@@ -142,11 +167,21 @@ HdArnoldConfig::HdArnoldConfig()
     interactive_fps_min =
         std::max(1.0f, static_cast<float>(std::atof(TfGetEnvSetting(HDARNOLD_interactive_fps_min).c_str())));
     profile_file = TfGetEnvSetting(HDARNOLD_profile_file);
-    texture_searchpath = TfGetEnvSetting(HDARNOLD_texture_searchpath);
     plugin_searchpath = TfGetEnvSetting(HDARNOLD_plugin_searchpath);
+#if ARNOLD_VERSION_NUM <=70403
+    texture_searchpath = TfGetEnvSetting(HDARNOLD_texture_searchpath);
     procedural_searchpath = TfGetEnvSetting(HDARNOLD_procedural_searchpath);
+#else
+    asset_searchpath = TfGetEnvSetting(HDARNOLD_asset_searchpath);
+#endif
     osl_includepath = TfGetEnvSetting(HDARNOLD_osl_includepath);
     auto_generate_tx = TfGetEnvSetting(HDARNOLD_auto_generate_tx);
+
+#ifdef SUPPORT_ACCELERATED_VIEWPORT
+    accelerated_viewport = TfGetEnvSetting(HDARNOLD_accelerated_viewport);
+#endif
+    coordsys_flip_v = TfGetEnvSetting(HDARNOLD_coordsys_flip_v);
+    coordsys_flip_ndc_v = TfGetEnvSetting(HDARNOLD_coordsys_flip_ndc_v);
 }
 
 const HdArnoldConfig& HdArnoldConfig::GetInstance() { return TfSingleton<HdArnoldConfig>::GetInstance(); }

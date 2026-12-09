@@ -21,6 +21,9 @@ public:
     virtual ~ArnoldAPIAdapter() {}
     
     // Type of connection between 2 nodes
+    // CONNECTION_LINK is for shader graph evaluation, 
+    // CONNECTION_PTR is for simple node references, 
+    // and CONNECTION_ARRAY is for multiple node references.
     enum ConnectionType {
         CONNECTION_LINK = 0,
         CONNECTION_PTR = 1,
@@ -52,6 +55,15 @@ public:
     virtual AtNode* LookupTargetNode(const char *targetName, const AtNode* source, ConnectionType c) = 0;
     virtual const AtString& GetPxrMtlxPath() = 0;
 
+    /// Path to the OCIO config file, as provided by the host application. It is only meant
+    /// to be used when the OCIO environment variable is not set, which always takes
+    /// precedence (#2730). Only hydra hosts can provide it, hence the empty default.
+    virtual const std::string& GetOcioConfigPath() const
+    {
+        static const std::string empty;
+        return empty;
+    }
+
     virtual void ProcessConnections()
     {
         std::lock_guard<AtMutex> lock(_connectionMutex);
@@ -62,30 +74,53 @@ public:
     }
     const std::vector<Connection>& GetConnections() const {return _connections;}
     void ClearConnections() {_connections.clear();}
+    
     virtual bool ProcessConnection(const Connection& connection)
     {
         if (connection.type == ArnoldAPIAdapter::CONNECTION_ARRAY) {
+            const AtString sourceAttr(connection.sourceAttr.c_str());
+            // The lights of an arnold light or shadow group that don't resolve, e.g. deleted lights, are skipped
+            // and the array is still set with the other ones. Ignoring the whole connection would keep the
+            // previous array of the shape, which can still name the deleted lights (#2835)
+            const bool skipMissingTargets = sourceAttr == str::light_group || sourceAttr == str::shadow_group;
+            bool missingTarget = false;
             std::vector<AtNode *> vecNodes;
             std::stringstream ss(connection.target);
             std::string token;
             while (std::getline(ss, token, ' ')) {
                 AtNode *target = LookupTargetNode(token.c_str(), connection.sourceNode, connection.type);
-                if (target == nullptr)
-                    return false; // node is missing, we don't process the connection                
+                if (target == nullptr) {
+                    if (!skipMissingTargets)
+                        return false; // node is missing, we don't process the connection
+                    missingTarget = true;
+                    continue;
+                }
                 vecNodes.push_back(target);
             }
-            AiNodeSetArray(
-                connection.sourceNode, AtString(connection.sourceAttr.c_str()),
-                AiArrayConvert(vecNodes.size(), 1, AI_TYPE_NODE, &vecNodes[0]));
+            if (vecNodes.empty()) {
+                if (!skipMissingTargets)
+                    return false;
+                AiNodeResetParameter(connection.sourceNode, sourceAttr);
+            } else {
+                AiNodeSetArray(
+                    connection.sourceNode, sourceAttr, AiArrayConvert(vecNodes.size(), 1, AI_TYPE_NODE, &vecNodes[0]));
+            }
+            // Still report the missing lights, so that the procedural reader tries to read them with its
+            // dangling connections and sets the array again
+            return !missingTarget;
         } else {
             AtNode *target = LookupTargetNode(connection.target.c_str(), connection.sourceNode, connection.type);
             if (target == nullptr)
                 return false;// node is missing, we don't process the connection
+
             if (connection.type == ArnoldAPIAdapter::CONNECTION_PTR) {
                 if (connection.sourceAttr.back() == ']' ) {
                     std::stringstream ss(connection.sourceAttr);
                     std::string arrayAttr, arrayIndexStr;
                     if (std::getline(ss, arrayAttr, '[') && std::getline(ss, arrayIndexStr, ']')) {
+                        if (arrayIndexStr.empty() ||
+                            arrayIndexStr.find_first_not_of("0123456789") != std::string::npos)
+                            return false;
                         int arrayIndex = std::stoi(arrayIndexStr);
                         AtArray *array = AiNodeGetArray(connection.sourceNode,
                                                 AtString(arrayAttr.c_str()));
@@ -94,7 +129,7 @@ public:
                             for (unsigned i=0; i<(unsigned) arrayIndex; i++)
                                 AiArraySetPtr(array, i, nullptr);
                             AiArraySetPtr(array, arrayIndex, (void *) target);
-                            AiNodeSetArray(connection.sourceNode, AtString(connection.sourceAttr.c_str()), array);
+                            AiNodeSetArray(connection.sourceNode, AtString(arrayAttr.c_str()), array);
                         }
                         else if (arrayIndex >= (int) AiArrayGetNumElements(array)) {
                             unsigned numElements = AiArrayGetNumElements(array);
@@ -196,6 +231,7 @@ protected:
     AtMutex _oslCodeCacheMutex;
     std::unordered_map<std::string, AtString> _oslCodeCache;
 #endif
+
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

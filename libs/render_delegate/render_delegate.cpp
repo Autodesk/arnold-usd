@@ -30,9 +30,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 #include "render_delegate.h"
+#include "reader.h"
 
+#include <pxr/base/gf/vec2d.h>
 #include <pxr/base/tf/getenv.h>
+#include <pxr/base/tf/envSetting.h>
 
+#include <pxr/imaging/hd/version.h>
 #include <pxr/imaging/hd/bprim.h>
 #include <pxr/imaging/hd/camera.h>
 #include <pxr/imaging/hd/extComputation.h>
@@ -40,7 +44,12 @@
 #include <pxr/imaging/hd/resourceRegistry.h>
 #include <pxr/imaging/hd/rprim.h>
 #include <pxr/imaging/hd/tokens.h>
+#include <pxr/imaging/hd/driver.h>
 
+#ifdef ENABLE_SCENE_INDEX
+#include <pxr/imaging/hd/dirtyBitsTranslator.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
+#endif
 #include <common_utils.h>
 #include <constant_strings.h>
 #include <shape_utils.h>
@@ -48,6 +57,8 @@
 #include "basis_curves.h"
 #include "camera.h"
 #include "config.h"
+#include "coord_sys.h"
+#include "gaussian_splat.h"
 #include "instancer.h"
 #include "light.h"
 #include "mesh.h"
@@ -60,8 +71,17 @@
 #include "procedural_custom.h"
 #include "render_buffer.h"
 #include "render_pass.h"
+#include "utils.h"
 #include "volume.h"
 #include <cctype>
+#include <algorithm>
+#include <map>
+#include "render_settings.h"
+
+// After config.h, which defines ACCELERATED_VIEWPORT_GL_TEXTURES
+#ifdef ACCELERATED_VIEWPORT_GL_TEXTURES
+#include <pxr/imaging/hgi/tokens.h>
+#endif
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -76,9 +96,17 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((arnoldDriver, "arnold:driver"))
     ((arnoldNamespace, "arnold:"))
     ((colorManagerNamespace, "color_manager:"))
+    ((primvarsNamespace, "primvars:"))
+    ((arnoldUseLightGroup, "arnold:use_light_group"))
+    ((arnoldUseShadowGroup, "arnold:use_shadow_group"))
+    ((arnoldLightGroup, "arnold:light_group"))
+    ((arnoldShadowGroup, "arnold:shadow_group"))
     (batchCommandLine)
     (percentDone)
     (totalClockTime)
+    (world_to_camera)
+    (world_to_screen)
+    (camera_near_far)
     (renderProgressAnnotation)
     (delegateRenderProducts)
     (orderedVars)
@@ -102,6 +130,10 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (GeometryLight)
     (dataWindowNDC)
     (resolution)
+    (renderSettingsSrc)
+    (hydraSceneRenderSettingsSrc)
+    (ocioConfigPath)
+
     // The following tokens are also defined in read_options.cpp, we need them
     // here for the conversion from TfToken to HdFormat, while in read_options they
     // are used for the conversion of HdFormat to TfToken.
@@ -124,7 +156,20 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
 #define PXR_VERSION_STR \
     ARNOLD_XSTR(PXR_MAJOR_VERSION) "." ARNOLD_XSTR(PXR_MINOR_VERSION) "." ARNOLD_XSTR(PXR_PATCH_VERSION)
 
+TF_DEFINE_ENV_SETTING(HDARNOLD_SHAPE_INSTANCING, "", "Set to 0 to disable inner shape instancing");
+TF_DEFINE_ENV_SETTING(
+    HDARNOLD_FLATTEN_INSTANCING, "",
+    "Set to 1 to flatten nested instances into shape instancing instead of using nested arnold instancer nodes");
+
 namespace {
+
+const bool IsSceneIndexEmulationEnabled() {
+#if HD_API_VERSION >= 99
+    return true;
+#else
+    return HdRenderIndex::IsSceneIndexEmulationEnabled();
+#endif
+}
 
 const HdFormat _GetHdFormatFromToken(const TfToken& token)
 {
@@ -242,22 +287,63 @@ void _SetNodeParam(AtNode* node, const TfToken& key, const VtValue& value)
     }
 }
 
+
 inline const TfTokenVector& _SupportedSprimTypes()
 {
-    static const TfTokenVector r{HdPrimTypeTokens->camera,        HdPrimTypeTokens->material,
-                                 HdPrimTypeTokens->distantLight,  HdPrimTypeTokens->sphereLight,
-                                 HdPrimTypeTokens->diskLight,     HdPrimTypeTokens->rectLight,
-                                 HdPrimTypeTokens->cylinderLight, HdPrimTypeTokens->domeLight,
-                                 _tokens->GeometryLight, _tokens->ArnoldOptions,
+    // Hd_PrimTypeIndex::SyncPrims walks types in this order; every prim of type N
+    // is fully synced before any prim of type N+1. Light shaders (and filters) can
+    // target ArnoldNodeGraph prims, which must therefore appear before light types.
+    // Scene-index dependency forwarding dirties lights when graphs change but does
+    // not reorder this pass.
+    // A new light type with its own transform must also be added to _ShutterSampledLightTypes.
+    static const TfTokenVector r{HdPrimTypeTokens->camera,
+                                 HdPrimTypeTokens->coordSys,
+                                 HdPrimTypeTokens->material,
+                                 str::t_ArnoldNodeGraph,
+                                 HdPrimTypeTokens->lightFilter,
+                                 HdPrimTypeTokens->distantLight,
+                                 HdPrimTypeTokens->sphereLight,
+                                 HdPrimTypeTokens->diskLight,
+                                 HdPrimTypeTokens->rectLight,
+                                 HdPrimTypeTokens->cylinderLight,
+                                 HdPrimTypeTokens->domeLight,
+#ifdef ENABLE_SCENE_INDEX
+                                 HdPrimTypeTokens->meshLight,
+#endif
+                                 _tokens->GeometryLight,
+                                 _tokens->ArnoldOptions,
                                  HdPrimTypeTokens->extComputation
                                  /*HdPrimTypeTokens->simpleLight*/};
     return r;
 }
 
-inline const TfTokenVector& _SupportedBprimTypes()
+// The light Sprim types whose arnold light samples its own transform over the shutter, see
+// HdArnoldGenericLight::Sync. They are resynced when the shutter changes (HasPendingChanges). The mesh and
+// geometry lights aren't listed: the arnold mesh_light uses the transform of its mesh, an Rprim.
+inline const TfTokenVector& _ShutterSampledLightTypes()
 {
-    static const TfTokenVector r{HdPrimTypeTokens->renderBuffer, _tokens->openvdbAsset};
+    static const TfTokenVector r{HdPrimTypeTokens->distantLight, HdPrimTypeTokens->sphereLight,
+                                 HdPrimTypeTokens->diskLight,    HdPrimTypeTokens->rectLight,
+                                 HdPrimTypeTokens->cylinderLight, HdPrimTypeTokens->domeLight};
     return r;
+}
+
+
+inline const TfTokenVector& _SupportedBprimTypes(bool ownsUniverse)
+{
+    // For the hydra render delegate plugin, when we own the arnold universe, we don't want 
+    // to support the render settings primitives as Bprims since it will be passed through SetRenderSettings
+
+#if PXR_VERSION >= 2208
+    if (!ownsUniverse) {
+        static const TfTokenVector r{HdPrimTypeTokens->renderBuffer, _tokens->openvdbAsset, HdPrimTypeTokens->renderSettings};
+        return r;
+    } else
+#endif
+    {
+        static const TfTokenVector r{HdPrimTypeTokens->renderBuffer, _tokens->openvdbAsset, HdPrimTypeTokens->renderSettings};
+        return r;
+    }
 }
 
 struct SupportedRenderSetting {
@@ -325,6 +411,8 @@ const SupportedRenderSettings& _GetSupportedRenderSettings()
         {str::t_ignore_smoothing, {"Ignore Smoothing"}},
         {str::t_ignore_sss, {"Ignore SubSurface Scattering"}},
         {str::t_ignore_operators, {"Ignore Operators"}},
+        // HTML Report Settings
+        {str::t_report_file, {"HTML Report Path", config.report_file}},
         // Log Settings
         {str::t_log_verbosity, {"Log Verbosity (0-5)", config.log_verbosity}},
         {str::t_log_file, {"Log File Path", config.log_file}},
@@ -332,11 +420,13 @@ const SupportedRenderSettings& _GetSupportedRenderSettings()
         {str::t_profile_file, {"File Output for Profiling", config.profile_file}},
         // Stats Settings
         {str::t_stats_file, {"File Output for Stats", config.stats_file}},
-        {str::t_stats_mode, {"Overwrite or append"}},
         // Search paths
-        {str::t_texture_searchpath, {"Texture search path.", config.texture_searchpath}},
         {str::t_plugin_searchpath, {"Plugin search path.", config.plugin_searchpath}},
+#if ARNOLD_VERSION_NUM <= 70403
         {str::t_procedural_searchpath, {"Procedural search path.", config.procedural_searchpath}},
+#else
+        {str::t_asset_searchpath, {"Asset search path.", config.asset_searchpath}},
+#endif
         {str::t_osl_includepath, {"OSL include path.", config.osl_includepath}},
 
         {str::t_subdiv_dicing_camera, {"Subdiv Dicing Camera", std::string{}}},
@@ -348,7 +438,11 @@ const SupportedRenderSettings& _GetSupportedRenderSettings()
         {str::t_atmosphere, {"Path to the atmosphere node graph.", std::string{}}},
         {str::t_aov_shaders, {"Path to the aov_shaders node graph.", std::string{}}},
         {str::t_imager, {"Path to the imagers node graph.", std::string{}}},
+        {str::t__operator, {"Path to the operator node graph.", std::string{}}},
         {str::t_texture_auto_generate_tx, {"Auto-generate Textures to TX", config.auto_generate_tx}},
+#ifdef SUPPORT_ACCELERATED_VIEWPORT
+        {str::t_accelerated_viewport, {"Enable accelerated viewport", config.accelerated_viewport}},
+#endif
     };
     return data;
 }
@@ -389,18 +483,32 @@ void _CheckForBoolValue(const VtValue& value, F&& f)
         f(value.UncheckedGet<long>() != 0);
     } else if (value.IsHolding<long long>()) {
         f(value.UncheckedGet<long long>() != 0);
+    } else if (value.IsHolding<unsigned int>()) {
+        f(value.UncheckedGet<unsigned int>() != 0u);
+    } else if (value.IsHolding<unsigned long>()) {
+        f(value.UncheckedGet<unsigned long>() != 0ul);
+    } else if (value.IsHolding<unsigned long long>()) {
+        f(value.UncheckedGet<unsigned long long>() != 0ull);
     }
 }
 
 template <typename F>
 void _CheckForIntValue(const VtValue& value, F&& f)
 {
+    // See _CheckForBoolValue: unsigned integer types are silently dropped
+    // without the matching IsHolding branches.
     if (value.IsHolding<int>()) {
         f(value.UncheckedGet<int>());
     } else if (value.IsHolding<long>()) {
         f(static_cast<int>(value.UncheckedGet<long>()));
     } else if (value.IsHolding<long long>()) {
         f(static_cast<int>(value.UncheckedGet<long long>()));
+    } else if (value.IsHolding<unsigned int>()) {
+        f(static_cast<int>(value.UncheckedGet<unsigned int>()));
+    } else if (value.IsHolding<unsigned long>()) {
+        f(static_cast<int>(value.UncheckedGet<unsigned long>()));
+    } else if (value.IsHolding<unsigned long long>()) {
+        f(static_cast<int>(value.UncheckedGet<unsigned long long>()));
     }
 }
 
@@ -454,34 +562,46 @@ const AtString& HydraArnoldAPI::GetPxrMtlxPath()
     return _renderDelegate->GetPxrMtlxPath();
 }
 
-HdArnoldRenderDelegate::HdArnoldRenderDelegate(bool isBatch, const TfToken &context, AtUniverse *universe, AtSessionMode renderSessionType) : 
+const std::string& HydraArnoldAPI::GetOcioConfigPath() const
+{
+    return _renderDelegate->GetOcioConfigPath();
+}
+
+HdArnoldRenderDelegate::HdArnoldRenderDelegate(bool isBatch, const TfToken &context, AtUniverse *universe, AtSessionMode renderSessionType, AtNode* procParent) : 
     _apiAdapter(this),
-    _isBatch(isBatch), 
-    _context(context),
     _universe(universe),
-    _procParent(nullptr),
-    _renderDelegateOwnsUniverse(universe==nullptr),
-    _renderSessionType(renderSessionType)
-{    
+    _procParent(procParent),
+    _renderSessionType(renderSessionType),
+    _context(context),
+    _isBatch(isBatch), 
+    _renderDelegateOwnsUniverse(universe==nullptr)
+{
 
     _lightLinkingChanged.store(false, std::memory_order_release);
     _meshLightsChanged.store(false, std::memory_order_release);
     _id = SdfPath(TfToken(TfStringPrintf("/HdArnoldRenderDelegate_%p", this)));
+    // use the "render" tag by default
+    _renderTags.push_back(UsdGeomTokens->render);
     // We first need to check if arnold has already been initialized.
     // If not, we need to call AiBegin, and the destructor on we'll call AiEnd
+    bool isArnoldActive = 
 #if ARNOLD_VERSION_NUM >= 70100
-    _isArnoldActive = AiArnoldIsActive();
+        AiArnoldIsActive();
 #else
-    _isArnoldActive = AiUniverseIsActive();
+        AiUniverseIsActive();
 #endif
-    if (_isBatch) {
+
+    if (_isBatch && _renderDelegateOwnsUniverse) {
 #if ARNOLD_VERSION_NUM >= 70104
         // Ensure that the ADP dialog box will not pop up and hang the application
+        // We only want to do this when we own the universe (e.g. with husk), 
+        // otherwise this would prevent CER from showing up when we're rendering it
+        // through a procedural, or scene format plugin
         AiADPDisableDialogWindow();
         AiErrorReportingSetEnabled(false);
 #endif
     }
-    if (!_isArnoldActive) {
+    if (!isArnoldActive) {
         AiADPAddProductMetadata(AI_ADP_PLUGINNAME, AtString{"arnold-usd"});
         AiADPAddProductMetadata(AI_ADP_PLUGINVERSION, AtString{AI_VERSION});
         AiADPAddProductMetadata(AI_ADP_HOSTNAME, AtString{"Hydra"});
@@ -490,6 +610,9 @@ HdArnoldRenderDelegate::HdArnoldRenderDelegate(bool isBatch, const TfToken &cont
     }
     _supportedRprimTypes = {HdPrimTypeTokens->mesh, HdPrimTypeTokens->volume, HdPrimTypeTokens->points,
                             HdPrimTypeTokens->basisCurves, str::t_procedural_custom};
+#if PXR_VERSION >= 2603
+    _supportedRprimTypes.push_back(HdPrimTypeTokens->particleField);
+#endif
     if (_mask & AI_NODE_SHAPE) {
         auto* shapeIter = AiUniverseGetNodeEntryIterator(AI_NODE_SHAPE);
         while (!AiNodeEntryIteratorFinished(shapeIter)) {
@@ -514,44 +637,47 @@ HdArnoldRenderDelegate::HdArnoldRenderDelegate(bool isBatch, const TfToken &cont
         }
         AiNodeEntryIteratorDestroy(shapeIter);
     }
-    std::lock_guard<std::mutex> guard(_mutexResourceRegistry);
-    if (_counterResourceRegistry.fetch_add(1) == 0) {
-        _resourceRegistry.reset(new HdResourceRegistry());
+    {
+        std::lock_guard<std::mutex> guard(_mutexResourceRegistry);
+        if (_counterResourceRegistry.fetch_add(1) == 0) {
+            _resourceRegistry = std::make_shared<HdResourceRegistry>();
+        }
     }
 
     const auto& config = HdArnoldConfig::GetInstance();
-    if (config.log_flags_console >= 0) {
-        _ignoreVerbosityLogFlags = true;
-        #if ARNOLD_VERSION_NUM < 70100
-            AiMsgSetConsoleFlags(GetRenderSession(), config.log_flags_console);
-        #else
-            AiMsgSetConsoleFlags(_universe, config.log_flags_console);
-        #endif
-    } else {
-        #if ARNOLD_VERSION_NUM < 70100
-            AiMsgSetConsoleFlags(GetRenderSession(), config.log_flags_console);
-        #else
-            AiMsgSetConsoleFlags(_universe, _verbosityLogFlags);
-        #endif
-    }
-    if (config.log_flags_file >= 0) {
-        #if ARNOLD_VERSION_NUM < 70100
-            AiMsgSetLogFileFlags(GetRenderSession(), config.log_flags_file);
-        #else
-            AiMsgSetLogFileFlags(_universe, config.log_flags_file);
-        #endif
-    }
-    if (!config.log_file.empty())
-    {
-        AiMsgSetLogFileName(config.log_file.c_str());
-    }
-    if (!config.stats_file.empty())
-    {
-        AiStatsSetFileName(config.stats_file.c_str());
-    }
-    if (!config.profile_file.empty())
-    {
-        AiProfileSetFileName(config.profile_file.c_str());
+    if (_renderDelegateOwnsUniverse) {
+        // Msg & log settings should be skipped if we have a procedural parent. 
+        // In this case, a procedural shouldn't affect the global scene settings
+        AiMsgSetConsoleFlags(
+            #if ARNOLD_VERSION_NUM < 70100
+                GetRenderSession(),
+            #else
+                _universe,
+            #endif
+            (config.log_flags_console >= 0) ? 
+                config.log_flags_console : _verbosityLogFlags);
+
+        AiMsgSetLogFileFlags(
+            #if ARNOLD_VERSION_NUM < 70100
+                GetRenderSession(),
+            #else
+                _universe,
+            #endif
+            (config.log_flags_file >= 0) ? 
+                config.log_flags_file : _verbosityLogFlags);
+
+        if (!config.log_file.empty())
+        {
+            AiMsgSetLogFileName(config.log_file.c_str());
+        }
+        if (!config.stats_file.empty())
+        {
+            AiStatsSetFileName(config.stats_file.c_str());
+        }
+        if (!config.profile_file.empty())
+        {
+            AiProfileSetFileName(config.profile_file.c_str());
+        }
     }
 
     hdArnoldInstallNodes();
@@ -567,7 +693,11 @@ HdArnoldRenderDelegate::HdArnoldRenderDelegate(bool isBatch, const TfToken &cont
         _renderSession = AiRenderSession(_universe, _renderSessionType);
     }
 
-    _renderParam.reset(new HdArnoldRenderParam(this));
+#if defined(HOUDINI_LOGGER_BUILD)
+    _houdiniLogger = std::make_unique<HdArnoldHoudiniLogger>(GetUniverse());
+#endif
+
+    _renderParam = std::make_unique<HdArnoldRenderParam>(this);
     // To set the default value.
     _fps = _renderParam->GetFPS();
     _options = AiUniverseGetOptions(_universe);
@@ -586,24 +716,52 @@ HdArnoldRenderDelegate::HdArnoldRenderDelegate(bool isBatch, const TfToken &cont
             AiRenderSetHintBool(GetRenderSession(), str::progressive_show_all_outputs, true);
         }
     }
-    
+
+    // Check if shape instancing is supported
+#if ARNOLD_VERSION_NUM >= 70405
+    std::string envShapeInstancing = TfGetEnvSetting(HDARNOLD_SHAPE_INSTANCING);
+    _supportShapeInstancing = envShapeInstancing != std::string("0");
+#else
+    _supportShapeInstancing = false;
+#endif
+
+    // When enabled, nested instances are flattened into shape instancing instead of
+    // being handled by a chain of nested arnold instancer nodes. Defaults to disabled.
+    std::string envFlattenInstancing = TfGetEnvSetting(HDARNOLD_FLATTEN_INSTANCING);
+    _flattenInstancing = envFlattenInstancing == std::string("1");
+
+    // Geometry deduplication mode: 0 off, 1 point-instancer prototypes only (default), 2 all
+    // geometries. Read with TfGetenvInt rather than a cached TfGetEnvSetting, so that it can
+    // change between two render delegates of the same process.
+    switch (TfGetenvInt("HDARNOLD_GEOM_DEDUP", 1)) {
+        case 0: _geometryDedupMode = GeometryDedupMode::None; break;
+        case 2: _geometryDedupMode = GeometryDedupMode::All; break;
+        default: _geometryDedupMode = GeometryDedupMode::Instances; break;
+    }
+
 }
 
 HdArnoldRenderDelegate::~HdArnoldRenderDelegate()
 {
-    std::lock_guard<std::mutex> guard(_mutexResourceRegistry);
-    if (_counterResourceRegistry.fetch_sub(1) == 1) {
-        _resourceRegistry.reset();
+#if defined(HOUDINI_LOGGER_BUILD)
+    _houdiniLogger.reset();
+#endif
+    {
+        std::lock_guard<std::mutex> guard(_mutexResourceRegistry);
+        if (_counterResourceRegistry.fetch_sub(1) == 1) {
+            _resourceRegistry.reset();
+        }
     }
     _renderParam->Interrupt();
+    // Hydra destroys the render buffers before the delegate, so this is the last chance to release their textures.
+    FlushTextureDestructions();
+    // Drop anything queued instead of acting on it: nothing will poll for it again. We can't be
+    // holding an imager barrier for a session that outlives us - only the procedural passes an
+    // external universe, always with a procedural parent, which ImagerInterrupt() skips.
+    _renderParam->ClearPendingUpdates();
     if (_renderDelegateOwnsUniverse) {
         AiRenderSessionDestroy(GetRenderSession());
-        hdArnoldUninstallNodes();
         AiUniverseDestroy(_universe);
-        // We must end the arnold session, only if we created it during the constructor.
-        // Otherwise we could be destroying a session that is being used elsewhere
-        if (!_isArnoldActive)
-        AiEnd();
     }
 
 }
@@ -616,37 +774,109 @@ const TfTokenVector& HdArnoldRenderDelegate::GetSupportedRprimTypes() const { re
 
 const TfTokenVector& HdArnoldRenderDelegate::GetSupportedSprimTypes() const { return _SupportedSprimTypes(); }
 
-const TfTokenVector& HdArnoldRenderDelegate::GetSupportedBprimTypes() const { return _SupportedBprimTypes(); }
+const TfTokenVector& HdArnoldRenderDelegate::GetSupportedBprimTypes() const { return _SupportedBprimTypes(_renderDelegateOwnsUniverse); }
+
+AtNode* HdArnoldRenderDelegate::_GetOrCreateColorManager()
+{
+    AtNode* colorManager = static_cast<AtNode*>(AiNodeGetPtr(_options, str::color_manager));
+    if (colorManager != nullptr)
+        return colorManager;
+
+    // The OCIO environment variable takes precedence over everything else, then comes the
+    // config set by the scene, and finally the config path the host application gave us
+    // through the render settings (#2730).
+    const char* ocio_path = std::getenv("OCIO");
+    const AtString config(ocio_path ? ocio_path
+        : (!_sceneOcioConfigPath.empty() ? _sceneOcioConfigPath.c_str() : _ocioConfigPath.c_str()));
+    if (!config.empty()) {
+        // The reading paths create the same color manager when they read the render settings
+        // prim, we must not end up with two of them
+        colorManager = FindOrCreateArnoldNode(str::color_manager_ocio, str::color_manager_ocio);
+        AiNodeSetPtr(_options, str::color_manager, colorManager);
+        AiNodeSetStr(colorManager, str::config, config);
+        // The color spaces might have been received before we had a config to create this
+        // color manager, in which case they were applied to the default color manager.
+        _ApplyColorSpaces(colorManager);
+    } else {
+        // use the default color manager
+        colorManager = LookupNode("ai_default_color_manager_ocio");
+    }
+    return colorManager;
+}
+
+void HdArnoldRenderDelegate::_ApplyColorSpaces(AtNode* colorManager)
+{
+    if (colorManager == nullptr)
+        return;
+    if (!_colorSpaceLinear.empty())
+        AiNodeSetStr(colorManager, str::color_space_linear, AtString(_colorSpaceLinear.c_str()));
+    if (!_colorSpaceNarrow.empty())
+        AiNodeSetStr(colorManager, str::color_space_narrow, AtString(_colorSpaceNarrow.c_str()));
+}
 
 void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValue& _value)
-{    
-    // function to get or create the color manager and set it on the options node
-    auto getOrCreateColorManager = [](HdArnoldRenderDelegate *renderDelegate, AtNode* options) -> AtNode* {
-        AtNode* colorManager = static_cast<AtNode*>(AiNodeGetPtr(options, str::color_manager));
-        if (colorManager == nullptr) {
-            const char *ocio_path = std::getenv("OCIO");
-            if (ocio_path) {
-                colorManager = renderDelegate->CreateArnoldNode(str::color_manager_ocio, 
-                    str::color_manager_ocio);
-                AiNodeSetPtr(options, str::color_manager, colorManager);
-                AiNodeSetStr(colorManager, str::config, AtString(ocio_path));
-            }
-            else
-                // use the default color manager
-                colorManager = renderDelegate->LookupNode("ai_default_color_manager_ocio");
-        }
-        return colorManager;
-    };
-
+{
     // When husk/houdini changes frame, they set the new frame number via the render settings.
     if (_key == str::t_houdiniFrame) {
-        // We want to restart a new render in that case.
+        if (_value.IsHolding<double>()) {
+            const float frame = static_cast<float>(_value.UncheckedGet<double>());
+            // Only restart when the frame actually changed.
+            if (frame != _frame) {
+                _frame = frame;
+                // Modifying the options node is costly during interactive renders and slows down
+                // timeline playback, so we only set options.frame in batch renders.
+                if (_isBatch)
+                    AiNodeSetFlt(_options, str::frame, frame);
+                _renderParam->Restart();
+            }
+        }
+    }
+    
+    // See the HDK hydra docs for more details
+    //   https://www.sidefx.com/docs/hdk/_h_d_k__u_s_d_hydra.html#HDK_USDHydraCopTextures
+    if (_key == str::t_houdiniCopTextureChanged) {
+        // COP textures need updating, flush the texture cache to trigger a refresh
+        // of all the image_cop nodes. Use Interrupt() directly rather than Pause(),
+        // which now issues a resumable AiRenderPause() on newer Arnold versions --
+        // this needs a hard stop so the cache flush below is safe.
+        _renderParam->Interrupt(false, false);
+        AiUniverseCacheFlush(_universe, AI_CACHE_TEXTURE);
         _renderParam->Restart();
     }
 
     // Special setting that describes custom output, like deep AOVs or other arnold drivers #1422.
     if (_key == _tokens->delegateRenderProducts) {
         _ParseDelegateRenderProducts(_value);
+        return;
+    }
+    if (_key == _tokens->renderSettingsSrc) {
+        if (_value.IsHolding<TfToken>()) {
+            TfToken renderSettingsSrc = _value.UncheckedGet<TfToken>();
+            _useHydraRenderSettings = (renderSettingsSrc == _tokens->hydraSceneRenderSettingsSrc);
+        }
+    }
+    // The host application can tell us where its OCIO config file resides, e.g. maya
+    // reads it from its color management preferences (#2730). We only use it when the OCIO
+    // environment variable is not set, as it always takes precedence.
+    if (_key == _tokens->ocioConfigPath) {
+        if (_value.IsHolding<std::string>()) {
+            const std::string previousConfigPath = _ocioConfigPath;
+            _ocioConfigPath = _value.UncheckedGet<std::string>();
+            if (!_ocioConfigPath.empty() && std::getenv("OCIO") == nullptr) {
+                // Create the color manager right away, the color spaces might never be set.
+                AtNode* colorManager = _GetOrCreateColorManager();
+                // The color manager could already exist, in which case the above returned it
+                // as-is and we still need to apply the config we just received. A config
+                // authored in the scene (color_manager:config) takes precedence over the host
+                // one, as in the usd procedural, so we only replace an empty config or the
+                // one the host gave us before.
+                if (colorManager != nullptr && AiNodeIs(colorManager, str::color_manager_ocio)) {
+                    const AtString currentConfig = AiNodeGetStr(colorManager, str::config);
+                    if (currentConfig.empty() || previousConfigPath == currentConfig.c_str())
+                        AiNodeSetStr(colorManager, str::config, AtString(_ocioConfigPath.c_str()));
+                }
+            }
+        }
         return;
     }
     TfToken key;
@@ -657,36 +887,64 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
     auto value = _value.IsHolding<double>() ? VtValue(static_cast<float>(_value.UncheckedGet<double>())) : _value;
     // Certain applications might pass boolean values via ints or longs.
     if (key == str::t_enable_gpu_rendering) {
-        _CheckForBoolValue(value, [&](const bool b) {
-            AiNodeSetStr(_options, str::render_device, b ? str::GPU : str::CPU);
-            AiDeviceAutoSelect(GetRenderSession());
-        });
-    } else if (key == str::t_log_verbosity) {
-        if (value.IsHolding<int>()) {
-            _verbosityLogFlags = _GetLogFlagsFromVerbosity(value.UncheckedGet<int>());
-            if (!_ignoreVerbosityLogFlags) {
-                #if ARNOLD_VERSION_NUM < 70100
-                    AiMsgSetConsoleFlags(GetRenderSession(), _verbosityLogFlags);
-                #else
-                    AiMsgSetConsoleFlags(_universe, _verbosityLogFlags);
-                #endif
-            }
+        _CheckForBoolValue(value, [&](const bool b) { _gpuRenderingEnabled = b; });
+
+        if (_acceleratedViewport) {
+            AiNodeSetStr(_options, str::render_device, str::GPU);
+            AiNodeSetBool(_options, str::direct_outputs, true);
         }
+        else
+        {
+            _CheckForBoolValue(value, [&](const bool b) {
+                AiNodeSetStr(_options, str::render_device, b ? str::GPU : str::CPU);
+                AiDeviceAutoSelect(GetRenderSession());
+            });
+        }
+    } else if (key == str::t_log_verbosity) {
+        // Some hosts (older Houdini, Maya) pass integer settings as long /
+        // long long. _CheckForIntValue normalises all three to int, so the
+        // verbosity actually takes effect instead of being silently dropped.
+        _CheckForIntValue(value, [&](const int verbosity) {
+            _verbosityLogFlags = _GetLogFlagsFromVerbosity(verbosity);
+            static const auto& config = HdArnoldConfig::GetInstance();
+            // Do not set the console and file flags, if the corresponding
+            // environment variable was set in the config
+            if (config.log_flags_console < 0) {
+                AiMsgSetConsoleFlags(
+                    #if ARNOLD_VERSION_NUM < 70100
+                        GetRenderSession(),
+                    #else
+                        _universe,
+                    #endif
+                    _verbosityLogFlags);
+            }
+            if (config.log_flags_file < 0) {
+                AiMsgSetLogFileFlags(
+                    #if ARNOLD_VERSION_NUM < 70100
+                        GetRenderSession(),
+                    #else
+                        _universe,
+                    #endif
+                    _verbosityLogFlags);
+
+            }
+        });
     } else if (key == str::t_log_file) {
         if (value.IsHolding<std::string>()) {
             _logFile = value.UncheckedGet<std::string>();
             AiMsgSetLogFileName(_logFile.c_str());
         }
+#if ARNOLD_VERSION_NUM >= 70401
+    } else if (key == str::t_report_file) {
+        if (value.IsHolding<std::string>()) {
+            _reportFile = value.UncheckedGet<std::string>();
+            AiReportSetFileName(_reportFile.c_str());
+        }
+#endif
     } else if (key == str::t_stats_file) {
         if (value.IsHolding<std::string>()) {
             _statsFile = value.UncheckedGet<std::string>();
             AiStatsSetFileName(_statsFile.c_str());
-        }
-    } else if (key == str::t_stats_mode) {
-        if (value.IsHolding<int>()) {
-            _statsMode = static_cast<AtStatsMode>(VtValueGetInt(value));
-            AiStatsSetMode(_statsMode);
-            AiStatsSetMode(AtStatsMode(0));
         }
     } else if (key == str::t_profile_file) {
         if (value.IsHolding<std::string>()) {
@@ -694,40 +952,55 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
             AiProfileSetFileName(_profileFile.c_str());
         }
     } else if (key == str::t_enable_progressive_render) {
-        if (!_isBatch) {
+        if (!_isBatch && _procParent == nullptr) {
             _CheckForBoolValue(value, [&](const bool b) {
                 AiRenderSetHintBool(GetRenderSession(), str::progressive, b);
                 AiNodeSetBool(_options, str::enable_progressive_render, b);
             });
         }
     } else if (key == str::t_progressive_min_AA_samples) {
-        if (!_isBatch) {
+        if (!_isBatch && _procParent == nullptr) {
             _CheckForIntValue(value, [&](const int i) {
                 AiRenderSetHintInt(GetRenderSession(), str::progressive_min_AA_samples, i);
             });
         }
     } else if (key == str::t_interactive_target_fps) {
-        if (!_isBatch) {
-            if (value.IsHolding<float>()) {
-                AiRenderSetHintFlt(GetRenderSession(), str::interactive_target_fps, value.UncheckedGet<float>());
-            }
+        // _CheckForFloatValue handles double and GfHalf as well as float, so
+        // hosts that don't normalise to float don't get their FPS setting dropped.
+        if (!_isBatch && _procParent == nullptr) {
+            _CheckForFloatValue(value, [&](const float f) {
+                AiRenderSetHintFlt(GetRenderSession(), str::interactive_target_fps, f);
+            });
         }
     } else if (key == str::t_interactive_target_fps_min) {
-        if (!_isBatch) {
-            if (value.IsHolding<float>()) {
-                AiRenderSetHintFlt(GetRenderSession(), str::interactive_target_fps_min, value.UncheckedGet<float>());
-            }
+        if (!_isBatch && _procParent == nullptr) {
+            _CheckForFloatValue(value, [&](const float f) {
+                AiRenderSetHintFlt(GetRenderSession(), str::interactive_target_fps_min, f);
+            });
         }
     } else if (key == str::t_interactive_fps_min) {
-        if (!_isBatch) {
-            if (value.IsHolding<float>()) {
-                AiRenderSetHintFlt(GetRenderSession(), str::interactive_fps_min, value.UncheckedGet<float>());
-            }
+        if (!_isBatch && _procParent == nullptr) {
+            _CheckForFloatValue(value, [&](const float f) {
+                AiRenderSetHintFlt(GetRenderSession(), str::interactive_fps_min, f);
+            });
         }
     } else if (key == _tokens->instantaneousShutter) {
-        _CheckForBoolValue(value, [&](const bool b) { AiNodeSetBool(_options, str::ignore_motion_blur, b); });
+        // If the arnold-specific attribute "ignore_motion_blur" is set, it should take 
+        // precedence over the usd builtin instantaneousShutter
+        _CheckForBoolValue(value, [&](const bool b) { 
+            if (!_forceIgnoreMotionBlur)
+                AiNodeSetBool(_options, str::ignore_motion_blur, b); 
+        });
+    } else if (key == str::t_ignore_motion_blur) {
+        _CheckForBoolValue(value, [&](const bool b) { 
+            AiNodeSetBool(_options, str::ignore_motion_blur, b); 
+            _forceIgnoreMotionBlur = true; 
+        });
     } else if (key == str::t_houdiniFps) {
-        _CheckForFloatValue(value, [&](const float f) { _fps = f; });
+        _CheckForFloatValue(value, [&](const float f) {
+            _fps = f;
+            AiNodeSetFlt(_options, str::fps, _fps);
+        });
     } else if (key == str::t_background) {
         ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) { _background = p; });
     } else if (key == str::t_atmosphere) {
@@ -738,6 +1011,8 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
         ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) { _imager = p; });
     } else if (key == str::t_shader_override) {
         ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) { _shader_override = p; });
+    } else if (key == str::t__operator) {
+        ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) { _operator = p; });
     } else if (key == str::t_subdiv_dicing_camera) {
         ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) {
             _subdiv_dicing_camera = p; 
@@ -745,13 +1020,20 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
         });
     } else if (key == str::color_space_linear) {
         if (value.IsHolding<std::string>()) {
-            AtNode* colorManager = getOrCreateColorManager(this, _options);
-            AiNodeSetStr(colorManager, str::color_space_linear, AtString(value.UncheckedGet<std::string>().c_str()));
+            _colorSpaceLinear = value.UncheckedGet<std::string>();
+            // _GetOrCreateColorManager returns nullptr when there is no OCIO config
+            // and the ai_default_color_manager_ocio lookup fails; dereferencing
+            // it crashes inside AiNodeSetStr.
+            AtNode* colorManager = _GetOrCreateColorManager();
+            if (colorManager != nullptr)
+                AiNodeSetStr(colorManager, str::color_space_linear, AtString(_colorSpaceLinear.c_str()));
         }
     } else if (key == str::color_space_narrow) {
         if (value.IsHolding<std::string>()) {
-            AtNode* colorManager = getOrCreateColorManager(this, _options);
-            AiNodeSetStr(colorManager, str::color_space_narrow, AtString(value.UncheckedGet<std::string>().c_str()));
+            _colorSpaceNarrow = value.UncheckedGet<std::string>();
+            AtNode* colorManager = _GetOrCreateColorManager();
+            if (colorManager != nullptr)
+                AiNodeSetStr(colorManager, str::color_space_narrow, AtString(_colorSpaceNarrow.c_str()));
         }
     } else if (key == _tokens->dataWindowNDC) {
         if (value.IsHolding<GfVec4f>()) {
@@ -766,6 +1048,32 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
         if (value.IsHolding<GfVec2i>()) {
             _resolution = value.UncheckedGet<GfVec2i>();
         }
+    }
+    else if (key == str::t_accelerated_viewport) {
+#ifdef SUPPORT_ACCELERATED_VIEWPORT
+        _CheckForBoolValue(value, [&](const bool b) {
+            if (b == _acceleratedViewport) {
+                // Hosts re-send every render setting on each update, and ending the session below is expensive.
+                return;
+            }
+            _acceleratedViewport = b;
+            AiNodeSetBool(_options, str::direct_outputs, _acceleratedViewport);
+            if (_acceleratedViewport) {
+                AiNodeSetStr(_options, str::render_device, str::GPU);
+            } else {
+                AiNodeSetStr(_options, str::render_device, _gpuRenderingEnabled ? str::GPU : str::CPU);
+                AiDeviceAutoSelect(GetRenderSession());
+            }
+            // Arnold only builds the direct outputs pipeline when it sets up a GPU session, so a session that
+            // already has one ignores direct_outputs being turned on, and AiGetRenderOutput() never gets
+            // anything to serve. Start a new session instead of restarting this one.
+            _renderParam->EndSession();
+        });
+#else
+        AiMsgWarning(
+            "[usd] accelerated_viewport render setting ignored - "
+            "SUPPORT_ACCELERATED_VIEWPORT was not defined at build time");
+#endif
     } else if (key == _tokens->batchCommandLine) {
         // Solaris-specific command line, it can have an argument "-o output.exr" to override
         // the output image. We might end up using this for arnold drivers
@@ -773,13 +1081,13 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
             const VtStringArray &commandLine = value.UncheckedGet<VtArray<std::string>>();
             for (unsigned int i = 0; i < commandLine.size(); ++i) {
                 // husk argument for output image
-                if (commandLine[i] == "-o" && i < commandLine.size() - 2) {
+                if (commandLine[i] == "-o" && i + 1 < commandLine.size()) {
                     _outputOverride = commandLine[++i];
                     continue;
                 }
                 // husk argument for thread count (#1077)
-                if ((commandLine[i] == "-j" || commandLine[i] == "--threads") 
-                        && i < commandLine.size() - 2) {
+                if ((commandLine[i] == "-j" || commandLine[i] == "--threads")
+                        && i + 1 < commandLine.size()) {
                     // if for some reason the argument value is not a number, atoi should return 0
                     // which is also the default arnold value. 
                     AiNodeSetInt(_options, str::threads, std::atoi(commandLine[++i].c_str()));
@@ -787,14 +1095,24 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
             }
         }
     } else if (TfStringStartsWith(key.GetString(), _tokens->colorManagerNamespace)) {
-        std::string cmParam = key.GetString().substr(_tokens->colorManagerNamespace.GetString().length());
-        AtNode* colorManager = getOrCreateColorManager(this, _options);
-        AtString cmParamStr(cmParam.c_str());
-        if (AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(colorManager), 
-            AtString(cmParam.c_str())) != nullptr) {
-            _SetNodeParam(colorManager, TfToken(cmParam), value);
+        const char* cmParamCStr = key.GetText() + _tokens->colorManagerNamespace.GetString().size();
+        // Remember the scene config, so that the color manager we create when the host sends
+        // its config path afterwards still uses it.
+        if (AtString(cmParamCStr) == str::config)
+            _sceneOcioConfigPath = VtValueGetString(value);
+        AtNode* colorManager = _GetOrCreateColorManager();
+        if (colorManager != nullptr) {
+            AtString cmParamStr(cmParamCStr);
+            if (AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(colorManager), cmParamStr) != nullptr) {
+                _SetNodeParam(colorManager, TfToken(cmParamCStr), value);
+            }
         }
-    } 
+    } else if (TfStringStartsWith(key.GetString(), _tokens->primvarsNamespace)) {
+        // Primvars are translated as constant user data on the options. primvars:arnold:xyz
+        // are set as builtin options parameters.
+        const TfToken primvarName(key.GetText() + _tokens->primvarsNamespace.size());
+        HdArnoldSetConstantPrimvar(_options, primvarName, TfToken(), value, nullptr, nullptr, nullptr, this);
+    }
     else {
         auto* optionsEntry = AiNodeGetNodeEntry(_options);
         // Sometimes the Render Delegate receives parameters that don't exist
@@ -810,12 +1128,8 @@ void HdArnoldRenderDelegate::_ParseDelegateRenderProducts(const VtValue& value)
 {
     // Details about the data layout can be found here:
     // https://www.sidefx.com/docs/hdk/_h_d_k__u_s_d_hydra.html#HDK_USDHydraHuskDRP
-    // Delegate Render Products are used by husk, so we only have to parse them once.
-    // We don't support cases where delegate render products are passed AFTER the first execution
-    // of the render pass.
-    if (!_delegateRenderProducts.empty()) {
-        return;
-    }
+    ClearDelegateRenderProducts();
+    
     using DataType = VtArray<HdAovSettingsMap>;
     if (!value.IsHolding<DataType>()) {
         return;
@@ -920,19 +1234,29 @@ void HdArnoldRenderDelegate::_ParseDelegateRenderProducts(const VtValue& value)
                         }
                     }
 
-                    // Look for driver:parameters:aov:format and arnold:format overrides
+                    // Look for driver:parameters:aov:format and arnold:format overrides.
+                    // Only apply the override if it maps to a known HdFormat; otherwise
+                    // _GetHdFormatFromToken returns HdFormatInvalid and we would clobber
+                    // a previously valid renderVar.format value.
                     const auto* aovDriverFormat = TfMapLookupPtr(renderVar.settings, _tokens->aovDriverFormat);
                     if (aovDriverFormat != nullptr && aovDriverFormat->CanCast<TfToken>()) {
                         TfToken aovDriverFormatToken = VtValue::Cast<TfToken>(*aovDriverFormat).UncheckedGet<TfToken>();
-                        renderVar.format = _GetHdFormatFromToken(aovDriverFormatToken);
+                        const HdFormat overrideFormat = _GetHdFormatFromToken(aovDriverFormatToken);
+                        if (overrideFormat != HdFormatInvalid)
+                            renderVar.format = overrideFormat;
                     }
                     const auto* arnoldFormat = TfMapLookupPtr(renderVar.settings, _tokens->aovFormat);
                     if (arnoldFormat != nullptr && arnoldFormat->CanCast<TfToken>()) {
                         TfToken arnoldFormatToken = VtValue::Cast<TfToken>(*arnoldFormat).UncheckedGet<TfToken>();
-                        renderVar.format = _GetHdFormatFromToken(arnoldFormatToken);
+                        const HdFormat overrideFormat = _GetHdFormatFromToken(arnoldFormatToken);
+                        if (overrideFormat != HdFormatInvalid)
+                            renderVar.format = overrideFormat;
                     }
-                    // Any other cases should have good/reasonable defaults.
-                    if (!renderVar.sourceName.empty() && !renderVar.name.empty()) {
+
+                    if (!renderVar.sourceName.empty()) {
+                        // if drivers:parameters:aov:name is not defined, use sourceName instead #2572
+                        if (renderVar.name.empty())
+                            renderVar.name = renderVar.sourceName;
                         product.renderVars.emplace_back(std::move(renderVar));
                     }
                 }
@@ -957,6 +1281,8 @@ VtValue HdArnoldRenderDelegate::GetRenderSetting(const TfToken& _key) const
     _RemoveArnoldGlobalPrefix(_key, key);
     if (key == str::t_enable_gpu_rendering) {
         return VtValue(AiNodeGetStr(_options, str::render_device) == str::GPU);
+    } else if (key == str::t_accelerated_viewport) {
+        return VtValue(_acceleratedViewport);
     } else if (key == str::t_enable_progressive_render) {
         bool v = true;
         AiRenderGetHintBool(GetRenderSession(), str::progressive, v);
@@ -969,10 +1295,10 @@ VtValue HdArnoldRenderDelegate::GetRenderSetting(const TfToken& _key) const
         return VtValue(ArnoldUsdGetLogVerbosityFromFlags(_verbosityLogFlags));
     } else if (key == str::t_log_file) {
         return VtValue(_logFile);
+    } else if (key == str::t_report_file) {
+        return VtValue(_reportFile);
     } else if (key == str::t_stats_file) {
         return VtValue(_statsFile);
-    } else if (key == str::t_stats_mode) {
-        return VtValue(static_cast<int>(_statsMode));
     } else if (key == str::t_profile_file) {
         return VtValue(_profileFile);
     } else if (key == str::t_interactive_target_fps) {
@@ -987,8 +1313,6 @@ VtValue HdArnoldRenderDelegate::GetRenderSetting(const TfToken& _key) const
         float v = 1.0f;
         AiRenderGetHintFlt(GetRenderSession(), str::interactive_fps_min, v);
         return VtValue(v);
-    } else if (key == str::t_profile_file) {
-        return VtValue(std::string(AiProfileGetFileName().c_str()));
     } else if (key == str::t_background) {
         return VtValue(_background.GetString());
     } else if (key == str::t_atmosphere) {
@@ -1004,6 +1328,8 @@ VtValue HdArnoldRenderDelegate::GetRenderSetting(const TfToken& _key) const
         return VtValue(_subdiv_dicing_camera.GetString());
     } else if (key == str::t_shader_override) {
         return VtValue(_shader_override.GetString());
+    } else if (key == str::t__operator) {
+        return VtValue(_operator.GetString());
     }
     const auto* nentry = AiNodeGetNodeEntry(_options);
     const auto* pentry = AiNodeEntryLookUpParameter(nentry, AtString(key.GetText()));
@@ -1031,6 +1357,17 @@ HdRenderSettingDescriptorList HdArnoldRenderDelegate::GetRenderSettingDescriptor
     return ret;
 }
 
+void HdArnoldRenderDelegate::SetStatsCamera(
+    const GfMatrix4d& worldToCamera, const GfMatrix4d& worldToNDC, double clipNear, double clipFar)
+{
+    std::lock_guard<std::mutex> lock(_statsCameraMutex);
+    _statsWorldToCamera = worldToCamera;
+    _statsWorldToNDC = worldToNDC;
+    _statsClipNear = clipNear;
+    _statsClipFar = clipFar;
+    _hasStatsCamera = true;
+}
+
 VtDictionary HdArnoldRenderDelegate::GetRenderStats() const
 {
     VtDictionary stats;
@@ -1042,12 +1379,25 @@ VtDictionary HdArnoldRenderDelegate::GetRenderStats() const
     const double elapsed = _renderParam->GetElapsedRenderTime() / 1000.0;
     stats[_tokens->totalClockTime] = VtValue(elapsed);
 
+    {
+        std::lock_guard<std::mutex> lock(_statsCameraMutex);
+        if (_hasStatsCamera) {
+            stats[_tokens->world_to_camera] = VtValue(_statsWorldToCamera);
+            stats[_tokens->world_to_screen] = VtValue(_statsWorldToNDC);
+            stats[_tokens->camera_near_far] = VtValue(GfVec2d(_statsClipNear, _statsClipFar));
+        }
+    }
+
     std::string renderStatus = _renderParam->GetRenderStatusString();
     if(!renderStatus.empty())
     {
         // Beautify the log - 'Rendering' looks nicer than 'rendering'
-        // in the viewport annotation
-        renderStatus[0] = std::toupper(renderStatus[0]);
+        // in the viewport annotation. std::toupper requires the argument to be
+        // representable as unsigned char (or EOF); passing a `char` directly is
+        // UB for byte values > 127 on platforms where char is signed, since the
+        // implicit promotion to int is then negative.
+        renderStatus[0] = static_cast<char>(
+            std::toupper(static_cast<unsigned char>(renderStatus[0])));
     }
     const int width = AiNodeGetInt(_options, str::xres);
     const int height = AiNodeGetInt(_options, str::yres);
@@ -1056,39 +1406,43 @@ VtDictionary HdArnoldRenderDelegate::GetRenderStats() const
     snprintf(&resolutionBuffer[0], maxResChars, "%s %i x %i", renderStatus.c_str(), width, height);
     stats[_tokens->renderProgressAnnotation] = VtValue(resolutionBuffer);
 
-    // If there are cryptomatte drivers, we look for the metadata that is stored in each of them.
-    // In theory, we could just look for the first driver, but for safety we're doing it for all of them
-    for (const auto& cryptoDriver : _cryptomatteDrivers) {
-        const AtNode *driver = LookupNode(cryptoDriver.c_str());
-        if (!driver)
-            continue;
-        if (AiNodeLookUpUserParameter(driver, str::custom_attributes) == nullptr)
-            continue;
-        const AtArray *customAttrsArray = AiNodeGetArray(driver, str::custom_attributes);
-        if (customAttrsArray == nullptr)
-            continue;
-        unsigned int customAttrsCount = AiArrayGetNumElements(customAttrsArray);
-        for (unsigned int i = 0; i < customAttrsCount; ++i) {
-            AtString customAttr = AiArrayGetStr(customAttrsArray, i);
-            std::string customAttrStr(customAttr.c_str());
-            // the custom_attributes attribute will be an array of strings, where each  
-            // element is set like:
-            // "STRING cryptomatte/f834d0a/conversion uint32_to_float32"
-            // where the second element is the metadata name and the last one
-            // is the metadata value
-            size_t pos = customAttrStr.find_first_of(' ');
-            if (pos == std::string::npos)
+    if (total_progress >= 100) {
+        // If there are cryptomatte drivers, we look for the metadata that is stored in each of them.
+        // In theory, we could just look for the first driver, but for safety we're doing it for all of them.
+        // This doesn't need to be done while the render is in progress as it's only required
+        // when the exr file is authored on disk #2334
+        for (const auto& cryptoDriver : _cryptomatteDrivers) {
+            const AtNode *driver = LookupNode(cryptoDriver.c_str());
+            if (!driver)
                 continue;
-            std::string customAttrType = customAttrStr.substr(0, pos);
-            customAttrStr = customAttrStr.substr(pos + 1);
+            if (AiNodeLookUpUserParameter(driver, str::custom_attributes) == nullptr)
+                continue;
+            const AtArray *customAttrsArray = AiNodeGetArray(driver, str::custom_attributes);
+            if (customAttrsArray == nullptr)
+                continue;
+            unsigned int customAttrsCount = AiArrayGetNumElements(customAttrsArray);
+            for (unsigned int i = 0; i < customAttrsCount; ++i) {
+                AtString customAttr = AiArrayGetStr(customAttrsArray, i);
+                std::string customAttrStr(customAttr.c_str());
+                // the custom_attributes attribute will be an array of strings, where each  
+                // element is set like:
+                // "STRING cryptomatte/f834d0a/conversion uint32_to_float32"
+                // where the second element is the metadata name and the last one
+                // is the metadata value
+                size_t pos = customAttrStr.find_first_of(' ');
+                if (pos == std::string::npos)
+                    continue;
+                std::string customAttrType = customAttrStr.substr(0, pos);
+                customAttrStr = customAttrStr.substr(pos + 1);
 
-            pos = customAttrStr.find_first_of(' ');
-            if (pos == std::string::npos)
-                continue;
-            std::string metadataName = customAttrStr.substr(0, pos);
-            std::string metadataVal = customAttrStr.substr(pos + 1);
-            // TODO do we want to check if the metadata is not a string ?
-            stats[TfToken(metadataName)] = TfToken(metadataVal);
+                pos = customAttrStr.find_first_of(' ');
+                if (pos == std::string::npos)
+                    continue;
+                std::string metadataName = customAttrStr.substr(0, pos);
+                std::string metadataVal = customAttrStr.substr(pos + 1);
+                // TODO do we want to check if the metadata is not a string ?
+                stats[TfToken(metadataName)] = TfToken(metadataVal);
+            }
         }
     }
 
@@ -1131,6 +1485,11 @@ HdRprim* HdArnoldRenderDelegate::CreateRprim(const TfToken& typeId, const SdfPat
     if (typeId == HdPrimTypeTokens->points) {
         return new HdArnoldPoints(this, rprimId);
     }
+#if PXR_VERSION >= 2603
+    if (typeId == HdPrimTypeTokens->particleField) {
+        return new HdArnoldGaussianSplat(this, rprimId);
+    }
+#endif
     if (typeId == HdPrimTypeTokens->basisCurves) {
         return new HdArnoldBasisCurves(this, rprimId);
     }
@@ -1164,12 +1523,23 @@ HdSprim* HdArnoldRenderDelegate::CreateSprim(const TfToken& typeId, const SdfPat
         DirtyDependency(sprimId);
 
     if (typeId == HdPrimTypeTokens->camera) {
-        return (_mask & AI_NODE_CAMERA) ? 
+        return (_mask & AI_NODE_CAMERA) ?
             new HdArnoldCamera(this, sprimId) : nullptr;
+    }
+    if (typeId == HdPrimTypeTokens->coordSys) {
+        return new HdArnoldCoordSys(this, sprimId);
     }
     if (typeId == HdPrimTypeTokens->material) {
         return (_mask & AI_NODE_SHADER) ? 
             new HdArnoldNodeGraph(this, sprimId) : nullptr;
+    }
+    if (typeId == str::t_ArnoldNodeGraph) {
+        return (_mask & AI_NODE_SHADER) ? 
+            new HdArnoldNodeGraph(this, sprimId) : nullptr;
+    }
+    if (typeId == HdPrimTypeTokens->lightFilter) {
+        return (_mask & AI_NODE_SHADER) ? 
+            new HdArnoldNodeGraph(this, sprimId, true) : nullptr;
     }
     if (typeId == _tokens->ArnoldOptions) {
         return (_mask & AI_NODE_OPTIONS) ? 
@@ -1200,9 +1570,12 @@ HdSprim* HdArnoldRenderDelegate::CreateSprim(const TfToken& typeId, const SdfPat
         return (_mask & AI_NODE_LIGHT) ? 
             HdArnoldLight::CreateDomeLight(this, sprimId) : nullptr;
     }
-    if (typeId == _tokens->GeometryLight) {
-        return (_mask & AI_NODE_LIGHT) ? 
-            HdArnoldLight::CreateGeometryLight(this, sprimId) : nullptr;
+    if (typeId == _tokens->GeometryLight
+#ifdef ENABLE_SCENE_INDEX
+        || typeId == HdPrimTypeTokens->meshLight
+#endif
+    ) {
+        return (_mask & AI_NODE_LIGHT) ? HdArnoldLight::CreateGeometryLight(this, sprimId) : nullptr;
     }
     if (typeId == HdPrimTypeTokens->simpleLight) {
         return nullptr;
@@ -1216,42 +1589,6 @@ HdSprim* HdArnoldRenderDelegate::CreateSprim(const TfToken& typeId, const SdfPat
 
 HdSprim* HdArnoldRenderDelegate::CreateFallbackSprim(const TfToken& typeId)
 {
-    // TODO Do we need fallback sprims ? in which case ??
-    // _renderParam->Interrupt();
-    // if (typeId == HdPrimTypeTokens->camera) {
-    //     return new HdArnoldCamera(this, SdfPath::EmptyPath());
-    // }
-    // if (typeId == HdPrimTypeTokens->material) {
-    //     return new HdArnoldNodeGraph(this, SdfPath::EmptyPath());
-    // }
-    // if (typeId == HdPrimTypeTokens->sphereLight) {
-    //     return HdArnoldLight::CreatePointLight(this, SdfPath::EmptyPath());
-    // }
-    // if (typeId == HdPrimTypeTokens->distantLight) {
-    //     return HdArnoldLight::CreateDistantLight(this, SdfPath::EmptyPath());
-    // }
-    // if (typeId == HdPrimTypeTokens->diskLight) {
-    //     return HdArnoldLight::CreateDiskLight(this, SdfPath::EmptyPath());
-    // }
-    // if (typeId == HdPrimTypeTokens->rectLight) {
-    //     return HdArnoldLight::CreateRectLight(this, SdfPath::EmptyPath());
-    // }
-    // if (typeId == HdPrimTypeTokens->cylinderLight) {
-    //     return HdArnoldLight::CreateCylinderLight(this, SdfPath::EmptyPath());
-    // }
-    // if (typeId == HdPrimTypeTokens->domeLight) {
-    //     return HdArnoldLight::CreateDomeLight(this, SdfPath::EmptyPath());
-    // }
-    // if (typeId == _tokens->GeometryLight) {
-    //     return nullptr;
-    // }
-    // if (typeId == HdPrimTypeTokens->simpleLight) {
-    //     return nullptr;
-    // }
-    // if (typeId == HdPrimTypeTokens->extComputation) {
-    //     return new HdExtComputation(SdfPath::EmptyPath());
-    // }
-    // TF_CODING_ERROR("Unknown Sprim Type %s", typeId.GetText());
     return nullptr;
 }
 
@@ -1274,31 +1611,115 @@ HdBprim* HdArnoldRenderDelegate::CreateBprim(const TfToken& typeId, const SdfPat
 {
     // Neither of these will create Arnold nodes.
     if (typeId == HdPrimTypeTokens->renderBuffer) {
-        return new HdArnoldRenderBuffer(bprimId);
+        return new HdArnoldRenderBuffer(this, bprimId);
     }
     if (typeId == _tokens->openvdbAsset) {
         return new HdArnoldOpenvdbAsset(this, bprimId);
     }
+
+#if PXR_VERSION >= 2208
+    // Only support render settings when we don't own the universe (procedural context).
+    // When we own the universe (batch context), settings come through SetRenderSettings.
+    if (typeId == HdPrimTypeTokens->renderSettings /*&& !_renderDelegateOwnsUniverse*/) {
+        return new HdArnoldRenderSettings(this, bprimId);
+    }
+#endif // PXR_VERSION >= 2208
+
     TF_CODING_ERROR("Unknown Bprim Type %s", typeId.GetText());
     return nullptr;
 }
 
 HdBprim* HdArnoldRenderDelegate::CreateFallbackBprim(const TfToken& typeId)
 {
-    if (typeId == HdPrimTypeTokens->renderBuffer) {
-        return new HdArnoldRenderBuffer(SdfPath());
+    return CreateBprim(typeId, SdfPath());
+}
+
+void HdArnoldRenderDelegate::QueueTextureDestruction(HgiTextureHandle& texture)
+{
+    if (!texture) {
+        return;
     }
-    if (typeId == _tokens->openvdbAsset) {
-        return new HdArnoldOpenvdbAsset(this, SdfPath());
+    std::lock_guard<std::mutex> guard(_texturesToDestroyMutex);
+    _texturesToDestroy.push_back(texture);
+    texture = HgiTextureHandle();
+}
+
+void HdArnoldRenderDelegate::FlushTextureDestructions()
+{
+    std::vector<HgiTextureHandle> textures;
+    {
+        std::lock_guard<std::mutex> guard(_texturesToDestroyMutex);
+        if (_texturesToDestroy.empty()) {
+            return;
+        }
+        textures.swap(_texturesToDestroy);
     }
-    TF_CODING_ERROR("Unknown Bprim Type %s", typeId.GetText());
-    return nullptr;
+    if (_hgi == nullptr) {
+        return;
+    }
+    for (auto& texture : textures) {
+        _hgi->DestroyTexture(&texture);
+    }
+}
+
+void HdArnoldRenderDelegate::_ForgetRenderBuffer(const HdArnoldRenderBuffer* renderBuffer)
+{
+    if (renderBuffer == nullptr || _universe == nullptr) {
+        return;
+    }
+    AtNodeIterator* nodeIter = AiUniverseGetNodeIterator(_universe, AI_NODE_DRIVER);
+    while (!AiNodeIteratorFinished(nodeIter)) {
+        AtNode* driver = AiNodeIteratorGetNext(nodeIter);
+        if (driver == nullptr || !AiNodeIs(driver, str::HdArnoldDriverMain)) {
+            continue;
+        }
+        for (const AtString& pointer : {str::color_pointer, str::depth_pointer, str::id_pointer}) {
+            if (AiNodeGetPtr(driver, pointer) == renderBuffer) {
+                AiNodeSetPtr(driver, pointer, nullptr);
+            }
+        }
+        AtArray* pointers = AiNodeGetArray(driver, str::buffer_pointers);
+        const unsigned int pointerCount = pointers != nullptr ? AiArrayGetNumElements(pointers) : 0;
+        for (unsigned int i = 0; i < pointerCount; ++i) {
+            if (AiArrayGetPtr(pointers, i) == renderBuffer) {
+                AiArraySetPtr(pointers, i, nullptr);
+            }
+        }
+        // node_update copied the parameters above into the driver's local data, and only runs again when the
+        // render restarts.
+        auto* driverData = static_cast<DriverMainData*>(AiNodeGetLocalData(driver));
+        if (driverData == nullptr) {
+            continue;
+        }
+        if (driverData->colorBuffer == renderBuffer) {
+            driverData->colorBuffer = nullptr;
+        }
+        if (driverData->depthBuffer == renderBuffer) {
+            driverData->depthBuffer = nullptr;
+        }
+        if (driverData->idBuffer == renderBuffer) {
+            driverData->idBuffer = nullptr;
+        }
+        for (auto& buffer : driverData->buffers) {
+            if (buffer.second == renderBuffer) {
+                buffer.second = nullptr;
+            }
+        }
+    }
+    AiNodeIteratorDestroy(nodeIter);
 }
 
 void HdArnoldRenderDelegate::DestroyBprim(HdBprim* bPrim)
 {
     // RenderBuffers can be in use in drivers.
     _renderParam->Interrupt();
+    // The render pass only rewires the drivers on its next execute, but the render can be restarted before that
+    // (e.g. by the Hydra render settings path), and Arnold would then write buckets into freed memory.
+    // Once the nodes belong to Arnold (see EnableNodesDestruction) they must not be touched: the procedural's reader
+    // then destroys its render index, possibly while the universe itself is destroyed. Its drivers can't use the
+    // buffers of this render delegate anyway, as they're only created by its render pass.
+    if (_enableNodesDestruction)
+        _ForgetRenderBuffer(dynamic_cast<const HdArnoldRenderBuffer*>(bPrim));
     delete bPrim;
 }
 
@@ -1316,6 +1737,39 @@ AtString HdArnoldRenderDelegate::GetLocalNodeName(const AtString& name) const
 
 AtUniverse* HdArnoldRenderDelegate::GetUniverse() const { return _universe; }
 
+void HdArnoldRenderDelegate::UpdateCoordSysCameraProjections()
+{
+    std::lock_guard<std::mutex> guard(_coordSysCamerasMutex);
+    if (_coordSysCameras.empty())
+        return;
+    const int yres = AiNodeGetInt(_options, str::yres);
+    if (yres == 0)
+        return;
+    // Arnold bakes the render frame aspect ratio into every camera's vertical fov
+    // (see AiWorldToScreenMatrix). We cancel it per coordSys projector by setting
+    // its vertical screen window to frameAspect * (vAperture/hAperture), using the
+    // resolution actually being rendered - so the projection follows the projector's
+    // own aperture and is independent of the render camera aspect / resolution.
+    const float frameAspect =
+        (static_cast<float>(AiNodeGetInt(_options, str::xres)) / static_cast<float>(yres)) *
+        AiNodeGetFlt(_options, str::pixel_aspect_ratio);
+    for (const auto& entry : _coordSysCameras) {
+        AtNode* camera = entry.first;
+        const float yHalf = frameAspect * entry.second;
+        const AtVector2 windowMin = AiNodeGetVec2(camera, str::screen_window_min);
+        const AtVector2 windowMax = AiNodeGetVec2(camera, str::screen_window_max);
+        const float yCenter = 0.5f * (windowMin.y + windowMax.y);
+        const float newMinY = yCenter - yHalf;
+        const float newMaxY = yCenter + yHalf;
+        // Only write when the value actually changes: this is called every render,
+        // and re-setting the parameter would dirty the camera and restart rendering.
+        if (!GfIsClose(windowMin.y, newMinY, AI_EPSILON) || !GfIsClose(windowMax.y, newMaxY, AI_EPSILON)) {
+            AiNodeSetVec2(camera, str::screen_window_min, windowMin.x, newMinY);
+            AiNodeSetVec2(camera, str::screen_window_max, windowMax.x, newMaxY);
+        }
+    }
+}
+
 AtRenderSession* HdArnoldRenderDelegate::GetRenderSession() const
 {
     if (_renderDelegateOwnsUniverse) {
@@ -1329,29 +1783,28 @@ AtNode* HdArnoldRenderDelegate::GetOptions() const { return _options; }
 
 AtNode* HdArnoldRenderDelegate::GetFallbackSurfaceShader()
 {
-    if (_fallbackShader)
-        return _fallbackShader;
-
     std::lock_guard<std::mutex> guard(_defaultShadersMutex);
     if (_fallbackShader == nullptr) {
-        _fallbackShader = CreateArnoldNode(str::standard_surface, 
+        // Build the shader graph in a local, then publish to _fallbackShader
+        // only once the user_data_reader has been linked. Otherwise a concurrent
+        // caller reading _fallbackShader could observe the pointer between the
+        // assignment and the AiNodeLink below, and return an unlinked shader.
+        AtNode* shader = CreateArnoldNode(str::standard_surface,
             AtString("_fallbackShader"));
-    
+
         AtNode *userDataReader = CreateArnoldNode(str::user_data_rgb,
             AtString("_fallbackShader_userDataReader"));
-        
+
         AiNodeSetStr(userDataReader, str::attribute, str::displayColor);
         AiNodeSetRGB(userDataReader, str::_default, 1.0f, 1.0f, 1.0f);
-        AiNodeLink(userDataReader, str::base_color, _fallbackShader);
+        AiNodeLink(userDataReader, str::base_color, shader);
+        _fallbackShader = shader;
     }
-    return _fallbackShader; 
+    return _fallbackShader;
 }
 
 AtNode* HdArnoldRenderDelegate::GetFallbackVolumeShader()
 {
-    if (_fallbackVolumeShader)
-        return _fallbackVolumeShader;
-
     std::lock_guard<std::mutex> guard(_defaultShadersMutex);
     if (_fallbackVolumeShader == nullptr) {
         _fallbackVolumeShader = CreateArnoldNode(str::standard_volume,
@@ -1403,15 +1856,14 @@ void HdArnoldRenderDelegate::RegisterLightLinking(const TfToken& name, HdLight* 
         if (!name.IsEmpty() || !links.empty()) {
             _lightLinkingChanged.store(true, std::memory_order_release);
         }
-        links.emplace(name, std::vector<HdLight*>{light});
+        links.emplace(name, std::unordered_set<HdLight*>{light});
     } else {
-        if (std::find(it->second.begin(), it->second.end(), light) == it->second.end()) {
+        if (it->second.insert(light).second) {
             // We only trigger the change if we are registering a non-empty collection, or there are more than one
             // collections.
             if (!name.IsEmpty() || links.size() > 1) {
                 _lightLinkingChanged.store(true, std::memory_order_release);
             }
-            it->second.push_back(light);
         }
     }
 }
@@ -1427,46 +1879,19 @@ void HdArnoldRenderDelegate::DeregisterLightLinking(const TfToken& name, HdLight
         if (!name.IsEmpty() || links.size() > 1) {
             _lightLinkingChanged.store(true, std::memory_order_release);
         }
-        it->second.erase(std::remove(it->second.begin(), it->second.end(), light), it->second.end());
+        it->second.erase(light);
         if (it->second.empty()) {
             links.erase(name);
         }
     }
 }
 
-void HdArnoldRenderDelegate::_ApplyLightLinking(AtNode* shape, const VtArray<TfToken>& categories)
+std::vector<AtNode*> HdArnoldRenderDelegate::_GetLinkedLights(
+    const VtArray<TfToken>& categories, const LightLinkingMap& links)
 {
-    std::lock_guard<std::mutex> guard(_lightLinkingMutex);
-    // We need to reset the parameter if either there are no light links, or the only light link is the default
-    // group.
-    const auto lightEmpty = _lightLinks.empty() || (_lightLinks.size() == 1 && _lightLinks.count(TfToken{}) == 1);
-    const auto shadowEmpty = _shadowLinks.empty() || (_shadowLinks.size() == 1 && _shadowLinks.count(TfToken{}) == 1);
-    if (lightEmpty) {
-        AiNodeResetParameter(shape, str::use_light_group);
-        AiNodeResetParameter(shape, str::light_group);
-    }
-    if (shadowEmpty) {
-        AiNodeResetParameter(shape, str::use_shadow_group);
-        AiNodeResetParameter(shape, str::shadow_group);
-    }
-    if (lightEmpty && shadowEmpty) {
-        return;
-    }
-    auto applyGroups = [&](const AtString& group, const AtString& useGroup, const LightLinkingMap& links) {
-        std::vector<AtNode*> lights;
-        for (const auto& category : categories) {
-            auto it = links.find(category);
-            if (it != links.end()) {
-                for (auto* light : it->second) {
-                    auto* arnoldLight = HdArnoldLight::GetLightNode(light);
-                    if (arnoldLight != nullptr) {
-                        lights.push_back(arnoldLight);
-                    }
-                }
-            }
-        }
-        // Add the lights with an empty collection to the list.
-        auto it = links.find(TfToken{});
+    std::vector<AtNode*> lights;
+    for (const auto& category : categories) {
+        auto it = links.find(category);
         if (it != links.end()) {
             for (auto* light : it->second) {
                 auto* arnoldLight = HdArnoldLight::GetLightNode(light);
@@ -1475,15 +1900,52 @@ void HdArnoldRenderDelegate::_ApplyLightLinking(AtNode* shape, const VtArray<TfT
                 }
             }
         }
-
-        // Add the mesh lights as well, they are not registered as light in hydra unfortunatelly
-        {
-            std::lock_guard<std::mutex> guard(_meshLightsMutex);
-            for (AtNode * meshLight:_meshLights) {
-                lights.push_back(meshLight); // TODO except if they have a collection yeah
+    }
+    // Add the lights with an empty collection to the list.
+    auto it = links.find(TfToken{});
+    if (it != links.end()) {
+        for (auto* light : it->second) {
+            auto* arnoldLight = HdArnoldLight::GetLightNode(light);
+            if (arnoldLight != nullptr) {
+                lights.push_back(arnoldLight);
             }
         }
+    }
 
+    // Add the mesh lights as well, they are not registered as light in hydra unfortunatelly
+    {
+        std::lock_guard<std::mutex> guard(_meshLightsMutex);
+        for (AtNode * meshLight:_meshLights) {
+            lights.push_back(meshLight); // TODO except if they have a collection yeah
+        }
+    }
+    return lights;
+}
+
+void HdArnoldRenderDelegate::_ApplyLightLinking(
+    AtNode* shape, const VtArray<TfToken>& categories, bool keepLightGroup, bool keepShadowGroup)
+{
+    std::lock_guard<std::mutex> guard(_lightLinkingMutex);
+    // We need to reset the parameter if either there are no light links, or the only light link is the default
+    // group. The groups authored by the arnold primvars of the shape take precedence over the UsdLux light
+    // linking, they are left untouched (#2835).
+    const auto lightEmpty = keepLightGroup || _lightLinks.empty() ||
+                            (_lightLinks.size() == 1 && _lightLinks.count(TfToken{}) == 1);
+    const auto shadowEmpty = keepShadowGroup || _shadowLinks.empty() ||
+                             (_shadowLinks.size() == 1 && _shadowLinks.count(TfToken{}) == 1);
+    if (lightEmpty && !keepLightGroup) {
+        AiNodeResetParameter(shape, str::use_light_group);
+        AiNodeResetParameter(shape, str::light_group);
+    }
+    if (shadowEmpty && !keepShadowGroup) {
+        AiNodeResetParameter(shape, str::use_shadow_group);
+        AiNodeResetParameter(shape, str::shadow_group);
+    }
+    if (lightEmpty && shadowEmpty) {
+        return;
+    }
+    auto applyGroups = [=](const AtString& group, const AtString& useGroup, const LightLinkingMap& links) {
+        std::vector<AtNode*> lights = _GetLinkedLights(categories, links);
         // If lights is empty, then no lights affect the shape, and we still have to set useGroup to true.
         if (lights.empty()) {
             AiNodeResetParameter(shape, group);
@@ -1493,34 +1955,230 @@ void HdArnoldRenderDelegate::_ApplyLightLinking(AtNode* shape, const VtArray<TfT
         }
         AiNodeSetBool(shape, useGroup, true);
     };
+
     if (!lightEmpty) {
-        applyGroups(str::light_group, str::use_light_group, _lightLinks);
+        std::lock_guard<std::mutex> guard(_deferredFunctionCallsMutex);
+        _deferredFunctionCalls.push_back(std::bind(applyGroups, str::light_group, str::use_light_group, _lightLinks));
     }
     if (!shadowEmpty) {
-        applyGroups(str::shadow_group, str::use_shadow_group, _shadowLinks);
+        std::lock_guard<std::mutex> guard(_deferredFunctionCallsMutex);
+        _deferredFunctionCalls.push_back(std::bind(applyGroups, str::shadow_group, str::use_shadow_group, _shadowLinks));
     }
 }
 
-void HdArnoldRenderDelegate::ApplyLightLinking(HdSceneDelegate *sceneDelegate, AtNode* node, SdfPath const& id) {
-    const SdfPath &instancerId = sceneDelegate->GetInstancerId(id);
-    VtArray<TfToken> instancerCategories;
-    // If this shape is instanced, we store the list of "categories"
-    // (aka collections) associated with it.
-    if (!instancerId.IsEmpty()) {
-        instancerCategories = sceneDelegate->GetCategories(instancerId);
+bool HdArnoldRenderDelegate::HasLightLinking()
+{
+    std::lock_guard<std::mutex> guard(_lightLinkingMutex);
+    const auto lightEmpty = _lightLinks.empty() || (_lightLinks.size() == 1 && _lightLinks.count(TfToken{}) == 1);
+    const auto shadowEmpty = _shadowLinks.empty() || (_shadowLinks.size() == 1 && _shadowLinks.count(TfToken{}) == 1);
+    return !lightEmpty || !shadowEmpty;
+}
+
+VtArray<TfToken> HdArnoldRenderDelegate::_GetRprimCategories(
+    HdSceneDelegate* sceneDelegate, const SdfPath& id, const std::vector<VtArray<TfToken>>& instanceCategories)
+{
+    VtArray<TfToken> categories = sceneDelegate->GetCategories(id);
+    const SdfPath& instancerId = sceneDelegate->GetInstancerId(id);
+    if (instancerId.IsEmpty())
+        return categories;
+    // A native instancer of UsdImagingDelegate (legacy Hydra) has the path of its first instance,
+    // so its own categories are the ones of that instance and must not apply to the others. The
+    // instance categories describe all the instances in that case, so we only add the categories
+    // of the instancer (e.g. the point instancer prim) when the instances don't have any.
+    const bool hasInstanceCategories =
+        std::any_of(instanceCategories.begin(), instanceCategories.end(),
+                    [](const VtArray<TfToken>& c) { return !c.empty(); });
+    if (!hasInstanceCategories) {
+        for (const auto& instancerCategory : sceneDelegate->GetCategories(instancerId))
+            categories.push_back(instancerCategory);
     }
-    if (instancerCategories.empty()) {
-        // If there are no collections associated with eventual instancers,
-        // we just pass the reference to the categories array to avoid useless copies
-        _ApplyLightLinking(node, sceneDelegate->GetCategories(id));
-    } else {
-        // We want to concatenate the shape's categories with the
-        // instancer's categories, and call ApplyLightLinking with the full list
-        VtArray<TfToken> categories = sceneDelegate->GetCategories(id);
-        categories.reserve(categories.size() + instancerCategories.size());
-        for (const auto &instanceCategory : instancerCategories)
+    return categories;
+}
+
+namespace {
+// The light (or shadow) group of a shape can be authored with its arnold primvars, e.g.
+// primvars:arnold:use_light_group and primvars:arnold:light_group holding arnold node names, as C4DtoA
+// does. It then takes precedence over the UsdLux light linking (#2835). Returns true if the rprim enables it,
+// in which case its group is set again, to resolve the node names against the current lights.
+bool _ApplyArnoldGroupPrimvar(
+    HdSceneDelegate* sceneDelegate, const SdfPath& id, AtNode* node, const TfToken& useGroup, const TfToken& group,
+    const AtString& useGroupParam, const AtString& groupParam, HdArnoldRenderDelegate* renderDelegate)
+{
+    const VtValue useValue = sceneDelegate->Get(id, useGroup);
+    if (useValue.IsEmpty() || !VtValueGetBool(useValue))
+        return false;
+    AiNodeSetBool(node, useGroupParam, true);
+    const VtValue groupValue = sceneDelegate->Get(id, group);
+    if (groupValue.IsEmpty())
+        AiNodeResetParameter(node, groupParam);
+    else
+        HdArnoldSetConstantPrimvar(node, group, TfToken(), groupValue, nullptr, nullptr, nullptr, renderDelegate);
+    return true;
+}
+} // namespace
+
+void HdArnoldRenderDelegate::ApplyLightLinking(HdSceneDelegate *sceneDelegate, AtNode* node, SdfPath const& id) {
+    // The light linking of instanced shapes depends on their instances, it is applied by
+    // HdArnoldShape::_SyncInstances.
+    if (!sceneDelegate->GetInstancerId(id).IsEmpty())
+        return;
+    _ApplyLightLinking(
+        node, sceneDelegate->GetCategories(id),
+        _ApplyArnoldGroupPrimvar(
+            sceneDelegate, id, node, _tokens->arnoldUseLightGroup, _tokens->arnoldLightGroup, str::use_light_group,
+            str::light_group, this),
+        _ApplyArnoldGroupPrimvar(
+            sceneDelegate, id, node, _tokens->arnoldUseShadowGroup, _tokens->arnoldShadowGroup, str::use_shadow_group,
+            str::shadow_group, this));
+}
+
+void HdArnoldRenderDelegate::ApplyLightLinking(
+    HdSceneDelegate* sceneDelegate, AtNode* node, SdfPath const& id,
+    const std::vector<VtArray<TfToken>>& instanceCategories)
+{
+    VtArray<TfToken> categories = _GetRprimCategories(sceneDelegate, id, instanceCategories);
+    // When all the instances share the same instance categories, they can be applied to the shape
+    // itself. Otherwise the instancer node gets them per instance (see ApplyInstanceLightLinking).
+    if (instanceCategories.size() == 1) {
+        for (const auto& instanceCategory : instanceCategories.front())
             categories.push_back(instanceCategory);
-        _ApplyLightLinking(node, categories);
+    }
+    _ApplyLightLinking(
+        node, categories,
+        _ApplyArnoldGroupPrimvar(
+            sceneDelegate, id, node, _tokens->arnoldUseLightGroup, _tokens->arnoldLightGroup, str::use_light_group,
+            str::light_group, this),
+        _ApplyArnoldGroupPrimvar(
+            sceneDelegate, id, node, _tokens->arnoldUseShadowGroup, _tokens->arnoldShadowGroup, str::use_shadow_group,
+            str::shadow_group, this));
+}
+
+void HdArnoldRenderDelegate::ApplyInstanceLightLinking(
+    HdSceneDelegate* sceneDelegate, AtNode* instancerNode, SdfPath const& id,
+    const std::vector<VtArray<TfToken>>& instanceCategories)
+{
+    if (instancerNode == nullptr)
+        return;
+
+    // Group the instances by categories, so that each unique light list is only stored once on the
+    // instancer, and indexed per instance through the valueidxs_ parameters.
+    std::vector<VtArray<TfToken>> groups;
+    std::vector<uint32_t> valueIdxs;
+    if (!instanceCategories.empty()) {
+        // The instance categories are combined with the shape and instancer categories.
+        const VtArray<TfToken> categories = _GetRprimCategories(sceneDelegate, id, instanceCategories);
+        std::map<std::vector<TfToken>, uint32_t> groupIndices;
+        if (instanceCategories.size() > 1)
+            valueIdxs.reserve(instanceCategories.size());
+        for (const auto& instanceCategory : instanceCategories) {
+            std::vector<TfToken> key(instanceCategory.begin(), instanceCategory.end());
+            auto inserted = groupIndices.emplace(std::move(key), static_cast<uint32_t>(groups.size()));
+            if (inserted.second) {
+                VtArray<TfToken> groupCategories = categories;
+                for (const auto& category : instanceCategory)
+                    groupCategories.push_back(category);
+                groups.push_back(std::move(groupCategories));
+            }
+            if (instanceCategories.size() > 1)
+                valueIdxs.push_back(inserted.first->second);
+        }
+        // A single group applies to all the instances, without any index.
+        if (groups.size() == 1)
+            valueIdxs.clear();
+    }
+
+    auto resetUserParam = [](AtNode* node, const AtString& param) {
+        if (AiNodeLookUpUserParameter(node, param) != nullptr)
+            AiNodeResetParameter(node, param);
+    };
+    auto resetGroups = [&](const AtString& group, const AtString& useGroup, const AtString& instanceIdxs,
+                           const AtString& valueIdxsParam, const AtString& arrayCategory) {
+        resetUserParam(instancerNode, group);
+        resetUserParam(instancerNode, arrayCategory);
+        resetUserParam(instancerNode, useGroup);
+        resetUserParam(instancerNode, instanceIdxs);
+        resetUserParam(instancerNode, valueIdxsParam);
+    };
+
+    std::lock_guard<std::mutex> guard(_lightLinkingMutex);
+    const auto lightEmpty =
+        groups.empty() || _lightLinks.empty() || (_lightLinks.size() == 1 && _lightLinks.count(TfToken{}) == 1);
+    const auto shadowEmpty =
+        groups.empty() || _shadowLinks.empty() || (_shadowLinks.size() == 1 && _shadowLinks.count(TfToken{}) == 1);
+    if (lightEmpty) {
+        resetGroups(str::instance_light_group, str::instance_use_light_group, str::instanceidxs_light_group,
+                    str::valueidxs_light_group, str::arraycategory_light_group);
+    }
+    if (shadowEmpty) {
+        resetGroups(str::instance_shadow_group, str::instance_use_shadow_group, str::instanceidxs_shadow_group,
+                    str::valueidxs_shadow_group, str::arraycategory_shadow_group);
+    }
+    if (lightEmpty && shadowEmpty) {
+        return;
+    }
+
+    // The instancer node is looked up by name when the deferred call runs, as the shape can rebuild
+    // its instancers in the meantime.
+    const AtString instancerName(AiNodeGetName(instancerNode));
+    auto applyGroups = [=](const AtString& group, const AtString& useGroup, const AtString& instanceIdxs,
+                           const AtString& valueIdxsParam, const AtString& arrayCategory,
+                           const LightLinkingMap& links) {
+        AtNode* node = LookupNode(instancerName.c_str());
+        if (node == nullptr || !AiNodeIs(node, str::instancer))
+            return;
+        // Builtin array parameters of the ginstances are set per instance as an array of arrays.
+        AtArray* values = AiArrayAllocate(static_cast<uint32_t>(groups.size()), 1, AI_TYPE_ARRAY);
+        for (size_t i = 0; i < groups.size(); ++i) {
+            std::vector<AtNode*> lights = _GetLinkedLights(groups[i], links);
+            // An empty light list still has to be set, so that no lights affect these instances.
+            AtArray* lightArray = lights.empty() ?
+                AiArrayAllocate(0, 1, AI_TYPE_NODE) :
+                AiArrayConvert(static_cast<uint32_t>(lights.size()), 1, AI_TYPE_NODE, lights.data());
+            AiArraySetArray(values, static_cast<uint32_t>(i), lightArray);
+        }
+        if (AiNodeLookUpUserParameter(node, group) == nullptr)
+            AiNodeDeclare(node, group, "constant ARRAY ARRAY");
+        AiNodeSetArray(node, group, values);
+        // The instancer looks for the category of the inner arrays on the prototype otherwise, and
+        // warns when it can't find it, which is the case of builtin parameters.
+        if (AiNodeLookUpUserParameter(node, arrayCategory) == nullptr)
+            AiNodeDeclare(node, arrayCategory, str::constantString);
+        AiNodeSetStr(node, arrayCategory, str::constant);
+        if (AiNodeLookUpUserParameter(node, useGroup) == nullptr)
+            AiNodeDeclare(node, useGroup, "constant ARRAY BOOL");
+        AiNodeSetArray(node, useGroup, AiArray(1, 1, AI_TYPE_BOOLEAN, true));
+
+        if (valueIdxs.empty()) {
+            resetUserParam(node, instanceIdxs);
+            resetUserParam(node, valueIdxsParam);
+            return;
+        }
+        // The value indices can only be used along with the instance indices.
+        const uint32_t numInstances = static_cast<uint32_t>(valueIdxs.size());
+        AtArray* instanceIdxsArray = AiArrayAllocate(numInstances, 1, AI_TYPE_UINT);
+        uint32_t* instanceIdxsData = static_cast<uint32_t*>(AiArrayMap(instanceIdxsArray));
+        for (uint32_t i = 0; i < numInstances; ++i)
+            instanceIdxsData[i] = i;
+        AiArrayUnmap(instanceIdxsArray);
+        if (AiNodeLookUpUserParameter(node, instanceIdxs) == nullptr)
+            AiNodeDeclare(node, instanceIdxs, "constant ARRAY UINT");
+        AiNodeSetArray(node, instanceIdxs, instanceIdxsArray);
+        if (AiNodeLookUpUserParameter(node, valueIdxsParam) == nullptr)
+            AiNodeDeclare(node, valueIdxsParam, "constant ARRAY UINT");
+        AiNodeSetArray(node, valueIdxsParam, AiArrayConvert(numInstances, 1, AI_TYPE_UINT, valueIdxs.data()));
+    };
+
+    if (!lightEmpty) {
+        std::lock_guard<std::mutex> deferredGuard(_deferredFunctionCallsMutex);
+        _deferredFunctionCalls.push_back(std::bind(
+            applyGroups, str::instance_light_group, str::instance_use_light_group, str::instanceidxs_light_group,
+            str::valueidxs_light_group, str::arraycategory_light_group, _lightLinks));
+    }
+    if (!shadowEmpty) {
+        std::lock_guard<std::mutex> deferredGuard(_deferredFunctionCallsMutex);
+        _deferredFunctionCalls.push_back(std::bind(
+            applyGroups, str::instance_shadow_group, str::instance_use_shadow_group, str::instanceidxs_shadow_group,
+            str::valueidxs_shadow_group, str::arraycategory_shadow_group, _shadowLinks));
     }
 }
 
@@ -1535,14 +2193,38 @@ bool HdArnoldRenderDelegate::CanUpdateScene()
     // For interactive renders, it is always possible to update the scene
     if (_renderSessionType == AI_SESSION_INTERACTIVE)
         return true;
+    // When running under a procedural parent, we translate the scene during the
+    // procedural expansion, while the parent render is already active (status
+    // RENDERING). We must be allowed to update the scene regardless of that
+    // status, otherwise no node would ever get translated in a batch render.
+    if (_procParent != nullptr)
+        return true;
     // For batch renders, only update the scene if the render hasn't started yet,
-    // or if it's finished
-    const int status = AiRenderGetStatus(_renderSession);
+    // or if it's finished. We must use GetRenderSession() rather than _renderSession
+    // directly: when we don't own the universe (procedural / external) _renderSession
+    // is never assigned, and reading it via the accessor pulls the session out of the
+    // universe instead of dereferencing nullptr.
+    const int status = AiRenderGetStatus(GetRenderSession());
     return status != AI_RENDER_STATUS_RESTARTING && status != AI_RENDER_STATUS_RENDERING;
 }
 
-bool HdArnoldRenderDelegate::HasPendingChanges(HdRenderIndex* renderIndex, const GfVec2f& shutter)
+bool HdArnoldRenderDelegate::HasPendingChanges(HdRenderIndex* renderIndex, const SdfPath& cameraId, const GfVec2f& shutter)
 {
+    // Drain the deferred queue under the lock by swapping it into a local,
+    // then run the callbacks without holding the lock. Iterating
+    // _deferredFunctionCalls directly while another thread is push_back-ing
+    // under _deferredFunctionCallsMutex (from _ApplyLightLinking) is a data
+    // race: a reallocation could invalidate the loop's iterator.
+    std::vector<std::function<void()>> deferred;
+    {
+        std::lock_guard<std::mutex> guard(_deferredFunctionCallsMutex);
+        deferred.swap(_deferredFunctionCalls);
+    }
+    // TODO: depending on the size, we could do the update in parallel.
+    for (const auto& func : deferred) {
+        func();
+    }
+
     HdDirtyBits bits = HdChangeTracker::Clean;
     // If Light Linking have changed, we have to dirty the categories on all rprims to force updating the
     // the light linking information.
@@ -1557,9 +2239,15 @@ bool HdArnoldRenderDelegate::HasPendingChanges(HdRenderIndex* renderIndex, const
 
     // When shutter open and shutter close significantly changes, we might not have enough samples for transformation
     // and deformation, so we need to force re-syncing all the prims.
-    if (_renderParam->UpdateShutter(shutter)) {
+    const bool shutterChanged = _renderParam->UpdateShutter(shutter);
+    if (shutterChanged) {
         bits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyTransform | HdChangeTracker::DirtyInstancer |
                 HdChangeTracker::DirtyPrimvar;
+        // If the shutter has changed, we also need to update the render camera
+        if (!cameraId.IsEmpty()) {
+            renderIndex->GetChangeTracker().MarkSprimDirty(cameraId, HdCamera::AllDirty);
+        }
+
     }
     /// TODO(pal): Investigate if this is needed.
     /// When FPS changes we have to dirty points and primvars.
@@ -1570,22 +2258,122 @@ bool HdArnoldRenderDelegate::HasPendingChanges(HdRenderIndex* renderIndex, const
     
     bool changes = false;
     if (bits != HdChangeTracker::Clean) {
+#ifdef ENABLE_SCENE_INDEX
+        // Unfortunately the MarkAllRprimsDirty doesn't work as we would expect in USD 25.05 with hydra 2, it marks dirty the prims of the legacy scene index which doesn't contain rprims, so all
+        // the dirty notifications get discarded. We have to use a workaround to get the same behaviour as before by propagating the dirtyness to a dedicated scene index filter.
+        if (IsSceneIndexEmulationEnabled()) {
+            if (HdSceneIndexBaseRefPtr sceneIndex = renderIndex->GetTerminalSceneIndex()) {
+                // Regarding the used of TfHashMap to carry the dirtyness, we unfortunately can't pass
+                // directly HdSceneIndexObserver::DirtiedPrimEntries due to template functions implementation
+                // missing for this type. Vectors of SdfPath and HdDataSourceLocatorSet don't work as well. So
+                // we revert to an hashmap which it not ideal, but it allows us to decouple the libraries using
+                // only available functions and supported types known by each libs.
+                TfHashMap<SdfPath, HdDataSourceLocatorSet, SdfPath::Hash> dirtyEntries;
+                for (const SdfPath& id : renderIndex->GetRprimIds()) {
+                    HdSceneIndexPrim prim = sceneIndex->GetPrim(id);
+                    HdDataSourceLocatorSet locators;
+                    // TODO: We might have to also translate bespoke arnold nodes parameters if they are not supported.
+                    HdDirtyBitsTranslator::RprimDirtyBitsToLocatorSet(prim.primType, bits, &locators);
+                    if (!locators.IsEmpty()) {
+                        dirtyEntries.insert({id, locators});
+                    }
+                }
+                // if the shutter was modified, we also want to update the camera
+                if (bits & HdChangeTracker::DirtyTransform && !cameraId.IsEmpty()) {
+                    HdSceneIndexPrim prim = sceneIndex->GetPrim(cameraId);
+                    HdDataSourceLocatorSet locators;
+                    HdDirtyBitsTranslator::SprimDirtyBitsToLocatorSet(prim.primType, HdCamera::AllDirty, &locators);
+                    if (!locators.IsEmpty()) {
+                        dirtyEntries.insert({cameraId, locators});
+                    }
+                }
+
+                if (!dirtyEntries.empty()) {
+                    auto dataSource = HdRetainedTypedSampledDataSource<
+                        TfHashMap<SdfPath, HdDataSourceLocatorSet, SdfPath::Hash>>::New(dirtyEntries);
+                    sceneIndex->SystemMessage(str::t_ArnoldMarkPrimsDirty, dataSource);
+                }
+            }
+        } else {
+            renderIndex->GetChangeTracker().MarkAllRprimsDirty(bits);
+        }
+#else
         renderIndex->GetChangeTracker().MarkAllRprimsDirty(bits);
+#endif // ENABLE_SCENE_INDEX
         changes = true;
     }
     SdfPath id;
+#ifdef ENABLE_SCENE_INDEX
+    // Under scene index emulation (Hydra 2) the change tracker's MarkRprimDirty / MarkSprimDirty
+    // must not be called directly: they raise "requires emulation" coding errors and the dirtiness
+    // is dropped. We instead push the dirtiness through the terminal scene index, the same way the
+    // bulk Rprim dirtying above does. Resolve the terminal scene index once for the lambda to use.
+    HdSceneIndexBaseRefPtr terminalSceneIndex =
+        IsSceneIndexEmulationEnabled() ? renderIndex->GetTerminalSceneIndex() : nullptr;
+#endif
     auto markPrimDirty = [&](const SdfPath& source, HdDirtyBits bits) {
-        // Marking a primitive as being dirty. But the function to invoke
-        // depends on the prim type. For now we're checking first if a Rprim
-        // exists with this name, to choose between Rprims and Sprims.
-        if (renderIndex->HasRprim(source)) {
-            changeTracker.MarkRprimDirty(source, bits);
+        // Marking a primitive as being dirty. The conversion to data source locators and the
+        // function to invoke depend on the prim type, so we check first whether an Rprim exists
+        // with this name to choose between Rprims and Sprims.
+        const bool isRprim = renderIndex->HasRprim(source);
+#ifdef ENABLE_SCENE_INDEX
+        if (terminalSceneIndex) {
+            const HdSceneIndexPrim prim = terminalSceneIndex->GetPrim(source);
+            HdDataSourceLocatorSet locators;
+            if (isRprim) {
+                HdDirtyBitsTranslator::RprimDirtyBitsToLocatorSet(prim.primType, bits, &locators);
+            } else {
+                HdDirtyBitsTranslator::SprimDirtyBitsToLocatorSet(prim.primType, bits, &locators);
+            }
+            if (!locators.IsEmpty()) {
+                TfHashMap<SdfPath, HdDataSourceLocatorSet, SdfPath::Hash> dirtyEntries;
+                dirtyEntries.insert({source, locators});
+                auto dataSource = HdRetainedTypedSampledDataSource<
+                    TfHashMap<SdfPath, HdDataSourceLocatorSet, SdfPath::Hash>>::New(dirtyEntries);
+                terminalSceneIndex->SystemMessage(str::t_ArnoldMarkPrimsDirty, dataSource);
+            }
+            return;
         }
-        else {
+#endif
+        if (isRprim) {
+            changeTracker.MarkRprimDirty(source, bits);
+        } else {
             // Depending on the Sprim type, the dirty bits must be different. See .//pxr/imaging/hd/dirtyBitsTranslator.cpp
             changeTracker.MarkSprimDirty(source, bits);
         }
     };
+    // The lights sample their transform over the shutter interval too. They are Sprims, so they
+    // aren't dirtied with the Rprims above, and we have to resync their transform separately.
+    if (shutterChanged) {
+#ifdef ENABLE_SCENE_INDEX
+        // Like for the Rprims, all the lights are dirtied with a single system message
+        TfHashMap<SdfPath, HdDataSourceLocatorSet, SdfPath::Hash> dirtyLights;
+#endif
+        for (const auto& lightType : _ShutterSampledLightTypes()) {
+            for (const SdfPath& lightId : renderIndex->GetSprimSubtree(lightType, SdfPath::AbsoluteRootPath())) {
+                changes = true;
+#ifdef ENABLE_SCENE_INDEX
+                if (terminalSceneIndex) {
+                    HdDataSourceLocatorSet locators;
+                    HdDirtyBitsTranslator::SprimDirtyBitsToLocatorSet(
+                        terminalSceneIndex->GetPrim(lightId).primType, HdLight::DirtyTransform, &locators);
+                    if (!locators.IsEmpty())
+                        dirtyLights.insert({lightId, locators});
+                    continue;
+                }
+#endif
+                changeTracker.MarkSprimDirty(lightId, HdLight::DirtyTransform);
+            }
+        }
+#ifdef ENABLE_SCENE_INDEX
+        if (!dirtyLights.empty()) {
+            auto dataSource =
+                HdRetainedTypedSampledDataSource<TfHashMap<SdfPath, HdDataSourceLocatorSet, SdfPath::Hash>>::New(
+                    dirtyLights);
+            terminalSceneIndex->SystemMessage(str::t_ArnoldMarkPrimsDirty, dataSource);
+        }
+#endif
+    }
     // First let's process all the dependencies that were removed.
     // We need to remove it from all our maps, and mark all the 
     // sources as being dirty, so that they can update their 
@@ -1600,14 +2388,19 @@ bool HdArnoldRenderDelegate::HasPendingChanges(HdRenderIndex* renderIndex, const
                 auto sourceIt = _sourceToTargetsMap.find(source);
                 if (sourceIt != _sourceToTargetsMap.end()) {
                     sourceIt->second.erase(id);
+                    if (sourceIt->second.empty()) {
+                        _sourceToTargetsMap.erase(sourceIt);
+                    }
                 }
-                if (sourceIt->second.empty()) {
-                    _sourceToTargetsMap.erase(sourceIt);
-                }
-                // This source primitive needs to be updated
-                auto bits = _dependencyToDirtyBitsMap[{id, source}];
+                // This source primitive needs to be updated. Use find() so we don't
+                // silently insert a zero-bits entry when the (target, source) pair
+                // is missing — operator[] would leak default entries into the map.
+                const auto bitsIt = _dependencyToDirtyBitsMap.find({id, source});
+                const HdDirtyBits bits = bitsIt != _dependencyToDirtyBitsMap.end()
+                    ? bitsIt->second : HdChangeTracker::Clean;
                 markPrimDirty(source, bits);
-                _dependencyToDirtyBitsMap.erase({id, source});
+                if (bitsIt != _dependencyToDirtyBitsMap.end())
+                    _dependencyToDirtyBitsMap.erase(bitsIt);
             }
 
             // Erase the map from this target to all its sources
@@ -1621,52 +2414,124 @@ bool HdArnoldRenderDelegate::HasPendingChanges(HdRenderIndex* renderIndex, const
         // We need to ensure that the previous dependencies were properly cleared
         const auto &newTargetsWithBits = dependencyChange.targets;
         const auto &source = dependencyChange.source;
-        auto prevTargets = _sourceToTargetsMap[source];
+        // Look up via find() rather than operator[] so we don't silently
+        // insert an empty PathSet entry for sources we've never seen
+        // (TrackDependencies(source, {}) routinely hits this path via
+        // ClearDependencies).
+        PathSet prevTargets;
+        {
+            const auto prevIt = _sourceToTargetsMap.find(source);
+            if (prevIt != _sourceToTargetsMap.end())
+                prevTargets = prevIt->second;
+        }
         PathSet newTargets;
         for (const auto &pathAndBits : newTargetsWithBits) {
             newTargets.insert(pathAndBits.first);
-            _dependencyToDirtyBitsMap.insert({{pathAndBits.first, source}, pathAndBits.second});
+            // Overwrite any prior bits for this (target, source) pair so updated
+            // dependencies actually take effect (insert() is a no-op on existing keys).
+            _dependencyToDirtyBitsMap[{pathAndBits.first, source}] = pathAndBits.second;
         }
-        // Set the new targets for this source
-        _sourceToTargetsMap[source] = newTargets;
+        // Set the new targets for this source. If the new list is empty, drop
+        // the entry entirely rather than leaving an empty PathSet behind.
+        if (newTargets.empty()) {
+            _sourceToTargetsMap.erase(source);
+        } else {
+            _sourceToTargetsMap[source] = newTargets;
+        }
 
         // Now check, for all targets that were set previously to this source,
         // if they're still present in the new list. If they're not, then we need
-        // to remove the source from the target map
+        // to remove the source from the target map. Use find() so a target that
+        // was already removed via the removal queue doesn't get a default-
+        // constructed entry resurrected here.
         for (const auto &prevTarget : prevTargets) {
             if (newTargets.find(prevTarget) == newTargets.end()) {
-                _targetToSourcesMap[prevTarget].erase(source);
+                const auto targetIt = _targetToSourcesMap.find(prevTarget);
+                if (targetIt != _targetToSourcesMap.end()) {
+                    targetIt->second.erase(source);
+                    if (targetIt->second.empty())
+                        _targetToSourcesMap.erase(targetIt);
+                }
                 _dependencyToDirtyBitsMap.erase({prevTarget, source});
             }
         }
-        
+
         for (const auto& target : newTargets) {
             // for each target, we want to add all the source to its map
             _targetToSourcesMap[target].insert(source);
         }
     }
-    
+
+    // Instanced lights are Sprims, and Hydra does not propagate a Point Instancer's dirtiness to
+    // them the way it does for instanced Rprims: when an instancer's prototypes are only lights,
+    // nothing carries the dirty notification to the light Sprim, so after the first frame the
+    // instanced lights stay frozen while the instancer animates (issue #2641). The light registers
+    // a dependency on its instancer (see HdArnoldGenericLight::Sync); here we look for instancers
+    // that prims depend on and that are still dirty in the change tracker - because no Rprim caused
+    // Hydra to sync and clean them - and propagate that dirtiness to the dependent prims so they
+    // re-sync and rebuild their Arnold instancer. The light's re-sync calls the instancer's Sync,
+    // which clears the instancer's dirty bits and prevents this from looping every frame.
+    for (const auto& targetAndSources : _targetToSourcesMap) {
+        const SdfPath& target = targetAndSources.first;
+        if (renderIndex->GetInstancer(target) == nullptr) {
+            continue;
+        }
+        if (changeTracker.GetInstancerDirtyBits(target) != HdChangeTracker::Clean) {
+            DirtyDependency(target);
+        }
+    }
+
     // Finally, we're processing all the dependencies that were marked as dirty.
     // For each of them, we need to update all the sources pointing at it
     while (_dependencyDirtyQueue.try_pop(id)) {
         auto it = _targetToSourcesMap.find(id);
         if (it != _targetToSourcesMap.end()) {
             changes = true;
-            // mark each source as being dirty
+            // mark each source as being dirty. Use find() to avoid inserting
+            // a zero-bits default entry when the (target, source) pair is missing.
             for (const auto &source: it->second) {
-                auto bits = _dependencyToDirtyBitsMap[{id, source}];
-                markPrimDirty(source, bits);
+                const auto bitsIt = _dependencyToDirtyBitsMap.find({id, source});
+                if (bitsIt != _dependencyToDirtyBitsMap.end())
+                    markPrimDirty(source, bitsIt->second);
             }
         }
     }
 
-    // If we have connections in our stack, it means that some nodes were re-exported, 
+    // If we have connections in our stack, it means that some nodes were re-exported,
     // and therefore that the render was already interrupted
     ProcessConnections();
+    // Now the queued links are applied, it's safe for an imager to read those nodes again. This
+    // can't live in UpdateRender(), which our callers skip for the whole frame when we return true.
+    _renderParam->ResumeImagers();
     return changes;
 }
 
-bool HdArnoldRenderDelegate::IsPauseSupported() const { return true; }
+bool HdArnoldRenderDelegate::IsPauseSupported() const
+{
+#if ARNOLD_VERSION_NUM >= 70504
+    return true;
+#else
+    return false;
+#endif
+}
+
+#if PXR_VERSION >= 2203
+bool HdArnoldRenderDelegate::IsPaused() const { return _renderParam->IsPaused(); }
+#endif
+
+bool HdArnoldRenderDelegate::IsStopSupported() const { return true; }
+
+#if PXR_VERSION >= 2203
+bool HdArnoldRenderDelegate::Stop(bool blocking)
+#else
+bool HdArnoldRenderDelegate::Stop()
+#endif
+{
+    // A hard stop: fully interrupt the render, and keep it stopped until Restart(),
+    // rather than parking it at the resumable pause gate used by Pause() below.
+    _renderParam->Stop();
+    return true;
+}
 
 bool HdArnoldRenderDelegate::Pause()
 {
@@ -1679,6 +2544,26 @@ bool HdArnoldRenderDelegate::Resume()
     _renderParam->Resume();
     return true;
 }
+
+bool HdArnoldRenderDelegate::Restart()
+{    
+    _renderParam->Restart();
+    return true;
+}
+
+#if PXR_VERSION >= 2203
+bool HdArnoldRenderDelegate::IsStopped() const
+{
+    // A render parked at the AiRenderPause() gate keeps reporting AI_RENDER_STATUS_RENDERING, so the Arnold status
+    // alone would miss it. That is intentional here -- paused is not stopped, and IsPaused() reports that instead --
+    // but a Stop() has to be reported even before the next UpdateRender() tick observes the interrupted status.
+    if (_renderParam->IsStopped()) {
+        return true;
+    }
+    int status = AiRenderGetStatus(GetRenderSession());
+    return (status != AI_RENDER_STATUS_RENDERING && status != AI_RENDER_STATUS_RESTARTING);
+}
+#endif
 
 const HdArnoldRenderDelegate::NativeRprimParamList* HdArnoldRenderDelegate::GetNativeRprimParamList(
     const AtString& arnoldNodeType) const
@@ -1713,47 +2598,144 @@ void HdArnoldRenderDelegate::ClearDependencies(const SdfPath& source)
     }
 }
 
-void HdArnoldRenderDelegate::TrackRenderTag(AtNode* node, const TfToken& tag)
+// ---------------------------------------------------------------------------
+// Geometry deduplication registry (meshes and curves).
+// ---------------------------------------------------------------------------
+
+AtNode* HdArnoldRenderDelegate::AcquireCanonicalGeometry(uint64_t hash, AtNode* candidate)
 {
-    AiNodeSetDisabled(node, std::find(_renderTags.begin(), _renderTags.end(), tag) == _renderTags.end());
-    _renderTagTrackQueue.push({node, tag});
+    std::lock_guard<std::mutex> guard(_canonicalGeometryMutex);
+    const auto it = _canonicalGeometry.find(hash);
+    if (it != _canonicalGeometry.end()) {
+        ++it->second.duplicates;
+        return it->second.node;
+    }
+    if (candidate != nullptr)
+        _canonicalGeometry.emplace(hash, CanonicalGeometry{candidate});
+    return nullptr;
 }
 
-void HdArnoldRenderDelegate::UntrackRenderTag(AtNode* node) { _renderTagUntrackQueue.push(node); }
-
-void HdArnoldRenderDelegate::SetRenderTags(const TfTokenVector& renderTags)
+void HdArnoldRenderDelegate::ReleaseCanonicalGeometry(uint64_t hash)
 {
-    RenderTagTrackQueueElem renderTagRegister;
-    while (_renderTagTrackQueue.try_pop(renderTagRegister)) {
-        _renderTagMap[renderTagRegister.first] = renderTagRegister.second;
-    }
-    AtNode* node;
-    while (_renderTagUntrackQueue.try_pop(node)) {
-        _renderTagMap.erase(node);
-    }
-    if (renderTags != _renderTags) {
-        _renderTags = renderTags;
-        for (auto& elem : _renderTagMap) {
-            const auto disabled = std::find(_renderTags.begin(), _renderTags.end(), elem.second) == _renderTags.end();
-            AiNodeSetDisabled(elem.first, disabled);
+    AtNode* toDestroy = nullptr;
+    {
+        std::lock_guard<std::mutex> guard(_canonicalGeometryMutex);
+        const auto it = _canonicalGeometry.find(hash);
+        if (!TF_VERIFY(it != _canonicalGeometry.end() && it->second.duplicates > 0))
+            return;
+        if (--it->second.duplicates == 0 && it->second.adopted) {
+            toDestroy = it->second.node;
+            _canonicalGeometry.erase(it);
         }
-        _renderParam->Interrupt();
     }
+    DestroyArnoldNode(toDestroy);
+}
+
+bool HdArnoldRenderDelegate::LeaveCanonicalGeometry(uint64_t hash, AtNode* node, const SdfPath& id)
+{
+    {
+        std::lock_guard<std::mutex> guard(_canonicalGeometryMutex);
+        const auto it = _canonicalGeometry.find(hash);
+        if (!TF_VERIFY(it != _canonicalGeometry.end() && !it->second.adopted && it->second.node == node))
+            return false;
+        if (it->second.duplicates == 0) {
+            _canonicalGeometry.erase(it);
+            return false;
+        }
+        it->second.adopted = true;
+    }
+    // Once the nodes belong to Arnold (see EnableNodesDestruction) they must not be touched.
+    if (_enableNodesDestruction) {
+        // Give the node's name back to the rprim, which creates its new node under it, and stop
+        // rendering it on its own. Its instances are unaffected, they set their own visibility.
+        // The rename is not possible under a procedural parent before it collected the node
+        // (e.g. between the sync passes of HydraArnoldReader::ReadStage): Arnold then renames the
+        // rprim's new node to an empty string instead, as it did before the rename was guarded.
+        RenameToUniqueName(node, id.GetString(), "shared_geometry");
+        AiNodeSetByte(node, str::visibility, 0);
+    }
+    return true;
+}
+
+void HdArnoldRenderDelegate::TrackRenderTag(AtNode* node, const TfToken& tag)
+{
+    if (node == nullptr)
+        return;
+
+    AiNodeSetDisabled(node, !IsVisibleRenderTag(tag));
+    // If a specific render tag (i.e. node default nor geometry) is set on this 
+    // primitive, we create a user data to track it later on
+    if (tag != str::t__default && tag != str::t_geometry) {
+        if (!AiNodeLookUpUserParameter(node, str::usd_purpose)) 
+            AiNodeDeclare(node, str::usd_purpose, str::constantString);
+        AiNodeSetStr(node, str::usd_purpose, AtString(tag.GetText()));
+    }
+}
+
+void HdArnoldRenderDelegate::SetDrivers(HdDriverVector const& drivers)
+{
+    // Skip in batch renders, and when we run under a procedural parent: in that
+    // case we don't own the render loop and shouldn't grab the host's Hgi driver.
+    if (_isBatch || _procParent != nullptr)
+        return;
+
+#ifdef ACCELERATED_VIEWPORT_GL_TEXTURES
+    for (HdDriver* driver : drivers) {
+        if (driver != nullptr && driver->name == HgiTokens->renderDriver &&
+            driver->driver.IsHolding<Hgi*>()) {
+            _hgi = driver->driver.UncheckedGet<Hgi*>();
+            break;
+        }
+    }
+#elif defined(SUPPORT_ACCELERATED_VIEWPORT)
+    // The CPU buffers don't need the Hgi, only to know there is an interactive host. Compared by name so this
+    // doesn't link hgi.
+    static const TfToken renderDriver("renderDriver");
+    _hasRenderDriver = std::any_of(drivers.begin(), drivers.end(), [](const HdDriver* driver) {
+        return driver != nullptr && driver->name == renderDriver;
+    });
+#else
+    TF_UNUSED(drivers);
+#endif
+}
+
+bool HdArnoldRenderDelegate::SetRenderTags(const TfTokenVector& renderTags)
+{
+    // In this function we store the provided render tags, and we want to return
+    // whether they have changed since the previous iteration
+    if (renderTags == _renderTags)
+        return false;
+
+    // If the amount of elements has not changed, we also want to check if we're receiving
+    // the render tags in a different order. Comparing as sorted vectors handles both
+    // ordering and duplicates correctly — the previous "every new tag is in old" check
+    // missed cases like new=[a, a] vs old=[a, b] (different sets, but every 'a' is
+    // found in old, so it reported no change).
+    bool renderTagsChanged = renderTags.size() != _renderTags.size();
+    if (!renderTagsChanged) {
+        TfTokenVector a = renderTags;
+        TfTokenVector b = _renderTags;
+        std::sort(a.begin(), a.end());
+        std::sort(b.begin(), b.end());
+        renderTagsChanged = (a != b);
+    }
+    _renderTags = renderTags;
+    return renderTagsChanged;
 }
 
 AtNode* HdArnoldRenderDelegate::GetBackground(HdRenderIndex* renderIndex)
 {
-    const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _background);
-    if (nodeGraph)    
-        return nodeGraph->GetTerminal(str::t_background);
+    const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _background, this);
+    if (nodeGraph)
+        return nodeGraph->GetCachedTerminal(str::t_background);
     return nullptr;
 }
 
 AtNode* HdArnoldRenderDelegate::GetAtmosphere(HdRenderIndex* renderIndex)
 {
-    const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _atmosphere);
+    const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _atmosphere, this);
     if (nodeGraph)
-        return nodeGraph->GetTerminal(str::t_atmosphere);
+        return nodeGraph->GetCachedTerminal(str::t_atmosphere);
     return nullptr;
 }
 
@@ -1761,9 +2743,9 @@ std::vector<AtNode*> HdArnoldRenderDelegate::GetAovShaders(HdRenderIndex* render
 {
     std::vector<AtNode *> nodes;
     for (const auto &materialPath: _aov_shaders) {
-        const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, materialPath);
+        HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, materialPath, this);
         if (nodeGraph) {
-            const auto &terminals = nodeGraph->GetTerminals(_tokens->aovShadersArray);
+            const auto &terminals = nodeGraph->GetCachedTerminals(_tokens->aovShadersArray);
             std::copy(terminals.begin(), terminals.end(), std::back_inserter(nodes));
         }
     }
@@ -1772,9 +2754,13 @@ std::vector<AtNode*> HdArnoldRenderDelegate::GetAovShaders(HdRenderIndex* render
 
 AtNode* HdArnoldRenderDelegate::GetImager(HdRenderIndex* renderIndex)
 {
-    const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _imager);
-    if (nodeGraph)
-        return nodeGraph->GetTerminal(str::t_input);
+    const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _imager, this);
+    if (nodeGraph) {
+        // Indicate to this node graph that it is an imager graph, so that 
+        // it doesn't interrupt / restart the render when a node changes
+        const_cast<HdArnoldNodeGraph*>(nodeGraph)->SetImagerGraph(true);
+        return nodeGraph->GetCachedTerminal(str::t_input);
+    }
     return nullptr;
 }
 
@@ -1788,20 +2774,80 @@ AtNode* HdArnoldRenderDelegate::GetSubdivDicingCamera(HdRenderIndex* renderIndex
 
 AtNode* HdArnoldRenderDelegate::GetShaderOverride(HdRenderIndex* renderIndex)
 {
-    const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _shader_override);
-    if (nodeGraph)    
-        return nodeGraph->GetTerminal(str::t_shader_override);
+    const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _shader_override, this);
+    if (nodeGraph)
+        return nodeGraph->GetCachedTerminal(str::t_shader_override);
+    return nullptr;
+}
+
+AtNode* HdArnoldRenderDelegate::GetOperator(HdRenderIndex* renderIndex)
+{
+    const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _operator, this);
+    if (nodeGraph)
+        return nodeGraph->GetCachedTerminal(str::t__operator);
     return nullptr;
 }
 
 void HdArnoldRenderDelegate::RegisterCryptomatteDriver(const AtString& driver)
 {
     _cryptomatteDrivers.insert(driver);
+    SetHasCryptomatte(true);
 
 }
 void HdArnoldRenderDelegate::ClearCryptomatteDrivers()
 {
    _cryptomatteDrivers.clear();
+   // Otherwise HasCryptomatte() keeps reporting true after every driver is
+   // gone, and code paths gated on it (e.g. the per-instancer crypto offset
+   // declaration) stay enabled with no driver to consume the data.
+   _hasCryptomatte = false;
+}
+void HdArnoldRenderDelegate::SetInstancerCryptoOffset(AtNode *node, size_t numInstances)
+{   
+    // For cryptomatte to give consistent results with instances in hydra2, we need to use the 
+    // user data "crypto_object" and "crypto_object_offset" that will be used by cryptomatte 
+    // instead of the node names (prototype names aren't consistent in hydra2). 
+    if (AiNodeLookUpUserParameter(node, str::instance_crypto_object_offset)) {
+        AtArray *array = AiNodeGetArray(node, str::instance_crypto_object_offset);
+        // if the crypto offsets were already set with the same amount of instances,
+        // we don't need to do it again
+        if (array && AiArrayGetNumElements(array) == numInstances)
+            return;        
+    }
+    else
+        AiNodeDeclare(node, str::instance_crypto_object_offset, "constant array INT");        
+        
+    std::vector<int> crypto_object_offsets(numInstances);
+    for (size_t i = 0; i < numInstances; ++i)
+        crypto_object_offsets[i] = i;
+    // .data() is defined for empty vectors; &crypto_object_offsets[0] is UB when numInstances is 0
+    // (which the caller in SetHasCryptomatte can hit for instancers with no instance_matrix yet).
+    AiNodeSetArray(node, str::instance_crypto_object_offset, AiArrayConvert(numInstances, 1, AI_TYPE_INT, crypto_object_offsets.data()));
+}
+
+void HdArnoldRenderDelegate::SetHasCryptomatte(bool b)
+{    
+    if (b == _hasCryptomatte)
+        return;
+    _hasCryptomatte = b;
+    if (_hasCryptomatte) {
+        // We set this flag for the first time, let's iterate through all the 
+        // instancers in the scene in order to set their user data for crypto_object_offset.
+        // This is needed to ensure instancers have a consistent name for cryptomatte.
+        AtNodeIterator* nodeIter = AiUniverseGetNodeIterator(_universe, AI_NODE_SHAPE);
+        while (!AiNodeIteratorFinished(nodeIter))
+        {
+            AtNode *node = AiNodeIteratorGetNext(nodeIter);
+            if (!AiNodeIs(node, str::instancer))
+                continue;
+            
+            const AtArray *instanceMatrix = AiNodeGetArray(node, str::instance_matrix);
+            size_t numInstances = instanceMatrix ? AiArrayGetNumElements(instanceMatrix) : 0;
+            SetInstancerCryptoOffset(node, numInstances);
+        }        
+        AiNodeIteratorDestroy(nodeIter);
+    }
+
 }
 
 #if PXR_VERSION >= 2108
@@ -1815,12 +2861,17 @@ HdCommandDescriptors HdArnoldRenderDelegate::GetCommandDescriptors() const
 bool HdArnoldRenderDelegate::InvokeCommand(const TfToken& command, const HdCommandArgs& args)
 {
     if (command == TfToken("flush_texture")) {
-        // Pause render
-        _renderParam->Pause();
+        // Stop render. Use Interrupt() directly rather than Pause(), which now
+        // issues a resumable AiRenderPause() on newer Arnold versions -- this
+        // needs a hard stop so the cache flush below is safe.
+        _renderParam->Interrupt(false, false);
         // Flush texture
         AiUniverseCacheFlush(_universe, AI_CACHE_TEXTURE);
         // Restart the render
-        _renderParam->Resume();
+        _renderParam->Restart();
+        // Hydra interprets the return value as "command handled" — returning
+        // false here made every successful flush look like an unhandled command.
+        return true;
     }
     return false;
 }

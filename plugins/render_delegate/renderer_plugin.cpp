@@ -92,12 +92,31 @@ HdRenderDelegate* HdArnoldRendererPlugin::CreateRenderDelegate(const HdRenderSet
         }
     }
 
+    // kick hydra specific settings
+    if (const VtValue *value = TfMapLookupPtr(settingsMap, TfToken("arnold:is_batch"))) {
+        isBatch = value->UncheckedGet<bool>();
+    }
+    if (const VtValue *value = TfMapLookupPtr(settingsMap, TfToken("arnold:context"))) {
+        context = value->UncheckedGet<TfToken>();
+    }
+    AtUniverse *universe = nullptr;
+    if (const VtValue *value = TfMapLookupPtr(settingsMap, TfToken("arnold:universe"))) {
+        universe = static_cast<AtUniverse*>(value->UncheckedGet<void *>());
+    }
+    if (const VtValue *value = TfMapLookupPtr(settingsMap, TfToken("arnold:session_type"))) {
+        sessionType = value->UncheckedGet<AtSessionMode>();
+    }
+    AtNode* procParent = nullptr;
+    if (const VtValue *value = TfMapLookupPtr(settingsMap, TfToken("arnold:procedural_parent"))) {
+        procParent = static_cast<AtNode*>(value->UncheckedGet<void *>());
+    }
+
     if (isBatch && TfGetenv("ARNOLD_FORCE_ABORT_ON_LICENSE_FAIL", "0") != "0" && !AiLicenseIsAvailable()) {
         AiMsgError("Arborting: ARNOLD_FORCE_ABORT_ON_LICENSE_FAIL is set and Arnold license not found");
         return nullptr;
     }
 
-    auto* delegate = new HdArnoldRenderDelegate(isBatch, context, nullptr, sessionType);
+    HdRenderDelegate* delegate = new HdArnoldRenderDelegate(isBatch, context, universe, sessionType, procParent);
 
     for (const auto& setting : settingsMap) {
         delegate->SetRenderSetting(setting.first, setting.second);
@@ -107,9 +126,21 @@ HdRenderDelegate* HdArnoldRendererPlugin::CreateRenderDelegate(const HdRenderSet
 
 void HdArnoldRendererPlugin::DeleteRenderDelegate(HdRenderDelegate* renderDelegate) { delete renderDelegate; }
 
+// The bool/no-argument IsSupported overloads were removed from HdRendererPlugin in USD 26.08
+// (HD_API_VERSION 103), in favor of the HdRendererCreateArgsSchema overload defined below.
+#if PXR_VERSION < 2608
 #ifdef USD_HAS_RENDERER_PLUGIN_GPU_ENABLE_PARAM
 bool HdArnoldRendererPlugin::IsSupported(bool /*gpuEnabled*/) const { return true; }
 #else
 bool HdArnoldRendererPlugin::IsSupported() const { return true; }
 #endif
+#endif // PXR_VERSION < 2608
+#if PXR_VERSION >= 2511
+bool HdArnoldRendererPlugin::IsSupported(
+    HdRendererCreateArgs const &rendererCreateArgs, std::string *reasonWhyNot) const
+{
+    return true;
+};
+#endif
+
 PXR_NAMESPACE_CLOSE_SCOPE

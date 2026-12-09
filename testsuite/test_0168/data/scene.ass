@@ -15,16 +15,15 @@ options
  yres 120
  pixel_aspect_ratio 1.33333325
  texture_per_file_stats on
- texture_searchpath "C:/maya/scenes/sourceimages"
  texture_automip off
  camera "/persp/perspShape"
  frame 1
- procedural_searchpath "C:/maya/scenes/"
  GI_diffuse_depth 1
  GI_specular_depth 1
  GI_transmission_depth 8
  declare render_layer constant STRING
  render_layer "defaultRenderLayer"
+ abort_on_license_fail off
 }
 
 gaussian_filter

@@ -22,7 +22,8 @@ source_files = [
     'basis_curves.cpp',
     'camera.cpp',
     'config.cpp',
-    'debug_codes.cpp',
+    'coord_sys.cpp',
+    'gaussian_splat.cpp',
     'instancer.cpp',
     'light.cpp',
     'mesh.cpp',
@@ -37,15 +38,16 @@ source_files = [
     'render_delegate.cpp',
     'render_param.cpp',
     'render_pass.cpp',
+    'render_settings.cpp',
     'shape.cpp',
+    'shared_arrays.cpp',
     'utils.cpp',
     'volume.cpp',
-    os.path.join('nodes', 'driver_aov.cpp'),
     os.path.join('nodes', 'driver_main.cpp'),
     os.path.join('nodes', 'nodes.cpp'),
 ]
 
-if not system.IS_WINDOWS:
+if not system.is_windows:
     local_env.Append(CXXFLAGS = Split('-fPIC'))
 
 if local_env['USD_HAS_UPDATED_COMPOSITOR']:
@@ -54,9 +56,29 @@ if local_env['USD_HAS_UPDATED_COMPOSITOR']:
 if local_env['USD_HAS_FULLSCREEN_SHADER']:
     local_env.Append(CPPDEFINES=['USD_HAS_FULLSCREEN_SHADER'])
 
+if local_env['ENABLE_SHARED_ARRAYS']:
+    local_env.Append(CPPDEFINES = ['ENABLE_SHARED_ARRAYS'])
+
+if local_env['BUILD_SCENE_INDEX_PLUGIN']:
+    local_env.Append(CPPDEFINES = ['ENABLE_SCENE_INDEX'])
+
+# Whether Hydra 2 is the default traversal mode. Only HdArnoldIsSceneIndexEnabled() in
+# utils.cpp reads this, so it is enough to define it for this library.
+local_env.Append(CPPDEFINES = [('ARNOLD_ENABLE_HYDRA2', '1' if local_env['ENABLE_HYDRA2'] else '0')])
+
+if local_env['USD_HAS_HGI_GL']:
+    # Appended to the shared 'env' (not local_env) so this define is visible to
+    # any SConscript compiling against render_buffer.h after this one runs,
+    # matching the PUBLIC visibility of USD_HAS_HGI_GL in the CMake build.
+    env.Append(CPPDEFINES = ['USD_HAS_HGI_GL'])
+    local_env.Append(CPPDEFINES = ['USD_HAS_HGI_GL'])
+
 local_env.Append(CPPDEFINES=['HDARNOLD_EXPORTS'])
 local_env.Append(CPPPATH = [os.path.join(env['BUILD_ROOT_DIR'], 'libs', 'render_delegate')])
 local_env.Append(LIBS = ['ai'])
+
+if not system.is_windows:
+    local_env.Append(CCFLAGS = Split('-Wno-deprecated -Wno-deprecated-declarations -Wno-deprecated-builtins'))
 
 RENDERDELEGATE = local_env.StaticLibrary('render_delegate', source_files)
 

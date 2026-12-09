@@ -73,6 +73,7 @@ UsdArnoldWriterRegistry::UsdArnoldWriterRegistry(bool writeBuiltin)
         RegisterWriter("driver_deepexr", new UsdArnoldWriteDriver());
         RegisterWriter("driver_jpeg", new UsdArnoldWriteDriver());
         RegisterWriter("driver_png", new UsdArnoldWriteDriver());
+        RegisterWriter("driver_no_op", new UsdArnoldWriteDriver());
     }
 
     // Now let's iterate over all the arnold classes known at this point
@@ -127,6 +128,12 @@ UsdArnoldWriterRegistry::UsdArnoldWriterRegistry(bool writeBuiltin)
             AiNodeEntryGetDerivedType(nodeEntry) == AI_NODE_SHAPE_PROCEDURAL && entryName != "procedural" &&
             entryName != "alembic" && entryName != "usd") {
             // For custom procedurals, we want a dedicated schema "ArnoldProceduralCustom"
+            RegisterWriter(entryName, new UsdArnoldWriteProceduralCustom(entryName));
+        } else if (
+            AiNodeEntryGetType(nodeEntry) == AI_NODE_SHAPE &&
+            AiNodeEntryGetDerivedType(nodeEntry) == AI_NODE_SHAPE_IMPLICIT && entryName != "volume_implicit" &&
+            entryName != "implicit") {
+            // For custom implicit nodes, we use "ArnoldProceduralCustom"
             RegisterWriter(entryName, new UsdArnoldWriteProceduralCustom(entryName));
         } else {
             // Generic writer for arnold nodes.

@@ -1,3 +1,13 @@
+# Installs the .pdb of a target next to it, in the MSVC builds where ENABLE_SYMBOLS adds
+# debug info. install(TARGETS) does not install it
+function(install_symbols TARGET_NAME DESTINATION)
+    if (ENABLE_SYMBOLS AND MSVC)
+        install(FILES "$<TARGET_PDB_FILE:${TARGET_NAME}>"
+            DESTINATION "${DESTINATION}"
+            CONFIGURATIONS Release MinSizeRel)
+    endif ()
+endfunction()
+
 # Add the includes shared by all the modules
 # TARGET_NAME - Name of the target.
 # DEPENDENCIES - List of individual dependencies
@@ -101,17 +111,22 @@ function(generate_plug_info_for_testsuite)
     )
 endfunction()
 
-# Depending on the configuration we will have to install the ndr pluginfo with a different content and
+# Depending on the configuration we will have to install the node_registry pluginfo with a different content and
 # at a different location, so we use this function to do so
 function(install_ndr_arnold_pluginfo LIB_PATH NDR_PLUGINFO CONFIG_ROOT)
     # LIB_PATH is used in the plugInfo.json.in, do not rename
     set(LIB_EXTENSION ${CMAKE_SHARED_LIBRARY_SUFFIX})
+    if (${USD_VERSION} VERSION_GREATER_EQUAL "0.25.05")
+		set(REGISTRY_BASE "Sdr")
+	else()
+		set(REGISTRY_BASE "Ndr")
+    endif ()
     configure_file(
-        "${NDR_PLUGINFO_SRC}"
+        "${NDRARNOLD_PLUGINFO_SRC}"
         "${NDR_PLUGINFO}"
     )
     install(FILES "${NDR_PLUGINFO}"
-        DESTINATION "${CONFIG_ROOT}/ndrArnold/resources")
+        DESTINATION "${CONFIG_ROOT}/nodeRegistryArnold/resources")
 endfunction()
 
 set(ARNOLD_USDIMAGING_CLASSES Alembic Box Cone Curves Disk Ginstance Implicit Nurbs Plane Points Polymesh Procedural Sphere Usd Volume VolumeImplicit)
@@ -128,4 +143,36 @@ function(install_usdimaging_arnold_pluginfo LIB_PATH PLUGINFO CONFIG_ROOT)
     )
     install(FILES "${PLUGINFO}"
         DESTINATION "${CONFIG_ROOT}/usdImagingArnold/resources")
+endfunction()
+
+function(install_sceneindex_arnold_pluginfo LIB_PATH PLUGINFO CONFIG_ROOT)
+    # LIB_PATH is used in the plugInfo.json.in, do not rename
+    set(LIB_EXTENSION ${CMAKE_SHARED_LIBRARY_SUFFIX})
+    if (MTOA_BUILD)
+        set(MTOA_ENTRY ",\n                    \"HdArnoldMtoaSceneIndexPlugin\" : {\n                        \"bases\": [\"HdSceneIndexPlugin\"],\n                        \"loadWithRenderer\": \"Arnold\",\n                        \"priority\": 0,\n                        \"displayName\": \"Arnold: MtoA compatibility\"\n                    }")
+    else()
+        set(MTOA_ENTRY "")
+    endif()
+    if (HOUDINI_BUILD)
+        set(HOUDINI_ENTRY ",\n                    \"HdArnoldFixHairDeformVelocitySceneIndexPlugin\" : {\n                        \"bases\": [\"HdSceneIndexPlugin\"],\n                        \"loadWithRenderer\": \"Arnold\",\n                        \"priority\": 0,\n                        \"displayName\": \"Arnold: fix HD_HairDeform velocity\"\n                    }")
+    else()
+        set(HOUDINI_ENTRY "")
+    endif()
+    configure_file(
+        "${SCENEINDEXARNOLD_PLUGINFO_SRC}"
+        "${PLUGINFO}"
+    )
+    install(FILES "${PLUGINFO}"
+        DESTINATION "${CONFIG_ROOT}/sceneIndexArnold/resources")
+endfunction()
+
+function(install_hdarnold_arnold_pluginfo LIB_PATH PLUGINFO CONFIG_ROOT)
+    # LIB_PATH is used in the plugInfo.json.in, do not rename
+    set(LIB_EXTENSION ${CMAKE_SHARED_LIBRARY_SUFFIX})
+    configure_file(
+        "${HDARNOLD_PLUGINFO_SRC}"
+        "${PLUGINFO}"
+    )
+    install(FILES "${PLUGINFO}"
+        DESTINATION "${CONFIG_ROOT}/hdArnold/resources")
 endfunction()

@@ -33,6 +33,9 @@
 #include <pxr/usd/usdGeom/sphere.h>
 #include <pxr/usd/usdVol/openVDBAsset.h>
 #include <pxr/usd/usdVol/volume.h>
+#if PXR_VERSION >= 2603
+#include <pxr/usd/usdVol/particleField3DGaussianSplat.h>
+#endif
 
 #include <pxr/base/gf/matrix4f.h>
 #include <pxr/base/gf/rotation.h>
@@ -51,8 +54,10 @@
 #include <constant_strings.h>
 #include <shape_utils.h>
 #include <parameters_utils.h>
-
+#include "read_light.h"
 #include "utils.h"
+
+#include <unordered_map>
 
 //-*************************************************************************
 
@@ -64,6 +69,7 @@ TF_DEFINE_PRIVATE_TOKENS(
     (LightAPI)
     (normals)
     ((PrimvarsArnoldLightShaders, "primvars:arnold:light:shaders"))
+    ((PrimvarsArnoldNodeEntry, "primvars:arnold:node_entry"))
 );
 
 namespace {
@@ -138,7 +144,7 @@ static inline bool _ReadPointsAndVelocities(const UsdGeomPointBased &geom, AtNod
             }
         }
         // Make sure we have the right number of points before assigning them to arnold
-        if (points.size() == numKeys * numPoints) {
+        if (points.size() == size_t(numKeys * numPoints)) {
             AiNodeSetArray(node, AtString(attrName), AiArrayConvert(numPoints, numKeys, AI_TYPE_VECTOR, points.data()));
         }
         // We need to set the motion start and motion end
@@ -159,6 +165,13 @@ static inline bool _ReadPointsAndVelocities(const UsdGeomPointBased &geom, AtNod
 
 static inline void _ReadSidedness(UsdGeomGprim &geom, AtNode *node, float frame) 
 {
+#if ARNOLD_VERSION_NUM >= 70500
+    // For arnold 7.5.0 and up, the option's attribute usd_override_double_sided
+    // tells us if we should consider doubleSided or ignore it (#2099)
+    if (AiNodeGetBool(AiUniverseGetOptions(AiNodeGetUniverse(node)), str::usd_override_double_sided))
+        return;
+#endif
+
     VtValue value;
     if (geom.GetDoubleSidedAttr().Get(&value, frame) && VtValueGetBool(value))
         AiNodeSetByte(node, str::sidedness, AI_RAY_ALL);
@@ -183,6 +196,41 @@ static inline void _ReadMeshLight(const UsdPrim &prim, UsdArnoldReaderContext &c
         // Read the arnold parameters for this light
         ReadArnoldParameters(prim, context, meshLightNode, time, "primvars:arnold:light");
         ReadLightShaders(prim, prim.GetAttribute(_tokens->PrimvarsArnoldLightShaders), meshLightNode, context);
+    } else {
+#if PXR_VERSION >= 2302 
+        if (prim.HasAPI(TfToken("MeshLightAPI"))) {
+            std::string lightName = AiNodeGetName(node);
+            lightName += "/light";
+            AtNode *meshLightNode = context.CreateArnoldNode("mesh_light", lightName.c_str());
+            AiNodeSetPtr(meshLightNode, str::mesh, (void*)node);
+            ReadLightCommon(prim, meshLightNode, time);
+            ReadLightNormalize(prim, meshLightNode, time);
+            ReadLightShapingParams(prim, meshLightNode, time, false);
+            ReadMatrix(prim, meshLightNode, time, context);
+            // Apply arnold:light:* primvars (same as the primvars:arnold:light path)
+            ReadArnoldParameters(prim, context, meshLightNode, time, "primvars:arnold:light");
+            ReadLightShaders(prim, prim.GetAttribute(_tokens->PrimvarsArnoldLightShaders), meshLightNode, context);
+            // Apply bare arnold:attr_name primvars if attr_name exists in the mesh_light node entry
+            {
+                const AtNodeEntry *nentry = AiNodeGetNodeEntry(meshLightNode);
+                const static std::string s_lightPrefix = "arnold:light:";
+                const static std::string s_arnoldPrefix = "arnold:";
+                for (const UsdGeomPrimvar &primvar : context.GetPrimvars()) {
+                    const std::string primvarName = primvar.GetPrimvarName().GetString();
+                    if (primvarName.length() > s_arnoldPrefix.length() &&
+                        TfStringStartsWith(primvarName, s_arnoldPrefix) &&
+                        !TfStringStartsWith(primvarName, s_lightPrefix) &&
+                        primvarName != "arnold:matrix") {
+                        const std::string paramName = primvarName.substr(s_arnoldPrefix.length());
+                        const AtParamEntry *paramEntry = AiNodeEntryLookUpParameter(nentry, AtString(paramName.c_str()));
+                        if (paramEntry) {
+                            ReadAttribute(primvar.GetAttr(), meshLightNode, paramName, time, context, AiParamGetType(paramEntry));
+                        }
+                    }
+                }
+            }
+        }
+#endif
     }
 }
 
@@ -203,10 +251,10 @@ static inline void _ReadGenericShape(const UsdPrim &prim, UsdArnoldReaderContext
     // If requested, we can read the material bindings
     if (readMaterial) {
         int derivedType = AiNodeEntryGetDerivedType(AiNodeGetNodeEntry(node));
-        // For volumes & procedurals, we do not assign a default shader 
+        // For volumes, we do not assign a default shader 
         // as it could cause problems in Arnold
         ReadMaterialBinding(prim, node, context, 
-            derivedType != AI_NODE_SHAPE_PROCEDURAL && derivedType != AI_NODE_SHAPE_VOLUME);
+            derivedType != AI_NODE_SHAPE_PROCEDURAL);
     }
     
     if (AiNodeIs(node, str::polymesh)) {
@@ -220,7 +268,6 @@ static inline void _ReadGenericShape(const UsdPrim &prim, UsdArnoldReaderContext
     ReadPrimvars(prim, node, time, context, primvarsRemapper);
     // Read the parameters that are explicitely namespaced for arnold
     ReadArnoldParameters(prim, context, node, time, arnoldNamespace);
-
     // If this primitive is hidden, we must set the arnold visibility to 0
     if (!primVisibility) {
         AiNodeSetByte(node, str::visibility, 0);
@@ -263,13 +310,18 @@ bool MeshOrientation::OrientFaceIndexAttribute(T& attr)
 class MeshPrimvarsRemapper : public PrimvarsRemapper
 {
 public:
-    MeshPrimvarsRemapper(MeshOrientation &orientation) : _orientation(orientation) {}
+    MeshPrimvarsRemapper(MeshOrientation &orientation) : _orientation(orientation), _holeFilter(nullptr) {}
+    MeshPrimvarsRemapper(MeshOrientation &orientation, const MeshHoleFilter *holeFilter)
+        : _orientation(orientation), _holeFilter(holeFilter) {}
     virtual ~MeshPrimvarsRemapper() {}
     bool ReadPrimvar(const TfToken& primvar) override;  
+    bool RemapValues(const UsdGeomPrimvar &primvar, const TfToken &interpolation, 
+        VtValue &value) override;
     bool RemapIndexes(const UsdGeomPrimvar &primvar, const TfToken &interpolation, 
         std::vector<unsigned int> &indexes) override;
 private:
     MeshOrientation &_orientation;
+    const MeshHoleFilter *_holeFilter;
 };
 bool MeshPrimvarsRemapper::ReadPrimvar(const TfToken& primvar)
 {
@@ -279,11 +331,31 @@ bool MeshPrimvarsRemapper::ReadPrimvar(const TfToken& primvar)
     return true;
 }
 
+bool MeshPrimvarsRemapper::RemapValues(const UsdGeomPrimvar &primvar, const TfToken &interpolation,
+        VtValue &value) 
+{
+    if (_holeFilter == nullptr || _holeFilter->Empty())
+        return false;
+
+    if (interpolation == UsdGeomTokens->uniform) {
+        return _holeFilter->FilterUniformValue(value);
+    }
+    // Face-varying values are NOT filtered here — the index filtering in
+    // RemapIndexes already skips hole-face entries, and the indices still
+    // reference positions in the original (unfiltered) values array.
+    return false;
+}
+
 bool MeshPrimvarsRemapper::RemapIndexes(const UsdGeomPrimvar &primvar, const TfToken &interpolation, 
         std::vector<unsigned int> &indexes) 
 {
     if (interpolation != UsdGeomTokens->faceVarying)
         return false;
+
+    // Filter hole faces from face-varying indices
+    if (_holeFilter != nullptr && !_holeFilter->Empty()) {
+        _holeFilter->FilterFaceVaryingArray(indexes);
+    }
 
     if (!_orientation.OrientFaceIndexAttribute(indexes)) {
         const UsdAttribute &attr = primvar.GetAttr();
@@ -329,35 +401,70 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
             }
         }
     }
-    
-    ReadAttribute(mesh.GetFaceVertexCountsAttr(), node, "nsides", staticTime,
-        context, AI_TYPE_ARRAY, AI_TYPE_BYTE);
 
-    if (!meshOrientation.reverse) {
-        // Basic right-handed orientation, no need to do anything special here
-        ReadAttribute(mesh.GetFaceVertexIndicesAttr(), node, "vidxs", staticTime,
-            context, AI_TYPE_ARRAY, AI_TYPE_UINT);
+    // Read subdivision scheme early — needed to determine hole handling
+    TfToken subdiv;
+    mesh.GetSubdivisionSchemeAttr().Get(&subdiv, time.frame);
+
+    // Read holeIndices for non-subdivided meshes.
+    // USD holeIndices marks faces as invisible (not rendered).
+    // We handle this by removing hole faces from nsides/vidxs entirely.
+    MeshHoleFilter holeFilter;
+    VtIntArray originalNsides; // original nsides; only populated if there are holes
+    if (subdiv == UsdGeomTokens->none) {
+        VtIntArray holeIndices;
+        mesh.GetHoleIndicesAttr().Get(&holeIndices, frame);
+        if (!holeIndices.empty()) {
+            mesh.GetFaceVertexCountsAttr().Get(&originalNsides, frame);
+            holeFilter.Build(holeIndices, originalNsides);
+        }
+    }
+
+    if (!holeFilter.Empty()) {
+        // Filter nsides: exclude hole faces
+        VtIntArray filteredNsides = originalNsides;
+        holeFilter.FilterUniformArray(filteredNsides);
+        // Match the non-hole path which uses AI_TYPE_BYTE for nsides.
+        std::vector<uint8_t> nsides_byte(filteredNsides.begin(), filteredNsides.end());
+        AiNodeSetArray(node, str::nsides, AiArrayConvert(nsides_byte.size(), 1, AI_TYPE_BYTE, nsides_byte.data()));
+
+        // Filter vidxs: exclude vertex indices belonging to hole faces
+        VtIntArray allVidxs;
+        mesh.GetFaceVertexIndicesAttr().Get(&allVidxs, frame);
+        holeFilter.FilterFaceVaryingArray(allVidxs);
+
+        // Handle left-handed orientation
+        if (meshOrientation.reverse) {
+            meshOrientation.nsidesArray = filteredNsides;
+            meshOrientation.OrientFaceIndexAttribute(allVidxs);
+        }
+
+        std::vector<unsigned int> vidxs_uint(allVidxs.begin(), allVidxs.end());
+        AiNodeSetArray(node, str::vidxs, AiArrayConvert(vidxs_uint.size(), 1, AI_TYPE_UINT, vidxs_uint.data()));
     } else {
-        // We can't call ReadArray here because the orientation requires to
-        // reverse face attributes. So we're duplicating the function here.
-        VtIntArray array;
-        mesh.GetFaceVertexIndicesAttr().Get(&array, frame);
-        size_t size = array.size();
-        if (size > 0) {
-            meshOrientation.OrientFaceIndexAttribute(array);
+        // No holes: use standard attribute reading
+        ReadAttribute(mesh.GetFaceVertexCountsAttr(), node, "nsides", staticTime,
+            context, AI_TYPE_ARRAY, AI_TYPE_BYTE);
 
-            // Need to convert the data from int to unsigned int
-            std::vector<unsigned int> arnold_vec(array.begin(), array.end());
-            AiNodeSetArray(node, str::vidxs, AiArrayConvert(size, 1, AI_TYPE_UINT, arnold_vec.data()));
-        } else
-            AiNodeResetParameter(node, str::vidxs);
+        if (!meshOrientation.reverse) {
+            ReadAttribute(mesh.GetFaceVertexIndicesAttr(), node, "vidxs", staticTime,
+                context, AI_TYPE_ARRAY, AI_TYPE_UINT);
+        } else {
+            VtIntArray array;
+            mesh.GetFaceVertexIndicesAttr().Get(&array, frame);
+            size_t size = array.size();
+            if (size > 0) {
+                meshOrientation.OrientFaceIndexAttribute(array);
+                std::vector<unsigned int> arnold_vec(array.begin(), array.end());
+                AiNodeSetArray(node, str::vidxs, AiArrayConvert(size, 1, AI_TYPE_UINT, arnold_vec.data()));
+            } else
+                AiNodeResetParameter(node, str::vidxs);
+        }
     }
 
     bool hasVelocities = _ReadPointsAndVelocities(mesh, node, str::vlist, context);
 
     // Read USD builtin normals
-    TfToken subdiv;
-    mesh.GetSubdivisionSchemeAttr().Get(&subdiv, time.frame);
     const bool wantNormals = subdiv == UsdGeomTokens->none;
     UsdAttribute normalsAttr = GetNormalsAttribute(mesh);
     if (normalsAttr.HasAuthoredValue() && wantNormals) {
@@ -371,8 +478,8 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
 
         std::vector<GfVec3f> normalsArray;
         std::vector<unsigned int> nidxs; // Flattened array that we are going to pass to arnold
-        normalsArray.reserve(vListKeys*AiArrayGetNumElements(vlistArray));
-        unsigned int normalsElemCount = -1;
+        normalsArray.reserve(vListKeys * (vlistArray ? AiArrayGetNumElements(vlistArray) : 0));
+        unsigned int normalsElemCount = 0;
 
         UsdGeomPrimvar normalsPrimvar(normalsAttr);
         TfToken normalsInterp = GetNormalsInterpolation(mesh);
@@ -440,6 +547,10 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
                     // Fill it with 0, 1, ..., 99.
                     std::iota(std::begin(nidxs), std::end(nidxs), 0);
                 }
+                // Filter out face-varying entries belonging to hole faces
+                if (!holeFilter.Empty()) {
+                    holeFilter.FilterFaceVaryingArray(nidxs);
+                }
                 // If the mesh is left handed we need to reorder the indices
                 if (meshOrientation.reverse) {
                     meshOrientation.OrientFaceIndexAttribute(nidxs);
@@ -461,6 +572,22 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
         VtIntArray faceVtxArray;
         mesh.GetFaceVertexCountsAttr().Get(&faceVtxArray, frame);
         ReadSubsetsMaterialBinding(prim, node, context, subsets, faceVtxArray.size());
+
+        // If holes were removed, the shidxs array has entries for all original faces.
+        // We need to filter it to match the reduced face count.
+        if (!holeFilter.Empty()) {
+            AtArray* shidxsArray = AiNodeGetArray(node, str::shidxs);
+            if (shidxsArray) {
+                const uint32_t numElements = AiArrayGetNumElements(shidxsArray);
+                std::vector<uint8_t> shidxs(numElements);
+                for (uint32_t i = 0; i < numElements; ++i)
+                    shidxs[i] = AiArrayGetByte(shidxsArray, i);
+                if (holeFilter.FilterUniformArray(shidxs)) {
+                    AiNodeSetArray(node, str::shidxs,
+                        AiArrayConvert(shidxs.size(), 1, AI_TYPE_BYTE, shidxs.data()));
+                }
+            }
+        }
     } 
 
     UsdAttribute cornerWeightsAttr = mesh.GetCornerSharpnessesAttr();
@@ -480,7 +607,7 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
         ArnoldUsdReadCreases(node, cornerIndices, cornerWeights, creaseIndices, creaseLengths, creaseWeights);
     }
 
-     MeshPrimvarsRemapper primvarsRemapper(meshOrientation);
+     MeshPrimvarsRemapper primvarsRemapper(meshOrientation, &holeFilter);
     _ReadGenericShape(prim, context, node, time, "primvars:arnold", &primvarsRemapper, subsets.empty());
 
     // Check if subdiv_iterations were set in ReadArnoldParameters,
@@ -670,6 +797,79 @@ AtNode* UsdArnoldReadPoints::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
     AtArray *pointsArray = AiNodeGetArray(node, AtString("points"));
     unsigned int pointsSize = (pointsArray) ? AiArrayGetNumElements(pointsArray) : 0;
 
+    // --- Houdini Gaussian Splat detection -----------------------------------
+    // Houdini exports gaussian splats as a UsdGeomPoints prim with a
+    // primvars:GS_Alpha attribute (linear opacity). The other GS attributes
+    // are: primvars:displayColor (gs_sh DC, already normalized),
+    // primvars:scale (gs_scale, linear), primvars:orient (rotation, GfQuatf).
+    UsdGeomPrimvarsAPI primvarsAPI(prim);
+    if (primvarsAPI.HasPrimvar(TfToken("GS_Alpha"))) {
+        AiNodeSetStr(node, str::mode, str::gaussian);
+
+        // gs_sh from primvars:displayColor (values already = raw_f_dc * C0 + 0.5)
+        UsdGeomPrimvar displayColorPv = primvarsAPI.GetPrimvar(TfToken("displayColor"));
+        if (displayColorPv) {
+            VtArray<GfVec3f> displayColor;
+            if (displayColorPv.Get(&displayColor, frame) && !displayColor.empty())
+                AiNodeSetArray(node, str::gs_sh,
+                    AiArrayConvert(displayColor.size(), 1, AI_TYPE_RGB, displayColor.cdata()));
+        }
+
+        // gs_opacity from primvars:GS_Alpha (already linear [0,1])
+        UsdGeomPrimvar gsAlphaPv = primvarsAPI.GetPrimvar(TfToken("GS_Alpha"));
+        {
+            VtArray<float> opacities;
+            if (gsAlphaPv.Get(&opacities, frame) && !opacities.empty())
+                AiNodeSetArray(node, str::gs_opacity,
+                    AiArrayConvert(opacities.size(), 1, AI_TYPE_FLOAT, opacities.cdata()));
+        }
+
+        // gs_scale from primvars:scale (already linear, exp() already applied by Houdini)
+        UsdGeomPrimvar scalePv = primvarsAPI.GetPrimvar(TfToken("scale"));
+        if (scalePv) {
+            VtArray<GfVec3f> scales;
+            if (scalePv.Get(&scales, frame) && !scales.empty())
+                AiNodeSetArray(node, str::gs_scale,
+                    AiArrayConvert(scales.size(), 1, AI_TYPE_VECTOR, scales.cdata()));
+        }
+
+        // gs_rotation from primvars:orient: GfQuatf is (w, x, y, z),
+        // Arnold gs_rotation expects 4 floats per splat as [x, y, z, w]
+        UsdGeomPrimvar orientPv = primvarsAPI.GetPrimvar(TfToken("orient"));
+        if (orientPv) {
+            VtArray<GfQuatf> orientations;
+            if (orientPv.Get(&orientations, frame) && !orientations.empty()) {
+                const size_t n = orientations.size();
+                AtArray* rotArray = AiArrayAllocate(n * 4, 1, AI_TYPE_FLOAT);
+                float* out = static_cast<float*>(AiArrayMap(rotArray));
+                for (size_t i = 0; i < n; ++i) {
+                    const GfVec3f& imag = orientations[i].GetImaginary();
+                    const float    w    = orientations[i].GetReal();
+                    out[i * 4 + 0] = imag[0]; // x
+                    out[i * 4 + 1] = imag[1]; // y
+                    out[i * 4 + 2] = imag[2]; // z
+                    out[i * 4 + 3] = w;        // w
+                }
+                AiArrayUnmap(rotArray);
+                AiNodeSetArray(node, str::gs_rotation, rotArray);
+            }
+        }
+
+        // Set gaussian_splat_shader if no material will be bound
+        AtUniverse* universe = AiNodeGetUniverse(node);
+        AtNode* gsShader = AiNodeLookUpByName(universe, str::gaussian_splat_shader);
+        if (gsShader == nullptr)
+            gsShader = AiNode(universe, str::gaussian_splat_shader, str::gaussian_splat_shader);
+        AiNodeSetPtr(node, str::shader, gsShader);
+
+        // USD color space of displayColor, primvars:arnold:gs_input_color_space overrides it below
+        ArnoldUsdSetGaussianSplatColorSpace(node, ArnoldUsdComputeGaussianSplatColorSpace(prim));
+
+        _ReadGenericShape(prim, context, node, time, "primvars:arnold");
+        return node;
+    }
+    // --- end Houdini Gaussian Splat -----------------------------------------
+
     // Points radius
     // We need to divide the width by 2 in order to get the radius for arnold points
     VtArray<float> widthArray;
@@ -697,6 +897,215 @@ AtNode* UsdArnoldReadPoints::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
     
     return node;
 }
+
+#if PXR_VERSION >= 2603
+AtNode* UsdArnoldReadGaussianSplat::Read(const UsdPrim &prim, UsdArnoldReaderContext &context)
+{
+    const TimeSettings &time = context.GetTimeSettings();
+    float frame = time.frame;
+
+    AtNode *node = context.CreateArnoldNode("points", prim.GetPath().GetText());
+
+    UsdVolParticleField3DGaussianSplat gs(prim);
+
+    // Enable gaussian splat mode
+    AiNodeSetStr(node, str::mode, str::gaussian);
+
+    // --- Positions ----------------------------------------------------------
+    {
+        UsdAttribute posAttr;
+        bool isFloat = gs.UsesFloatPositions(&posAttr);
+        if (posAttr) {
+            if (isFloat) {
+                VtArray<GfVec3f> positions;
+                if (posAttr.Get(&positions, frame) && !positions.empty()) {
+                    AiNodeSetArray(node, str::points,
+                        AiArrayConvert(positions.size(), 1, AI_TYPE_VECTOR, positions.cdata()));
+                }
+            } else {
+                VtArray<GfVec3h> positionsh;
+                if (posAttr.Get(&positionsh, frame) && !positionsh.empty()) {
+                    std::vector<GfVec3f> positions(positionsh.size());
+                    for (size_t i = 0; i < positionsh.size(); ++i)
+                        positions[i] = GfVec3f(positionsh[i]);
+                    AiNodeSetArray(node, str::points,
+                        AiArrayConvert(positions.size(), 1, AI_TYPE_VECTOR, positions.data()));
+                }
+            }
+        }
+    }
+
+    // --- Scales -------------------------------------------------------------
+    {
+        UsdAttribute scaleAttr;
+        bool isFloat = gs.UsesFloatScales(&scaleAttr);
+        if (scaleAttr) {
+            if (isFloat) {
+                VtArray<GfVec3f> scales;
+                if (scaleAttr.Get(&scales, frame) && !scales.empty()) {
+                    AiNodeSetArray(node, str::gs_scale,
+                        AiArrayConvert(scales.size(), 1, AI_TYPE_VECTOR, scales.cdata()));
+                }
+            } else {
+                VtArray<GfVec3h> scalesh;
+                if (scaleAttr.Get(&scalesh, frame) && !scalesh.empty()) {
+                    std::vector<GfVec3f> scales(scalesh.size());
+                    for (size_t i = 0; i < scalesh.size(); ++i)
+                        scales[i] = GfVec3f(scalesh[i]);
+                    AiNodeSetArray(node, str::gs_scale,
+                        AiArrayConvert(scales.size(), 1, AI_TYPE_VECTOR, scales.data()));
+                }
+            }
+        }
+    }
+
+    // --- Orientations -------------------------------------------------------
+    // Arnold gs_rotation stores 4 floats per point as [x, y, z, w].
+    // USD GfQuatf stores GetReal()=w and GetImaginary()=(x,y,z).
+    {
+        UsdAttribute orientAttr;
+        bool isFloat = gs.UsesFloatOrientations(&orientAttr);
+        if (orientAttr) {
+            VtArray<GfQuatf> orientations;
+            if (!isFloat) {
+                VtArray<GfQuath> orientationsh;
+                if (orientAttr.Get(&orientationsh, frame) && !orientationsh.empty()) {
+                    orientations.resize(orientationsh.size());
+                    for (size_t i = 0; i < orientationsh.size(); ++i)
+                        orientations[i] = GfQuatf(orientationsh[i]);
+                }
+            } else {
+                orientAttr.Get(&orientations, frame);
+            }
+            if (!orientations.empty()) {
+                size_t n = orientations.size();
+                AtArray *rotArray = AiArrayAllocate(n * 4, 1, AI_TYPE_FLOAT);
+                float *out = static_cast<float *>(AiArrayMap(rotArray));
+                for (size_t i = 0; i < n; ++i) {
+                    const GfVec3f &imag = orientations[i].GetImaginary();
+                    float w = orientations[i].GetReal();
+                    out[i * 4 + 0] = imag[0]; // x
+                    out[i * 4 + 1] = imag[1]; // y
+                    out[i * 4 + 2] = imag[2]; // z
+                    out[i * 4 + 3] = w;       // w
+                }
+                AiArrayUnmap(rotArray);
+                AiNodeSetArray(node, str::gs_rotation, rotArray);
+            }
+        }
+    }
+
+    // --- Opacities ----------------------------------------------------------
+    {
+        UsdAttribute opAttr;
+        bool isFloat = gs.UsesFloatOpacities(&opAttr);
+        if (opAttr) {
+            if (isFloat) {
+                VtArray<float> opacities;
+                if (opAttr.Get(&opacities, frame) && !opacities.empty()) {
+                    AiNodeSetArray(node, str::gs_opacity,
+                        AiArrayConvert(opacities.size(), 1, AI_TYPE_FLOAT, opacities.cdata()));
+                }
+            } else {
+                VtArray<GfHalf> opacitiesh;
+                if (opAttr.Get(&opacitiesh, frame) && !opacitiesh.empty()) {
+                    std::vector<float> opacities(opacitiesh.size());
+                    for (size_t i = 0; i < opacitiesh.size(); ++i)
+                        opacities[i] = static_cast<float>(opacitiesh[i]);
+                    AiNodeSetArray(node, str::gs_opacity,
+                        AiArrayConvert(opacities.size(), 1, AI_TYPE_FLOAT, opacities.data()));
+                }
+            }
+        }
+    }
+
+    // --- Spherical harmonics coefficients -----------------------------------
+    // Arnold's gaussianEvalSh expects the DC SH coefficient (index 0 per
+    // particle) pre-stored as (raw_f_dc * C0 + 0.5), where
+    // C0 = 0.28209479177387814 (the l=0 SH basis constant).
+    // USD radiance:sphericalHarmonicsCoefficients stores raw coefficients;
+    // apply the transformation here before building the Arnold atarray.
+    bool gsShSet = false;
+    {
+        UsdAttribute shAttr;
+        bool isFloat = gs.UsesFloatRadianceCoefficients(&shAttr);
+        if (shAttr) {
+            std::vector<GfVec3f> shCoeffs;
+            if (isFloat) {
+                VtArray<GfVec3f> tmp;
+                if (shAttr.Get(&tmp, frame) && !tmp.empty())
+                    shCoeffs.assign(tmp.begin(), tmp.end());
+            } else {
+                VtArray<GfVec3h> tmph;
+                if (shAttr.Get(&tmph, frame) && !tmph.empty()) {
+                    shCoeffs.resize(tmph.size());
+                    for (size_t i = 0; i < tmph.size(); ++i)
+                        shCoeffs[i] = GfVec3f(tmph[i]);
+                }
+            }
+            if (!shCoeffs.empty()) {
+                // Determine how many SH coefficients exist per point so we
+                // can locate the DC term (index 0 per particle).
+                AtArray* ptsArray = AiNodeGetArray(node, str::points);
+                if (ptsArray) {
+                    const size_t nPts = AiArrayGetNumElements(ptsArray);
+                    if (nPts > 0 && shCoeffs.size() % nPts == 0) {
+                        const size_t nPerPt = shCoeffs.size() / nPts;
+                        if (nPerPt == 1 || nPerPt == 4 || nPerPt == 9 || nPerPt == 16) {
+                            constexpr float C0 = 0.28209479177387814f;
+                            for (size_t i = 0; i < nPts; ++i) {
+                                GfVec3f& dc = shCoeffs[i * nPerPt];
+                                dc = dc * C0 + GfVec3f(0.5f);
+                            }
+                        }
+                    }
+                }
+                AiNodeSetArray(node, str::gs_sh,
+                    AiArrayConvert(shCoeffs.size(), 1, AI_TYPE_RGB, shCoeffs.data()));
+                gsShSet = true;
+            }
+        }
+    }
+
+    // --- Spherical harmonics fallback: primvars:displayColor ----------------
+    // When Houdini's Bake GSplat SOP creates a ParticleField3DGaussianSplat prim,
+    // it stores the degree-0 splat color in primvars:displayColor instead of
+    // radiance coefficients. When no coefficients are present, use displayColor
+    // as the degree-0 DC term. The values are already the final DC color
+    // (raw_f_dc * C0 + 0.5), so they are passed through directly without normalization.
+    if (!gsShSet) {
+        UsdGeomPrimvarsAPI primvarsAPI(prim);
+        UsdGeomPrimvar displayColorPv = primvarsAPI.GetPrimvar(TfToken("displayColor"));
+        if (displayColorPv) {
+            VtArray<GfVec3f> displayColor;
+            if (displayColorPv.Get(&displayColor, frame) && !displayColor.empty())
+                AiNodeSetArray(node, str::gs_sh,
+                    AiArrayConvert(displayColor.size(), 1, AI_TYPE_RGB, displayColor.cdata()));
+        }
+    }
+
+    // Use gaussian_splat_shader as the default shader.
+    // We call _ReadGenericShape with readMaterial=false to prevent it from
+    // overwriting our shader with GetDefaultShader() when no material is bound.
+    // ReadMaterialBinding is called separately with assignDefault=false so that
+    // an explicitly bound material still takes effect via a deferred connection.
+    {
+        AtUniverse* universe = AiNodeGetUniverse(node);
+        AtNode* gsShader = AiNodeLookUpByName(universe, str::gaussian_splat_shader);
+        if (gsShader == nullptr)
+            gsShader = AiNode(universe, str::gaussian_splat_shader, str::gaussian_splat_shader);
+        AiNodeSetPtr(node, str::shader, gsShader);
+    }
+
+    // USD color space of the splat colors, primvars:arnold:gs_input_color_space overrides it below
+    ArnoldUsdSetGaussianSplatColorSpace(node, ArnoldUsdComputeGaussianSplatColorSpace(prim));
+
+    _ReadGenericShape(prim, context, node, time, "primvars:arnold", nullptr, false);
+    ReadMaterialBinding(prim, node, context, false);
+
+    return node;
+}
+#endif
 
 /**
  *   Convert the basic USD shapes (cube, sphere, cylinder, cone,...)
@@ -1469,6 +1878,9 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
         // since we don't control the order in which nodes are read.
         UsdPrim protoPrim = reader->GetStage()->GetPrimAtPath(protoPath);
 
+        if (!protoPrim)
+            continue;
+        
         // If some of the prototypes are lights we'll need to set a user data
         // instance_intensity, as we do for meshes visibility. 
         // There are currently different ways of having light primitives in USD.
@@ -1492,7 +1904,6 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
                 protoLightIntensities.assign(protoPaths.size(), 1.f);
 
             // Get the intensity value from the light primitive
-            float lightIntensity = 1.f;
             UsdAttribute intensityAttr = protoPrim.GetAttribute(str::t_inputs_intensity);
             VtValue intensityValue;
             if (intensityAttr && intensityAttr.Get(&intensityValue, frame)) {
@@ -1608,10 +2019,10 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
         if (i == 0 || (hasVelocities == false && positionsAttr.ValueMightBeTimeVarying())) 
             positionsAttr.Get(&positions, hasVelocities ? frame : times[i]);
         if (i == 0 || orientationsAttr.ValueMightBeTimeVarying())
-            orientationsAttr.Get(&orientations, times[i]);
+            orientationsAttr.Get(&orientations, hasVelocities ? frame : times[i]);
         if (i == 0 || scalesAttr.ValueMightBeTimeVarying())
-            scalesAttr.Get(&scales, times[i]);
-        
+            scalesAttr.Get(&scales, hasVelocities ? frame : times[i]);
+
         if (positions.empty())
             continue;
         // We're calling this PointInstancer API for each time key,
@@ -1732,12 +2143,37 @@ AtNode* UsdArnoldReadVolume::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
     if (reader == nullptr)
         return nullptr;
 
-    AtNode *node = context.CreateArnoldNode("volume", prim.GetPath().GetText());
     UsdVolVolume volume(prim);
     const TimeSettings &time = context.GetTimeSettings();
     UsdVolVolume::FieldMap fields = volume.GetFieldPaths();
     std::string filename;
     std::vector<std::string> grids;
+    std::vector<std::string> pointsGrids;
+
+#if ARNOLD_VERSION_NUM >= 70504
+    // Since Arnold 7.5.4.0, AiVolumeFileGetChannelTypes lets us know if a given vdb grid stores
+    // OpenVDB points rather than a regular volume/SDF grid. Arnold volume nodes can't render
+    // points grids, so those are routed to a dedicated points node instead (#2740). The query
+    // reopens and reparses the whole file, so its result is cached per filename.
+    std::unordered_map<std::string, std::unordered_map<std::string, int>> channelTypesCache;
+    auto getChannelType = [&channelTypesCache](const std::string &file, const std::string &grid) -> int {
+        auto cacheIt = channelTypesCache.find(file);
+        if (cacheIt == channelTypesCache.end()) {
+            std::unordered_map<std::string, int> types;
+            AtArray *channels = AiVolumeFileGetChannels(file.c_str());
+            AtArray *channelTypes = AiVolumeFileGetChannelTypes(file.c_str());
+            if (channels != nullptr && channelTypes != nullptr) {
+                const unsigned numChannels = AiArrayGetNumElements(channels);
+                for (unsigned i = 0; i < numChannels; ++i) {
+                    types[AiArrayGetStr(channels, i).c_str()] = AiArrayGetInt(channelTypes, i);
+                }
+            }
+            cacheIt = channelTypesCache.emplace(file, std::move(types)).first;
+        }
+        auto typeIt = cacheIt->second.find(grid);
+        return typeIt == cacheIt->second.end() ? AI_VOLUME_CHANNEL_TYPE_UNKNOWN : typeIt->second;
+    };
+#endif
 
     // Loop over all the fields in this volume node.
     // Note that arnold doesn't support grids from multiple vdb files, as opposed to USD volumes.
@@ -1758,26 +2194,65 @@ AtNode* UsdArnoldReadVolume::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
             if (filename.empty())
                 filename = fieldFilename;
             else if (fieldFilename != filename) {
-                AiMsgWarning("[usd] %s: arnold volume nodes only support a single .vdb file. ", AiNodeGetName(node));
+                AiMsgWarning("[usd] %s: arnold volume nodes only support a single .vdb file. ", prim.GetPath().GetText());
             }
             TfToken vdbGrid;
             if (vdbAsset.GetFieldNameAttr().Get(&vdbGrid, time.frame)) {
-                grids.push_back(vdbGrid);
+                std::string gridName = vdbGrid.GetString();
+#if ARNOLD_VERSION_NUM >= 70504
+                if (getChannelType(fieldFilename, gridName) == AI_VOLUME_CHANNEL_TYPE_POINTS) {
+                    pointsGrids.push_back(gridName);
+                    continue;
+                }
+#endif
+                int fieldIndex = 0;
+                if (vdbAsset.GetFieldIndexAttr().Get(&fieldIndex, time.frame)) {
+                    gridName += std::string("[") + std::to_string(fieldIndex) + std::string("]");
+                }
+                grids.push_back(gridName);
             }
         }
     }
 
-    // Now set the first vdb filename that was found
-    AiNodeSetStr(node, str::filename, AtString(filename.c_str()));
+    AtNode *node = nullptr;
+    // Only skip creating the arnold volume node when every field turned out to be a points grid.
+    // If nothing was found at all, we still create an (empty) volume node, matching prior behavior.
+    if (!grids.empty() || pointsGrids.empty()) {
+        node = context.CreateArnoldNode("volume", prim.GetPath().GetText());
+        // Now set the first vdb filename that was found
+        AiNodeSetStr(node, str::filename, AtString(filename.c_str()));
 
-    // Set all the grids that are needed
-    AtArray *gridsArray = AiArrayAllocate(grids.size(), 1, AI_TYPE_STRING);
-    for (size_t i = 0; i < grids.size(); ++i) {
-        AiArraySetStr(gridsArray, i, AtString(grids[i].c_str()));
+        // Set all the grids that are needed
+        AtArray *gridsArray = AiArrayAllocate(grids.size(), 1, AI_TYPE_STRING);
+        for (size_t i = 0; i < grids.size(); ++i) {
+            AiArraySetStr(gridsArray, i, AtString(grids[i].c_str()));
+        }
+        AiNodeSetArray(node, str::grids, gridsArray);
+
+        _ReadGenericShape(prim, context, node, time, "primvars:arnold");
     }
-    AiNodeSetArray(node, str::grids, gridsArray);
 
-    _ReadGenericShape(prim, context, node, time, "primvars:arnold");
+#if ARNOLD_VERSION_NUM >= 70504
+    // Arnold's points node can only source a single grid per node (file_grid), so each points
+    // grid found on this volume prim gets its own points node.
+    for (size_t i = 0; i < pointsGrids.size(); ++i) {
+        std::string pointsName = prim.GetPath().GetText();
+        if (node != nullptr || pointsGrids.size() > 1) {
+            pointsName += "/points_";
+            pointsName += pointsGrids[i];
+        }
+        AtNode *pointsNode = context.CreateArnoldNode("points", pointsName.c_str());
+        AiNodeSetStr(pointsNode, str::file_name, AtString(filename.c_str()));
+        AiNodeSetStr(pointsNode, str::file_grid, AtString(pointsGrids[i].c_str()));
+        // Points don't support the same feature set as volumes (e.g. no volume shading, no
+        // interior/exterior shaders), so we fall back to the generic shape reading path used
+        // by regular geometry: standard material binding, primvars and arnold parameters.
+        _ReadGenericShape(prim, context, pointsNode, time, "primvars:arnold");
+        if (node == nullptr)
+            node = pointsNode;
+    }
+#endif
+
     return node;
 }
 
@@ -1786,8 +2261,13 @@ AtNode* UsdArnoldReadProceduralCustom::Read(const UsdPrim &prim, UsdArnoldReader
     // This schema is meant for custom procedurals. Its attribute "node_entry" will
     // indicate what is the node entry name for this node.
     UsdAttribute attr = prim.GetAttribute(str::t_arnold_node_entry);
+
+    // We can also support primvars:arnold:node_entry
+    if (!attr || !attr.HasAuthoredValue())
+        attr = prim.GetAttribute(_tokens->PrimvarsArnoldNodeEntry);
+
     // for backward compatibility, check the attribute without namespace
-    if (!attr)
+    if (!attr || !attr.HasAuthoredValue())
         attr = prim.GetAttribute(str::t_node_entry);
     
     const TimeSettings &time = context.GetTimeSettings();
@@ -1800,7 +2280,11 @@ AtNode* UsdArnoldReadProceduralCustom::Read(const UsdPrim &prim, UsdArnoldReader
     std::string nodeType = VtValueGetString(value);
     AtNode *node = context.CreateArnoldNode(nodeType.c_str(), prim.GetPath().GetText());
     ReadMaterialBinding(prim, node, context, false); // don't assign the default shader
+
     _ReadGenericShape(prim, context, node, time, "arnold", nullptr, false);
+    // Attributes could also be authored as "primvars:arnold"
+    ReadArnoldParameters(prim, context, node, time, "primvars:arnold"); 
+
     return node;
 }
 
@@ -1846,10 +2330,16 @@ AtNode* UsdArnoldReadProcViewport::Read(const UsdPrim &prim, UsdArnoldReaderCont
     // create a temporary universe to create a dummy procedural
     AtUniverse *tmpUniverse = AiUniverse();
 
-    // copy the procedural search path string from the input universe
+    // copy the asset search path string from the input universe
     AiNodeSetStr(
+#if ARNOLD_VERSION_NUM <= 70403
         AiUniverseGetOptions(tmpUniverse), str::procedural_searchpath,
-        AiNodeGetStr(AiUniverseGetOptions(universe), str::procedural_searchpath));
+        AiNodeGetStr(AiUniverseGetOptions(universe), str::procedural_searchpath)
+#else
+        AiUniverseGetOptions(tmpUniverse), str::asset_searchpath,
+        AiNodeGetStr(AiUniverseGetOptions(universe), str::asset_searchpath)
+#endif
+    );
 
     // Create a procedural with the given node type
     AtNode *proc = AiNode(tmpUniverse, AtString(nodeType.c_str()), AtString("viewport_proc"));

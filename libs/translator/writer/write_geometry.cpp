@@ -16,8 +16,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 #include "write_geometry.h"
-
-#include <ai.h>
+#include "common_utils.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -29,20 +28,42 @@
 #include <pxr/usd/usdGeom/points.h>
 #include <pxr/usd/usdGeom/primvarsAPI.h>
 
+#include <iostream>
 //-*************************************************************************
 
 PXR_NAMESPACE_USING_DIRECTIVE
+static inline void _UsdArnoldGeomSetupNewborn(UsdArnoldWriter &writer, UsdPrim &prim)
+{
+    UsdAttribute attr = prim.CreateAttribute(
+            TfToken("primvars:arnold:visibility"), SdfValueTypeNames->UChar, false);
+    
+    const std::vector<float> &nearestFrames = writer.GetNearestFrames();
+    for (auto nearestFrame : nearestFrames)
+        attr.Set((unsigned char)0, UsdTimeCode(nearestFrame));
+
+    attr.Set(AI_RAY_ALL, writer.GetTime());
+}
+
+static inline bool _UsdArnoldGeomIsNewborn(UsdArnoldWriter &writer, const SdfPath &objPath)
+{
+    return writer.GetAppendFile() && !writer.GetAuthoredFrames().empty() && !writer.GetUsdStage()->GetPrimAtPath(objPath);
+}
 
 void UsdArnoldWriteMesh::Write(const AtNode *node, UsdArnoldWriter &writer)
 {
     std::string nodeName = GetArnoldNodeName(node, writer); // what is the USD name for this primitive
     UsdStageRefPtr stage = writer.GetUsdStage();    // Get the USD stage defined in the writer
-    SdfPath objPath(nodeName);    
+    SdfPath objPath(nodeName); 
+    bool newborn = _UsdArnoldGeomIsNewborn(writer, objPath); 
     writer.CreateHierarchy(objPath);
+
     UsdGeomMesh mesh = UsdGeomMesh::Define(stage, objPath);
     UsdPrim prim = mesh.GetPrim();
 
     _WriteMatrix(mesh, node, writer);
+    if (newborn) 
+        _UsdArnoldGeomSetupNewborn(writer, prim);
+    
     WriteAttribute(node, "vlist", prim, mesh.GetPointsAttr(), writer);
 
     writer.SetAttribute(mesh.GetOrientationAttr(), UsdGeomTokens->rightHanded);    
@@ -70,7 +91,7 @@ void UsdArnoldWriteMesh::Write(const AtNode *node, UsdArnoldWriter &writer)
         if (nelems > 0) {
             vtArrNsides.resize(nelems);
             for (unsigned int i = 0; i < nelems; ++i)
-                vtArrNsides[i] = (unsigned char)AiArrayGetUInt(nsides, i);
+                vtArrNsides[i] = (int)AiArrayGetUInt(nsides, i);
         }
     }
     if (vtArrNsides.empty()) {
@@ -94,25 +115,25 @@ void UsdArnoldWriteMesh::Write(const AtNode *node, UsdArnoldWriter &writer)
         UsdGeomPrimvar uvPrimVar = primvarAPI.CreatePrimvar(uvToken, SdfValueTypeNames->Float2Array, UsdGeomTokens->faceVarying, uvlistNumElems);
 
         VtArray<GfVec2f> uvValues(uvlistNumElems);
-        AtVector2 *uvArrayValues = static_cast<AtVector2 *>(AiArrayMap(uvlist));
+        const AtVector2 *uvArrayValues = static_cast<const AtVector2 *>(AiArrayMapConst(uvlist));
         for (unsigned int i = 0; i < uvlistNumElems; ++i) {
             uvValues[i] = GfVec2f(uvArrayValues[i].x, uvArrayValues[i].y);
         }
         writer.SetPrimVar(uvPrimVar, uvValues);
-        AiArrayUnmap(uvlist);
+        AiArrayUnmapConst(uvlist);
 
         // check if the indices are present
         AtArray *uvidxsArray = AiNodeGetArray(node, AtString("uvidxs"));
         unsigned int uvidxsSize = (uvidxsArray) ? AiArrayGetNumElements(uvidxsArray) : 0;
         if (uvidxsSize > 0) {
-            uint32_t *uvidxs = static_cast<uint32_t *>(AiArrayMap(uvidxsArray));
+            const uint32_t *uvidxs = static_cast<const uint32_t *>(AiArrayMapConst(uvidxsArray));
 
             VtIntArray vtIndices(uvidxsSize);
             for (unsigned int i = 0; i < uvidxsSize; ++i) {
                 vtIndices[i] = uvidxs[i];
             }
             writer.SetPrimVarIndices(uvPrimVar, vtIndices);
-            AiArrayUnmap(uvidxsArray);
+            AiArrayUnmapConst(uvidxsArray);
         }
     }
     AtArray *nlist = AiNodeGetArray(node, AtString("nlist"));
@@ -125,7 +146,7 @@ void UsdArnoldWriteMesh::Write(const AtNode *node, UsdArnoldWriter &writer)
 
         VtArray<GfVec3f> normalsValues(nlistNumElems);
         unsigned int nlistNumKeys = AiArrayGetNumKeys(nlist);
-        AtVector *nlistArrayValues = static_cast<AtVector *>(AiArrayMap(nlist));
+        const AtVector *nlistArrayValues = static_cast<const AtVector *>(AiArrayMapConst(nlist));
 
         if (nlistNumKeys > 1 && _motionStart < _motionEnd) {
             float timeDelta = (_motionEnd - _motionStart) / (int)(nlistNumKeys - 1);
@@ -142,30 +163,38 @@ void UsdArnoldWriteMesh::Write(const AtNode *node, UsdArnoldWriter &writer)
             writer.SetPrimVar(normalsPrimVar, normalsValues);
         }
         
-        AiArrayUnmap(nlist);
+        AiArrayUnmapConst(nlist);
 
         // check if the indices are present
         AtArray *nidxsArray = AiNodeGetArray(node, AtString("nidxs"));
         unsigned int nidxsSize = (nidxsArray) ? AiArrayGetNumElements(nidxsArray) : 0;
         if (nidxsSize > 0) {
-            uint32_t *nidxs = static_cast<uint32_t *>(AiArrayMap(nidxsArray));
+            const uint32_t *nidxs = static_cast<const uint32_t *>(AiArrayMapConst(nidxsArray));
             VtIntArray vtIndices(nidxsSize);
             for (unsigned int i = 0; i < nidxsSize; ++i) {
                 vtIndices[i] = nidxs[i];
             }
             writer.SetPrimVarIndices(normalsPrimVar, vtIndices);
-            AiArrayUnmap(nidxsArray);
+            AiArrayUnmapConst(nidxsArray);
         }
     }
     AtString subdivType = AiNodeGetStr(node, AtString("subdiv_type"));
     static AtString catclarkStr("catclark");
     static AtString linearStr("linear");
-    if (subdivType == catclarkStr)
-        writer.SetAttribute(mesh.GetSubdivisionSchemeAttr(), UsdGeomTokens->catmullClark);
-    else if (subdivType == linearStr)
-        writer.SetAttribute(mesh.GetSubdivisionSchemeAttr(), UsdGeomTokens->bilinear);
-    else
-        writer.SetAttribute(mesh.GetSubdivisionSchemeAttr(), UsdGeomTokens->none);
+    // subdivisionScheme is a uniform attribute in USD and must not have time samples, so it is
+    // written directly at default time rather than through the time-varying SetAttribute logic.
+    // The default-time pass always authors it, so that subdiv_type wins over any value the host
+    // already wrote on this prim (e.g. MayaUSD's defaultMeshScheme). Per-frame passes only author
+    // it if nothing was written yet, so a frame range export keeps a single value.
+    UsdAttribute subdivSchemeAttr = mesh.GetSubdivisionSchemeAttr();
+    if (writer.GetTime().IsDefault() || !subdivSchemeAttr.HasAuthoredValue()) {
+        TfToken subdivScheme = UsdGeomTokens->none;
+        if (subdivType == catclarkStr)
+            subdivScheme = UsdGeomTokens->catmullClark;
+        else if (subdivType == linearStr)
+            subdivScheme = UsdGeomTokens->bilinear;
+        subdivSchemeAttr.Set(subdivScheme);
+    }
 
     // always write subdiv iterations even if it's set to default
     UsdAttribute attr = prim.CreateAttribute(
@@ -199,11 +228,16 @@ void UsdArnoldWriteCurves::Write(const AtNode *node, UsdArnoldWriter &writer)
     std::string nodeName = GetArnoldNodeName(node, writer); // what is the USD name for this primitive
     UsdStageRefPtr stage = writer.GetUsdStage();    // Get the USD stage defined in the writer
     SdfPath objPath(nodeName);    
+    bool newborn = _UsdArnoldGeomIsNewborn(writer, objPath); 
+    
     writer.CreateHierarchy(objPath);
     UsdGeomBasisCurves curves = UsdGeomBasisCurves::Define(stage, objPath);
     UsdPrim prim = curves.GetPrim();
 
     _WriteMatrix(curves, node, writer);
+    if (newborn) 
+        _UsdArnoldGeomSetupNewborn(writer, prim);
+    
 
     TfToken curveType = UsdGeomTokens->cubic;
     switch (AiNodeGetInt(node, AtString("basis"))) {
@@ -228,6 +262,9 @@ void UsdArnoldWriteCurves::Write(const AtNode *node, UsdArnoldWriter &writer)
             break;
     }
     writer.SetAttribute(curves.GetTypeAttr(), curveType);
+    // Track whether the curves are cubic so we can pick the right widths
+    // interpolation below — see the radius/widths block.
+    const bool curvesAreCubic = (curveType == UsdGeomTokens->cubic);
 
     WriteAttribute(node, "points", prim, curves.GetPointsAttr(), writer);
 
@@ -237,12 +274,12 @@ void UsdArnoldWriteCurves::Write(const AtNode *node, UsdArnoldWriter &writer)
     unsigned int numPointsCount = (numPointsArray) ? AiArrayGetNumElements(numPointsArray) : 0;
     if (numPointsCount > 0) {
         VtArray<int> vertexCountArray(numPointsCount);
-        unsigned int *in = static_cast<unsigned int *>(AiArrayMap(numPointsArray));
+        const unsigned int *in = static_cast<const unsigned int *>(AiArrayMapConst(numPointsArray));
         for (unsigned int i = 0; i < numPointsCount; ++i) {
             vertexCountArray[i] = (int)in[i];
         }
         writer.SetAttribute(curves.GetCurveVertexCountsAttr(), vertexCountArray);
-        AiArrayUnmap(numPointsArray);
+        AiArrayUnmapConst(numPointsArray);
     }
     _exportedAttrs.insert("num_points");
 
@@ -251,17 +288,27 @@ void UsdArnoldWriteCurves::Write(const AtNode *node, UsdArnoldWriter &writer)
     unsigned int radiusCount = (radiusArray) ? AiArrayGetNumElements(radiusArray) : 0;
     if (radiusCount > 0) {
         VtArray<float> widthArray(radiusCount);
-        float *in = static_cast<float *>(AiArrayMap(radiusArray));
+        const float *in = static_cast<const float *>(AiArrayMapConst(radiusArray));
         for (unsigned int i = 0; i < radiusCount; ++i) {
             widthArray[i] = in[i] * 2.f;
         }
         writer.SetAttribute(curves.GetWidthsAttr(), widthArray);
-        AiArrayUnmap(radiusArray);
+        AiArrayUnmapConst(radiusArray);
 
-        if (radiusCount == 1)
+        if (radiusCount == 1) {
             curves.SetWidthsInterpolation(UsdGeomTokens->constant);
-        else
+        } else if (curvesAreCubic) {
+            // Arnold's radius array is one value per CV (per control point).
+            // For cubic basis curves UsdGeomBasisCurves expects "vertex"
+            // interpolation when there is one value per CV — "varying" has a
+            // *different* element count for cubic curves (one per segment +
+            // 1 / per-wrap, not per CV), so the previous unconditional
+            // "varying" silently produced a size-mismatched primvar. Linear
+            // curves keep "varying" since varying == vertex for them.
+            curves.SetWidthsInterpolation(UsdGeomTokens->vertex);
+        } else {
             curves.SetWidthsInterpolation(UsdGeomTokens->varying);
+        }
     }
     _exportedAttrs.insert("radius");
 
@@ -277,12 +324,16 @@ void UsdArnoldWritePoints::Write(const AtNode *node, UsdArnoldWriter &writer)
 {
     std::string nodeName = GetArnoldNodeName(node, writer); // what is the USD name for this primitive
     UsdStageRefPtr stage = writer.GetUsdStage();    // Get the USD stage defined in the writer
-    SdfPath objPath(nodeName);    
+    SdfPath objPath(nodeName);
+    bool newborn = _UsdArnoldGeomIsNewborn(writer, objPath); 
     writer.CreateHierarchy(objPath);
     UsdGeomPoints points = UsdGeomPoints::Define(stage, objPath);
     UsdPrim prim = points.GetPrim();
 
     _WriteMatrix(points, node, writer);
+    if (newborn) 
+        _UsdArnoldGeomSetupNewborn(writer, prim);
+    
 
     WriteAttribute(node, "points", prim, points.GetPointsAttr(), writer);
 
@@ -291,12 +342,12 @@ void UsdArnoldWritePoints::Write(const AtNode *node, UsdArnoldWriter &writer)
     unsigned int radiusCount = (radiusArray) ? AiArrayGetNumElements(radiusArray) : 0;
     if (radiusCount > 0) {
         VtArray<float> widthArray(radiusCount);
-        float *in = static_cast<float *>(AiArrayMap(radiusArray));
+        const float *in = static_cast<const float *>(AiArrayMapConst(radiusArray));
         for (unsigned int i = 0; i < radiusCount; ++i) {
             widthArray[i] = in[i] * 2.f;
         }
         writer.SetAttribute(points.GetWidthsAttr(), widthArray);
-        AiArrayUnmap(radiusArray);
+        AiArrayUnmapConst(radiusArray);
     }
     _exportedAttrs.insert("radius");
 
@@ -313,6 +364,7 @@ void UsdArnoldWriteProceduralCustom::Write(const AtNode *node, UsdArnoldWriter &
     SdfPath objPath(nodeName);
     _exportedAttrs.insert("name");
 
+    bool newborn = _UsdArnoldGeomIsNewborn(writer, objPath);     
     // All custom procedurals are written as ArnoldProceduralCustom schema
     writer.CreateHierarchy(objPath);
     UsdPrim prim = stage->DefinePrim(objPath, TfToken("ArnoldProceduralCustom"));
@@ -323,6 +375,9 @@ void UsdArnoldWriteProceduralCustom::Write(const AtNode *node, UsdArnoldWriter &
 
     UsdGeomXformable xformable(prim);
     _WriteMatrix(xformable, node, writer);
+    if (newborn) 
+        _UsdArnoldGeomSetupNewborn(writer, prim);
+    
     _WriteMaterialBinding(node, prim, writer);
     _WriteArnoldParameters(node, writer, prim, "arnold");    
 

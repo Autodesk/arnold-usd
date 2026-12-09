@@ -37,6 +37,7 @@
 #include "api.h"
 
 #include <ai.h>
+#include <mutex>
 
 #include <pxr/pxr.h>
 
@@ -46,6 +47,8 @@
 #include "render_delegate.h"
 #include "rprim.h"
 #include "utils.h"
+#include "shared_arrays.h"
+#include <shape_utils.h>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -82,21 +85,30 @@ public:
     HdDirtyBits GetInitialDirtyBitsMask() const override;
 
 protected:
-    /// Returns true if step size is bigger than zero, false otherwise.
-    ///
-    /// @return True if polymesh is a volume boundary.
-    HDARNOLD_API
-    bool _IsVolume() const;
-
     HDARNOLD_API
     AtNode *_GetMeshLight(HdSceneDelegate* sceneDelegate, const SdfPath& id);
 
+    /// Returns true if this mesh has a mesh light.
+    bool _HasMeshLight(HdSceneDelegate* sceneDelegate, const SdfPath& id) const;
+
+    /// Updates the dependencies of this mesh : the materials assigned to it, and the
+    /// UsdLux light filters of its mesh light.
+    void _TrackDependencies(const SdfPath& id);
+
+    HdArnoldRenderDelegate::PathSetWithDirtyBits _materialDependencies; ///< Materials assigned to this mesh.
+    SdfPathVector _lightFilterPaths;  ///< Light filters (light:filters) of the mesh light.
+    VtArray<std::string> _nodeGraphLightFilters; ///< Names of the mesh light filters coming from its node graph.
+    bool _hasLightFilters = false;    ///< Whether filters were set on the mesh light.
     HdArnoldPrimvarMap _primvars;     ///< Precomputed list of primvars.
     HdArnoldSubsets _subsets;         ///< Material ids from subsets.
-    VtIntArray _vertexCounts;         ///< Vertex Counts array for reversing vertex and primvar polygon order.
+    VtValue _vertexCountsVtValue;      ///< Vertex nsides. We need to keep it alive for left handed geometries.
+    bool _isLeftHanded = false;       ///< Whether the geometry is left handed or not.
+    bool _useSubdiv = false;       ///< Whether the geometry use subdivision.
     size_t _vertexCountSum = 0;       ///< Sum of the vertex counts array.
     size_t _numberOfPositionKeys = 1; ///< Number of vertex position keys for the mesh.
+    MeshHoleFilter _holeFilter;       ///< Cached membership/offset tables for USD holeIndices filtering.
     AtNode *_geometryLight = nullptr; ///< Eventual mesh light for this polymesh
+    ArrayHandler _arrayHandler; ///< Structure managing the Vt and At arrays of the scene
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

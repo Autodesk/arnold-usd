@@ -30,12 +30,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 #include "mesh.h"
+#include "coord_sys.h"
 #include "light.h"
+#include <pxr/base/trace/trace.h>
 
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/imaging/pxOsd/tokens.h>
-
-#include <mutex>
 
 #include <constant_strings.h>
 #include <shape_utils.h>
@@ -44,6 +44,11 @@
 #include "instancer.h"
 #include "node_graph.h"
 
+#include <algorithm>
+#include <optional>
+#include <string>
+#include <unordered_map>
+
 PXR_NAMESPACE_OPEN_SCOPE
 
 // clang-format off
@@ -51,127 +56,71 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (st)
     (uv)
     (catmark)
+    ((arnoldSubdivIterations, "arnold:subdiv_iterations"))
+    ((arnoldSubdivType, "arnold:subdiv_type"))
+    ((arnoldUseLightGroup, "arnold:use_light_group"))
+    ((arnoldLightGroup, "arnold:light_group"))
+    ((arnoldUseShadowGroup, "arnold:use_shadow_group"))
+    ((arnoldShadowGroup, "arnold:shadow_group"))
+    ((arnoldIntensity, "arnold:intensity"))
+    ((arnoldLightIntensity, "arnold:light:intensity"))
 );
 // clang-format on
 
 namespace {
 
-template <typename UsdType, unsigned ArnoldType, typename StorageType>
-struct _ConvertValueToArnoldParameter {
-    template <typename F>
-    inline static void convert(
-        AtNode* node, const StorageType& data, const AtString& arnoldName, const AtString& arnoldIndexName, F&& indices,
-        const size_t* requiredValues = nullptr)
-    {
-    }
-};
-
-// In most cases we are just receiving a simple VtValue holding one key,
-// in this case we simple have to convert the data.
-template <typename UsdType, unsigned ArnoldType>
-struct _ConvertValueToArnoldParameter<UsdType, ArnoldType, VtValue> {
-    template <typename F>
-    inline static void convert(
-        AtNode* node, const VtValue& value, const AtString& arnoldName, const AtString& arnoldIndexName, F&& indices,
-        const size_t* requiredValues = nullptr)
-    {
-        if (!value.IsHolding<VtArray<UsdType>>()) {
-            return;
-        }
-        const auto& values = value.UncheckedGet<VtArray<UsdType>>();
-        if (requiredValues != nullptr && values.size() != *requiredValues) {
-            return;
-        }
-        const auto numValues = static_cast<unsigned int>(values.size());
-        // Data comes in as flattened and in these cases the memory layout of the USD data matches the memory layout
-        // of the Arnold data.
-        auto* valueList = AiArrayConvert(numValues, 1, ArnoldType, values.data());
-        AiNodeSetArray(node, arnoldName, valueList);
-        AiNodeSetArray(node, arnoldIndexName, indices(numValues));
-    }
-};
-
-// In other cases, the converted value has to match the number of the keys on the positions
-// (like with normals), so we are receiving a sample primvar, and if the keys are less than
-// the maximum number of samples, we are copying the first key.
-template <typename UsdType, unsigned ArnoldType>
-struct _ConvertValueToArnoldParameter<UsdType, ArnoldType, HdArnoldSampledPrimvarType> {
-    template <typename F>
-    inline static void convert(
-        AtNode* node, const HdArnoldSampledPrimvarType& samples, const AtString& arnoldName,
-        const AtString& arnoldIndexName, F&& indices, const size_t* requiredValues = nullptr)
-    {
-        if (samples.count == 0 || samples.values.empty() || !samples.values[0].IsHolding<VtArray<UsdType>>()) {
-            return;
+int HdArnoldSharePositionFromPrimvar(AtNode* node, const SdfPath& id, HdSceneDelegate* sceneDelegate, const AtString& paramName,
+    const HdArnoldRenderParam* param, int deformKeys = HD_ARNOLD_DEFAULT_PRIMVAR_SAMPLES,
+    const HdArnoldPrimvarMap* primvars = nullptr,  HdArnoldSampledPrimvarType *pointsSample = nullptr,  HdMesh *mesh=nullptr)
+{
+   // HdArnoldSampledPrimvarType sample;
+    if (pointsSample != nullptr) {
+        
+        // If pointsSamples has counts it means that the points are computed (skinned)
+        if (pointsSample->count == 0) {
+            SamplePrimvar(
+                sceneDelegate, id, HdTokens->points, param->GetShutterRange(), pointsSample);
         }
 
-        const VtArray<UsdType> *v0 = nullptr;
-        for (const auto& value : samples.values) {
-            if (!value.IsEmpty()) {
-                const auto& array = value.UncheckedGet<VtArray<UsdType>>();
-                // If an amount of required values is provided, we use the first buffer
-                // having the expected size 
-                if (requiredValues == nullptr || array.size() == *requiredValues) {
-                    v0 = &array;
-                    break;
-                }
+        // Check if we can/should extrapolate positions based on velocities/accelerations.
+        HdArnoldSampledType<VtVec3fArray> xf;
+        HdArnoldUnboxSample(*pointsSample, xf);
+        const auto extrapolatedCount = ExtrapolatePositions(node, paramName, xf, param, deformKeys, primvars);
+        if (extrapolatedCount != 0) {
+            // If the points were extrapolated, we used an arnold array and we don't need the pointsSamples anymore,
+            // we need to delete its content.
+            pointsSample->Resize(0);
+            return extrapolatedCount;
+        }
+
+        // Check if we have varying topology
+        if (IsVaryingTopology(xf)) {
+            // Varying topology, and no velocity. Let's choose which time sample to pick.
+            // Ideally we'd want time = 0, as this is what will correspond to the amount of 
+            // expected vertices in other static arrays (like vertex indices). But we might
+            // not always have this time in our list, so we'll use the first positive time
+            int timeIndex = GetReferenceTimeIndex(xf);
+
+            // Just export a single key since the number of vertices change along the shutter range,
+            // and we don't have any velocity / acceleration data
+            auto value = xf.values[timeIndex];
+            auto time = xf.times[timeIndex];
+            pointsSample->Resize(1);
+            pointsSample->values[0] = VtValue(value);
+            pointsSample->times[0] = time;
+        } else {
+            // Arnold needs equaly spaced samples, we want to make sure the pointsamples are correct
+            TfSmallVector<float, HD_ARNOLD_DEFAULT_PRIMVAR_SAMPLES> timeSamples;
+            GetShutterTimeSamples(param->GetShutterRange(), xf.count, timeSamples);
+            for (size_t index = 0; index < xf.count; index++) {
+                pointsSample->values[index] = xf.Resample(timeSamples[index]);
+                pointsSample->times[index] = timeSamples[index];
             }
         }
-        if (v0 == nullptr)
-            return;
-
-        const auto numKeys = static_cast<unsigned int>(samples.count);
-        const auto numValues = static_cast<unsigned int>(v0->size());
-        auto* valueList = AiArrayAllocate(static_cast<unsigned int>(v0->size()), numKeys, ArnoldType);
-        AiArraySetKey(valueList, 0, v0->data());
-        for (auto index = decltype(numKeys){1}; index < numKeys; index += 1) {
-            if (samples.values.size() > index) {
-                const auto& vti = samples.values[index];
-                if (ARCH_LIKELY(vti.IsHolding<VtArray<UsdType>>())) {
-                    const auto& vi = vti.UncheckedGet<VtArray<UsdType>>();
-                    if (vi.size() == v0->size()) {
-                        AiArraySetKey(valueList, index, vi.data());
-                        continue;
-                    }
-                }
-            }
-            AiArraySetKey(valueList, index, v0->data());
-        }
-        AiNodeSetArray(node, arnoldName, valueList);
-        AiNodeSetArray(node, arnoldIndexName, indices(numValues));
+        return pointsSample->count;
     }
-};
 
-template <typename UsdType, unsigned ArnoldType, typename StorageType>
-inline void _ConvertVertexPrimvarToBuiltin(
-    AtNode* node, const StorageType& data, const VtIntArray &indices, const AtString& arnoldName, const AtString& arnoldIndexName)
-{
-    // We are receiving per vertex data, the way to support this is in arnold to use the values and copy the vertex ids
-    // to the new ids for the given value.
-    _ConvertValueToArnoldParameter<UsdType, ArnoldType, StorageType>::convert(
-        node, data, arnoldName, arnoldIndexName,
-        [&](unsigned int) -> AtArray* { return GenerateVertexIdxs(indices, AiNodeGetArray(node, str::vidxs)); }, nullptr);
-}
-
-template <typename UsdType, unsigned ArnoldType, typename StorageType>
-inline void _ConvertFaceVaryingPrimvarToBuiltin(
-    AtNode* node, const StorageType& data,
-    const VtIntArray& indices,
-    const AtString& arnoldName, const AtString& arnoldIndexName, const VtIntArray* vertexCounts = nullptr,
-    const size_t* vertexCountSum = nullptr)
-{
-    if (!indices.empty()) {
-        _ConvertValueToArnoldParameter<UsdType, ArnoldType, StorageType>::convert(
-            node, data, arnoldName, arnoldIndexName,
-            [&](unsigned int) -> AtArray* { return GenerateVertexIdxs(indices, vertexCounts); }, vertexCountSum);
-    } else {
-        _ConvertValueToArnoldParameter<UsdType, ArnoldType, StorageType>::convert(
-            node, data, arnoldName, arnoldIndexName,
-            [&](unsigned int numValues) -> AtArray* {
-                return GenerateVertexIdxs(numValues, vertexCounts, vertexCountSum);
-            },
-            vertexCountSum);
-    }
+    return 1;
 }
 
 /** 
@@ -179,10 +128,11 @@ inline void _ConvertFaceVaryingPrimvarToBuiltin(
   Arnold will return an error. This function will handle the remapping, 
   by eventually interpolating the input values.
 **/
-template <typename T>
-void _RemapNormalKeys(size_t inputCount, size_t requiredCount, T &sample)
+
+void _RemapNormalKeys(size_t requiredCount, HdArnoldSampledPrimvarType &sample)
 {
     auto origValues = sample.values;
+    size_t inputCount = sample.count;
     sample.values.clear();
     sample.times.clear();
 
@@ -194,7 +144,7 @@ void _RemapNormalKeys(size_t inputCount, size_t requiredCount, T &sample)
         remappedInput *= inputCount;
         int floorIndex = (int) remappedInput;
         float remappedDelta = remappedInput - floorIndex;
-        if (remappedDelta < AI_EPSILON || floorIndex + 1 >= origValues.size()) {
+        if (remappedDelta < AI_EPSILON || size_t(floorIndex + 1) >= inputCount) {
             // If there's no need to interpolate, we copy the input VtValue for this key
             sample.values.push_back(origValues[std::min(floorIndex, (int)inputCount - 1)]);
         } else {
@@ -238,24 +188,54 @@ HdArnoldMesh::HdArnoldMesh(HdArnoldRenderDelegate* renderDelegate, const SdfPath
 }
 
 HdArnoldMesh::~HdArnoldMesh() {
+    _ReleaseGeometryDedup();
     if (_geometryLight) {
         _renderDelegate->UnregisterMeshLight(_geometryLight);
     }
+#if SHARED_ARRAYS_USE_GLOBAL_MAP == 0
+    // Reset the shared buffers
+    // We are assuming there is only one reference pointing on each of them. If this is not the
+    // case, the following code will not correctly deallocate the VtValue and pointers in Arnold could
+    // be pointing to deallocated memory.
+    AtNode *node = GetArnoldNode();
+    if (node && !_arrayHandler.empty()) {
+        AiNodeResetParameter(node, str::nsides);
+        AiNodeResetParameter(node, str::vidxs);
+        AiNodeResetParameter(node, str::vlist);
+        AiNodeResetParameter(node, str::nlist);
+        AiNodeResetParameter(node, str::nidxs); // nidxs might be shared with vidx so we need to reset it as well
+        AiNodeResetParameter(node, str::uvlist);
+        AiNodeResetParameter(node, str::uvidxs);// uvidxs might be shared with vidx so we need to reset it as well
+    }
+
+    // We the ArrayHolder should be empty, otherwise it means that we are potentially destroying
+    // shared VtArray buffers still used in Arnold. We check this condition in debug mode.
+    assert(_arrayHandler.empty());
+#endif
 }
 
 void HdArnoldMesh::Sync(
     HdSceneDelegate* sceneDelegate, HdRenderParam* renderParam, HdDirtyBits* dirtyBits, const TfToken& reprToken)
 {
+    AiProfileBlock("hydra_proc:HdArnoldMesh:Sync"); 
+    TRACE_FUNCTION();
     if (!GetRenderDelegate()->CanUpdateScene())
         return;
- 
+
     TF_UNUSED(reprToken);
     HdArnoldRenderParamInterrupt param(renderParam);
     const auto& id = GetId();
+    AtNode* node = GetArnoldNode();
 
-    HdArnoldSampledPrimvarType pointsSample;
-    bool dirtyPrimvars = HdArnoldGetComputedPrimvars(sceneDelegate, id, *dirtyBits, _primvars, nullptr, &pointsSample) ||
-                               (*dirtyBits & HdChangeTracker::DirtyPrimvar);
+    // If the primitive is invisible for hydra, we want to skip it here
+    if (SkipHiddenPrim(sceneDelegate, id, dirtyBits, param))
+        return;
+    HdArnoldSampledPrimvarType _pointsSample;
+    // DirtyNormals must also trigger the primvar refresh below: when a deforming mesh advances in
+    // time, Hydra reports authored normal changes as DirtyNormals (not DirtyPrimvar), so gating only
+    // on DirtyPrimvar leaves the Arnold nlist stale relative to the updated points.
+    bool dirtyPrimvars = HdArnoldGetComputedPrimvars(sceneDelegate, id, *dirtyBits, _primvars, nullptr, &_pointsSample) ||
+                               (*dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals));
 
     // We need to set the deform keys first if it is specified
     VtValue deformKeysVal = sceneDelegate->Get(id, str::t_deformKeys);
@@ -264,91 +244,171 @@ void HdArnoldMesh::Sync(
     } else {
         SetDeformKeys(-1);
     }
-    AtNode* node = GetArnoldNode();
+    
     bool positionsChanged = false;
 
+    // The primvars that don't exist anymore, whose values must be removed from the polymesh
+    TfTokenVector removedPrimvars;
     if (dirtyPrimvars) {
         // This needs to be called before HdArnoldSetPositionFromPrimvar otherwise
         // the velocity primvar might not be present in our list #1994
-        HdArnoldGetPrimvars(sceneDelegate, id, *dirtyBits, _primvars);
+        HdArnoldGetPrimvars(sceneDelegate, id, *dirtyBits, _primvars, nullptr, &removedPrimvars);
     }
-    
-    if (_primvars.count(HdTokens->points) != 0) {
+    // The arnold light group primvars change the light linking, which is applied again after the primvars (#2835).
+    // Only check them on DirtyPrimvar, so that deforming meshes don't apply the light linking on every frame.
+    bool dirtyLightGroups = false;
+    if (*dirtyBits & HdChangeTracker::DirtyPrimvar) {
+        for (const auto& groupPrimvar : {_tokens->arnoldUseLightGroup, _tokens->arnoldLightGroup,
+                                         _tokens->arnoldUseShadowGroup, _tokens->arnoldShadowGroup}) {
+            if (_primvars.count(groupPrimvar) != 0 ||
+                std::find(removedPrimvars.begin(), removedPrimvars.end(), groupPrimvar) != removedPrimvars.end()) {
+                dirtyLightGroups = true;
+                break;
+            }
+        }
+    }
+
+    // Fetched at most once per Sync, for both the deduplication and the topology translation.
+    std::optional<HdMeshTopology> topologyCache;
+    auto getMeshTopology = [&]() -> const HdMeshTopology& {
+        if (!topologyCache.has_value())
+            topologyCache = GetMeshTopology(sceneDelegate);
+        return *topologyCache;
+    };
+
+    _SyncGeometryDedup(
+        sceneDelegate, id, str::polymesh, _primvars, _pointsSample, true, dirtyBits, dirtyPrimvars, param,
+        [&](uint64_t& hash) {
+            // Geom subsets and mesh lights are not supported.
+            const HdMeshTopology& topology = getMeshTopology();
+            if (!topology.GetGeomSubsets().empty() || _HasMeshLight(sceneDelegate, id))
+                return false;
+            // Creases are not part of the topology, and the display style sets the subdivision.
+            hash = TfHash::Combine(
+                topology.ComputeHash(), GetSubdivTags(sceneDelegate).ComputeHash(),
+                GetDisplayStyle(sceneDelegate).refineLevel);
+            return true;
+        });
+    node = GetArnoldNode();
+
+    // A duplicate shares the geometry of its canonical, and has no geom subsets.
+    if (_IsDuplicate()) {
+        _subsets.clear();
+    } else if (_primvars.count(HdTokens->points) != 0) {
         _numberOfPositionKeys = 1;
     } else if (HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, HdTokens->points)) {
         param.Interrupt();
-        _numberOfPositionKeys = HdArnoldSetPositionFromPrimvar(node, 
-            id, sceneDelegate, str::vlist, param(), GetDeformKeys(), &_primvars, &pointsSample);
-
-        // If this mesh has subdivision, and the positions have changed, we must ensure the 
-        // non-constant primvars are updated again.
-        if (!dirtyPrimvars && AiNodeGetByte(node, str::subdiv_iterations) > 0) {
-            dirtyPrimvars = true;
-            positionsChanged = true;
+        _numberOfPositionKeys = HdArnoldSharePositionFromPrimvar(node, id, sceneDelegate, str::vlist, param(), GetDeformKeys(), &_primvars, &_pointsSample, this);
+        // If the points were extrapolated, _pointsSample is now empty
+        if (_pointsSample.count) {
+            AiNodeSetArray(node, str::vlist, _arrayHandler.CreateAtArrayFromTimeSamples<VtVec3fArray>(_pointsSample));
         }
     }
-
+    TfToken scheme;
+    // We have to flip the orientation if it's left handed.
     const auto dirtyTopology = HdChangeTracker::IsTopologyDirty(*dirtyBits, id);
-    if (dirtyTopology) {
+    if (dirtyTopology && !_IsDuplicate()) {
+        const HdMeshTopology& topology = getMeshTopology();
+        _isLeftHanded = topology.GetOrientation() == PxOsdOpenSubdivTokens->leftHanded;
         param.Interrupt();
-        const auto topology = GetMeshTopology(sceneDelegate);
-        // We have to flip the orientation if it's left handed.
-        const auto isLeftHanded = topology.GetOrientation() == PxOsdOpenSubdivTokens->leftHanded;
-        _vertexCounts = topology.GetFaceVertexCounts();
-        const auto& vertexIndices = topology.GetFaceVertexIndices();
-        const auto numFaces = topology.GetNumFaces();
-        auto* nsidesArray = AiArrayAllocate(numFaces, 1, AI_TYPE_UINT);
-        auto* vidxsArray = AiArrayAllocate(vertexIndices.size(), 1, AI_TYPE_UINT);
+        // Keep a reference on the vertex buffers as long as this object is live
+        // We try to keep the buffer consts as otherwise usd will duplicate them (COW)
+        const VtIntArray &vertexCounts = topology.GetFaceVertexCounts();
+        const VtIntArray &vertexIndices = topology.GetFaceVertexIndices();
 
-        auto* nsides = static_cast<uint32_t*>(AiArrayMap(nsidesArray));
-        auto* vidxs = static_cast<uint32_t*>(AiArrayMap(vidxsArray));
-        _vertexCountSum = 0;
-        // We are manually calculating the sum of the vertex counts here, because we are filtering for negative values
-        // from the vertex indices array.
-        if (isLeftHanded) {
-            for (auto i = decltype(numFaces){0}; i < numFaces; ++i) {
-                const auto vertexCount = _vertexCounts[i];
-                if (Ai_unlikely(_vertexCounts[i] <= 0)) {
-                    nsides[i] = 0;
-                    continue;
-                }
-                nsides[i] = vertexCount;
-                for (auto vertex = decltype(vertexCount){0}; vertex < vertexCount; vertex += 1) {
-                    vidxs[_vertexCountSum + vertexCount - vertex - 1] =
-                        static_cast<uint32_t>(vertexIndices[_vertexCountSum + vertex]);
-                }
-                _vertexCountSum += vertexCount;
-            }
+        auto numFaces = topology.GetNumFaces();
+
+        // Determine hole faces for non-subdivided meshes.
+        // USD holeIndices marks faces as invisible — we remove them from the topology.
+        const VtIntArray &holeIndices = topology.GetHoleIndices();
+        const bool isSubdivided = topology.GetScheme() != PxOsdOpenSubdivTokens->none;
+        if (!isSubdivided && !holeIndices.empty()) {
+            _holeFilter.Build(holeIndices, vertexCounts);
         } else {
-            // We still need _vertexCountSum as it is used to validate primvars.
-            // We are manually calculating the sum of the vertex counts here, because we are filtering for negative
-            // values from the vertex indices array.
-            std::transform(_vertexCounts.begin(), _vertexCounts.end(), nsides, [&](const int i) -> uint32_t {
-                if (Ai_unlikely(i <= 0)) {
-                    return 0;
-                }
-                const auto vertexCount = static_cast<uint32_t>(i);
-                _vertexCountSum += vertexCount;
-                return vertexCount;
-            });
-            std::transform(vertexIndices.begin(), vertexIndices.end(), vidxs, [](const int i) -> uint32_t {
-                return Ai_unlikely(i <= 0) ? 0 : static_cast<uint32_t>(i);
-            });
-            _vertexCounts = {}; // We don't need this anymore.
+            _holeFilter.Clear();
         }
-        AiNodeSetArray(node, str::nsides, nsidesArray);
-        AiNodeSetArray(node, str::vidxs, vidxsArray);
-        const auto scheme = topology.GetScheme();
-        if (scheme == PxOsdOpenSubdivTokens->catmullClark || scheme == _tokens->catmark) {
+
+        // Build filtered topology if there are holes
+        VtIntArray filteredCounts;
+        VtIntArray filteredIndices;
+        const VtIntArray *activeCounts = &vertexCounts;
+        const VtIntArray *activeIndices = &vertexIndices;
+
+        if (!_holeFilter.Empty()) {
+            filteredCounts = vertexCounts;
+            _holeFilter.FilterUniformArray(filteredCounts);
+            filteredIndices = vertexIndices;
+            _holeFilter.FilterFaceVaryingArray(filteredIndices);
+            numFaces = static_cast<int>(filteredCounts.size());
+            activeCounts = &filteredCounts;
+            activeIndices = &filteredIndices;
+        }
+
+        // Check if the vertex count buffer contains negative value
+        const bool hasNegativeValues = std::any_of(activeCounts->cbegin(), activeCounts->cend(), [](int i) {return i < 0;});
+        _vertexCountSum = 0;
+        // If the buffer is left handed or has negative values, we must allocate a new one to make it work with arnold
+        if (_isLeftHanded || hasNegativeValues) {
+            VtIntArray vertexCountsTmp = *activeCounts;
+            VtIntArray vertexIndicesTmp = *activeIndices;
+            assert(vertexCountsTmp.size() == (size_t)numFaces);
+            if (Ai_unlikely(hasNegativeValues)) {
+                std::transform(vertexCountsTmp.cbegin(), vertexCountsTmp.cend(), vertexCountsTmp.begin(), [] (const int i){return i < 0 ? 0 : i;});
+            }
+            if (_isLeftHanded) {
+                for (int i = 0; i < numFaces; ++i) {
+                    const int vertexCount = vertexCountsTmp[i];
+                    for (int vertexIdx = 0; vertexIdx < vertexCount; vertexIdx += 1) {
+                        vertexIndicesTmp[_vertexCountSum + vertexCount - vertexIdx - 1] = (*activeIndices)[_vertexCountSum + vertexIdx];
+                    }
+                    _vertexCountSum += vertexCount;
+                }
+            } else {
+                _vertexCountSum = std::accumulate(activeCounts->cbegin(), activeCounts->cend(), 0);
+            }
+            // Keep the buffers alive
+            _vertexCountsVtValue = VtValue(vertexCountsTmp);
+            AiNodeSetArray(GetArnoldNode(), str::nsides, _arrayHandler.CreateAtArrayFromVtArray(vertexCountsTmp, AI_TYPE_UINT));
+            AiNodeSetArray(GetArnoldNode(), str::vidxs, _arrayHandler.CreateAtArrayFromVtArray(vertexIndicesTmp, AI_TYPE_UINT));
+
+        } else {
+            _vertexCountSum = std::accumulate(activeCounts->cbegin(), activeCounts->cend(), 0);
+            // Keep the buffers alive
+            _vertexCountsVtValue = VtValue(*activeCounts);
+            AiNodeSetArray(GetArnoldNode(), str::nsides, _arrayHandler.CreateAtArrayFromVtArray(*activeCounts, AI_TYPE_UINT));
+            AiNodeSetArray(GetArnoldNode(), str::vidxs, _arrayHandler.CreateAtArrayFromVtArray(*activeIndices, AI_TYPE_UINT));
+        }
+
+        scheme = topology.GetScheme();
+        bool useSubdiv = scheme != PxOsdOpenSubdivTokens->none;
+        if (useSubdiv != _useSubdiv) {
+            dirtyPrimvars = true;
+        }
+        _useSubdiv = useSubdiv;
+        if (_useSubdiv && (scheme == PxOsdOpenSubdivTokens->catmullClark || scheme == _tokens->catmark)) {
             AiNodeSetStr(node, str::subdiv_type, str::catclark);
         } else {
             AiNodeSetStr(node, str::subdiv_type, str::none);
         }
-        AiNodeSetArray(node, str::shidxs, HdArnoldGetShidxs(topology.GetGeomSubsets(), numFaces, _subsets));
+        // Build shidxs; if holes were removed we need to filter the result
+        AiNodeSetArray(node, str::shidxs, HdArnoldGetShidxs(topology.GetGeomSubsets(), topology.GetNumFaces(), _subsets));
+        if (!_holeFilter.Empty()) {
+            AtArray* shidxsArray = AiNodeGetArray(node, str::shidxs);
+            if (shidxsArray) {
+                const uint32_t numElements = AiArrayGetNumElements(shidxsArray);
+                std::vector<uint8_t> shidxs(numElements);
+                for (uint32_t i = 0; i < numElements; ++i)
+                    shidxs[i] = AiArrayGetByte(shidxsArray, i);
+                if (_holeFilter.FilterUniformArray(shidxs)) {
+                    AiNodeSetArray(node, str::shidxs,
+                        AiArrayConvert(shidxs.size(), 1, AI_TYPE_BYTE, shidxs.data()));
+                }
+            }
+        }
     }
 
     CheckVisibilityAndSidedness(sceneDelegate, id, dirtyBits, param);
-    if (HdChangeTracker::IsDisplayStyleDirty(*dirtyBits, id)) {
+    if (HdChangeTracker::IsDisplayStyleDirty(*dirtyBits, id) && !_IsDuplicate()) {
         param.Interrupt();
         const auto displayStyle = GetDisplayStyle(sceneDelegate);
         // In Hydra, GetDisplayStyle will return a refine level between [0, 8]. 
@@ -359,25 +419,21 @@ void HdArnoldMesh::Sync(
             node, str::subdiv_iterations, static_cast<uint8_t>(subdivLevel));
     }
 
+    HdArnoldRenderParam * arnoldRenderParam = reinterpret_cast<HdArnoldRenderParam*>(_renderDelegate->GetRenderParam());
     auto transformDirtied = false;
     if (HdChangeTracker::IsTransformDirty(*dirtyBits, id)) {
         param.Interrupt();
-        HdArnoldSetTransform(node, sceneDelegate, GetId());
+        HdArnoldSetTransform(node, sceneDelegate, GetId(), arnoldRenderParam->GetShutterRange());
         transformDirtied = true;
     }
 
-    if (HdChangeTracker::IsSubdivTagsDirty(*dirtyBits, id)) {
+    if (HdChangeTracker::IsSubdivTagsDirty(*dirtyBits, id) && !_IsDuplicate()) {
         param.Interrupt();
         const auto subdivTags = GetSubdivTags(sceneDelegate);
         ArnoldUsdReadCreases(
             node, subdivTags.GetCornerIndices(), subdivTags.GetCornerWeights(),
             subdivTags.GetCreaseIndices(), subdivTags.GetCreaseLengths(), subdivTags.GetCreaseWeights());
     }
-    if (*dirtyBits & HdChangeTracker::DirtyCategories) {
-        param.Interrupt();
-        _renderDelegate->ApplyLightLinking(sceneDelegate, node, id);
-    }
-
     auto materialsAssigned = false;
     auto assignMaterials = [&]() {
         // Materials have already been assigned.
@@ -387,7 +443,11 @@ void HdArnoldMesh::Sync(
         materialsAssigned = true;
         const auto numSubsets = _subsets.size();
         const auto numShaders = numSubsets + 1;
-        const auto isVolume = _IsVolume();
+        const auto isVolume = !_IsDuplicate() && _IsVolume();
+        // Shared materials bound by different rprims to different cameras each
+        // resolve to their own camera through this per-rprim remap (see the
+        // remap-aware HdArnoldNodeGraph::GetCached*Shader).
+        const auto coordSysBinding = HdArnoldGetCoordSysBinding(sceneDelegate, id);
         auto* shaderArray = AiArrayAllocate(numShaders, 1, AI_TYPE_POINTER);
         auto* dispMapArray = AiArrayAllocate(numShaders, 1, AI_TYPE_POINTER);
         auto* shader = static_cast<AtNode**>(AiArrayMap(shaderArray));
@@ -395,15 +455,15 @@ void HdArnoldMesh::Sync(
         HdArnoldRenderDelegate::PathSetWithDirtyBits nodeGraphs;
         auto setMaterial = [&](const SdfPath& materialId, size_t arrayId) {
             nodeGraphs.insert({materialId, HdChangeTracker::DirtyMaterialId});
-            const auto* material = reinterpret_cast<const HdArnoldNodeGraph*>(
-                sceneDelegate->GetRenderIndex().GetSprim(HdPrimTypeTokens->material, materialId));
+            auto* material = HdArnoldNodeGraph::GetNodeGraph(sceneDelegate->GetRenderIndex(), materialId, _renderDelegate);
             if (material == nullptr) {
                 shader[arrayId] = isVolume ? GetRenderDelegate()->GetFallbackVolumeShader()
                                            : GetRenderDelegate()->GetFallbackSurfaceShader();
                 dispMap[arrayId] = nullptr;
             } else {
-                shader[arrayId] = isVolume ? material->GetVolumeShader() : material->GetSurfaceShader();
-                dispMap[arrayId] = material->GetDisplacementShader();
+                shader[arrayId] = isVolume ? material->GetCachedVolumeShader(coordSysBinding)
+                                           : material->GetCachedSurfaceShader(coordSysBinding);
+                dispMap[arrayId] = material->GetCachedDisplacementShader(coordSysBinding);
             }
         };
         for (auto subset = decltype(numSubsets){0}; subset < numSubsets; ++subset) {
@@ -411,28 +471,81 @@ void HdArnoldMesh::Sync(
         }
         setMaterial(sceneDelegate->GetMaterialId(id), numSubsets);
         // Keep track of the materials assigned to this mesh
-        GetRenderDelegate()->TrackDependencies(id, nodeGraphs);
+        _materialDependencies = std::move(nodeGraphs);
+        _TrackDependencies(id);
 
-        if (std::any_of(dispMap, dispMap + numShaders, [](AtNode* disp) { return disp != nullptr; })) {
+        // The displacement belongs to the geometry, shared by a duplicate.
+        if (_IsDuplicate()) {
+            AiArrayUnmap(dispMapArray);
+            AiArrayDestroy(dispMapArray);
+        } else if (std::any_of(dispMap, dispMap + numShaders, [](AtNode* disp) { return disp != nullptr; })) {
             AiArrayUnmap(dispMapArray);
             AiNodeSetArray(node, str::disp_map, dispMapArray);
         } else {
             AiArrayUnmap(dispMapArray);
             AiArrayDestroy(dispMapArray);
-            AiNodeResetParameter(node, str::disp_map);
+            // Arnold drops a disp_map holding no displacement to null, and resetting it from
+            // there counts as a change that rebuilds the mesh, so only reset one that still
+            // holds a displacement.
+            const auto* currentDispMap = AiNodeGetArray(node, str::disp_map);
+            if (currentDispMap != nullptr && AiArrayGetNumElements(currentDispMap) > 0) {
+                AiNodeResetParameter(node, str::disp_map);
+            }
         }
         AiArrayUnmap(shaderArray);
         AiNodeSetArray(node, str::shader, shaderArray);
     };
 
-    if (dirtyPrimvars) {
+    if (dirtyPrimvars && !_IsDuplicate()) {
         _visibilityFlags.ClearPrimvarFlags();
         _sidednessFlags.ClearPrimvarFlags();
         _autobumpVisibilityFlags.ClearPrimvarFlags();
         param.Interrupt();
         const auto isVolume = _IsVolume();
         AtNode *meshLight = _GetMeshLight(sceneDelegate, id);
-
+        if (meshLight == nullptr) {
+            _nodeGraphLightFilters.clear();
+            _hasLightFilters = false;
+        }
+        const VtIntArray *leftHandedVertexCounts = _isLeftHanded ? & _vertexCountsVtValue.UncheckedGet<VtIntArray>() : nullptr;
+        // These primvars set builtin parameters of the polymesh (see below)
+        static const HdArnoldBuiltinPrimvars builtinPrimvars = {
+            {HdTokens->normals, str::nlist}, {HdTokens->normals, str::nidxs},
+            {_tokens->st, str::uvlist}, {_tokens->st, str::uvidxs},
+            {_tokens->uv, str::uvlist}, {_tokens->uv, str::uvidxs}};
+        HdArnoldRemovePrimvars(node, removedPrimvars, builtinPrimvars);
+        if (meshLight) {
+            // A removed intensity primvar resets the light intensity. The intensity of an instanced
+            // mesh light is given back first, so that the next light instancer doesn't keep the
+            // removed value (see HdArnoldShape::RestoreInstancedLightIntensity). If the other
+            // spelling of the primvar is still authored, it is set again below.
+            for (const auto& intensityPrimvar : {_tokens->arnoldIntensity, _tokens->arnoldLightIntensity}) {
+                if (std::find(removedPrimvars.begin(), removedPrimvars.end(), intensityPrimvar) ==
+                    removedPrimvars.end())
+                    continue;
+                GetShape().RestoreInstancedLightIntensity();
+                AiNodeResetParameter(meshLight, str::intensity);
+                for (const auto& otherPrimvar : {_tokens->arnoldIntensity, _tokens->arnoldLightIntensity}) {
+                    auto it = _primvars.find(otherPrimvar);
+                    if (it != _primvars.end())
+                        it->second.dirtied = true;
+                }
+                break;
+            }
+        }
+        for (const auto& removedPrimvar : removedPrimvars) {
+            // Without these primvars, the subdivision comes back from the display style and the scheme
+            if (removedPrimvar == _tokens->arnoldSubdivIterations) {
+                const int refineLevel = GetDisplayStyle(sceneDelegate).refineLevel;
+                AiNodeSetByte(node, str::subdiv_iterations,
+                    static_cast<uint8_t>(refineLevel <= 0 ? 0 : int(std::log2(float(refineLevel)))));
+            } else if (removedPrimvar == _tokens->arnoldSubdivType) {
+                const TfToken scheme = getMeshTopology().GetScheme();
+                AiNodeSetStr(node, str::subdiv_type,
+                    (scheme == PxOsdOpenSubdivTokens->catmullClark || scheme == _tokens->catmark) ? str::catclark
+                                                                                              : str::none);
+            }
+        }
         for (auto& primvar : _primvars) {
             auto& desc = primvar.second;
             // If the positions have changed, then all non-constant primvars must be updated
@@ -452,21 +565,27 @@ void HdArnoldMesh::Sync(
                     if (primvar.first == str::t_arnold_light)
                         continue;
 
-                    std::string primvarStr = primvar.first.GetText();
-                    const static std::string s_lightPrefix = "arnold:light:";
-                    // check if the attribute starts with "arnold:light:"
-                    if (primvarStr.length() > s_lightPrefix.length() && 
-                        primvarStr.substr(0, s_lightPrefix.length()) == s_lightPrefix) {
-                        // we want to read this attribute and set it in the light node. We need to 
-                        // modify the attribute name so that we remove the light prefix
-                        primvarStr.erase(7, 6);
-                    
+                    // Normalize "arnold:light:attr" → "arnold:attr" so both prefixes
+                    // share the same dispatch below. The instance primvars follow the same
+                    // rule (see HdArnoldInstancer::PrimvarFilter).
+                    const TfToken lightParam = HdArnoldGetMeshLightParameter(primvar.first);
+                    if (!lightParam.IsEmpty()) {
+                        const std::string primvarStr = "arnold:" + lightParam.GetString();
                         if (primvarStr == "arnold:shaders") {
-                            HdArnoldLight::ComputeLightShaders(sceneDelegate, _renderDelegate, id, 
-                                TfToken("primvars:arnold:light:shaders"), meshLight);
+                            // The filters of the node graph are kept, to be set below together with the
+                            // UsdLux light filters. This primvar isn't visited in the syncs where it doesn't change.
+                            std::vector<AtNode*> nodeGraphFilters;
+                            HdArnoldLight::ComputeLightShaders(sceneDelegate, _renderDelegate, id,
+                                TfToken(("primvars:" + std::string(primvar.first.GetText())).c_str()), meshLight,
+                                &nodeGraphFilters);
+                            _nodeGraphLightFilters = HdArnoldLight::GetLightFilterNames(nodeGraphFilters);
                         } else {
+                            // The intensity of an instanced mesh light is carried by its instancer,
+                            // which is rebuilt with the new one (see HdArnoldShape::SetInstancedLight).
+                            if (primvarStr == "arnold:intensity")
+                                GetShape().RestoreInstancedLightIntensity();
                             HdArnoldSetConstantPrimvar(
-                                _geometryLight, TfToken(primvarStr.c_str()), desc.role, desc.value, 
+                                _geometryLight, TfToken(primvarStr.c_str()), desc.role, desc.value,
                                 nullptr, nullptr, nullptr, _renderDelegate);
                         }
                         continue;
@@ -478,72 +597,142 @@ void HdArnoldMesh::Sync(
                     &_autobumpVisibilityFlags, _renderDelegate);
             } else if (desc.interpolation == HdInterpolationVertex || desc.interpolation == HdInterpolationVarying) {
                 if (primvar.first == _tokens->st || primvar.first == _tokens->uv) {
-                    _ConvertVertexPrimvarToBuiltin<GfVec2f, AI_TYPE_VECTOR2>(
-                        node, desc.value, desc.valueIndices, str::uvlist, str::uvidxs);
+                    AiNodeSetArray(node, str::uvlist, _arrayHandler.CreateAtArrayFromVtValue<VtArray<GfVec2f>>(desc.value));
+                    AiNodeSetArray(node, str::uvidxs, GenerateVertexIdxs(desc.valueIndices, AiNodeGetArray(node, str::vidxs)));    
                 } else if (primvar.first == HdTokens->normals) {
-                    HdArnoldSampledPrimvarType sample;
-                    sample.count = _numberOfPositionKeys;
-                    VtIntArray arrayIndices;
-                    // The number of motion keys has to be matched between points and normals, so if there are multiple
-                    // position keys, so we are forcing the user to use the SamplePrimvars function.
-                    if (desc.value.IsEmpty() || _numberOfPositionKeys > 1) {
-                        sceneDelegate->SamplePrimvar(id, primvar.first, &sample);
+                    // We only pass the normals if there is no subdivision, if there is subdivision the normals 
+                    // will be regenerated by Arnold
+                    if (!_useSubdiv) {
+                        HdArnoldSampledPrimvarType sample;
+                        sample.count = _numberOfPositionKeys;
+                        VtIntArray arrayIndices;
+                        // The number of motion keys has to be matched between points and normals, so if there are multiple
+                        // position keys, so we are forcing the user to use the SamplePrimvars function.
+                        if (desc.value.IsEmpty() || _numberOfPositionKeys > 1) {
+                            SamplePrimvar(
+                                sceneDelegate, id, HdTokens->normals, arnoldRenderParam->GetShutterRange(), &sample);
+                            HdArnoldEnsureSamplesCount(arnoldRenderParam->GetShutterRange(), sample);
+                        } else {
+                            // HdArnoldSampledPrimvarType will be initialized with 3 samples.
+                            // Here we need to clear them before we push the new description value
+                            sample.values.clear();
+                            sample.times.clear();
+                            sample.values.push_back(desc.value);
+                            sample.times.push_back(0.f);
+                            sample.count = 1;
+                            arrayIndices = desc.valueIndices;
+                        }
+                        if (sample.count != _numberOfPositionKeys) {
+                            _RemapNormalKeys(_numberOfPositionKeys, sample);
+                        }
+                        AiNodeSetArray(node, str::nlist, _arrayHandler.CreateAtArrayFromTimeSamples<VtVec3fArray>(sample));
+                        AiNodeSetArray(node, str::nidxs, GenerateVertexIdxs(desc.valueIndices, AiNodeGetArray(node, str::vidxs)));
                     } else {
-                        // HdArnoldSampledPrimvarType will be initialized with 3 samples. 
-                        // Here we need to clear them before we push the new description value
-                        sample.values.clear();
-                        sample.times.clear();
-                        sample.values.push_back(desc.value);
-                        sample.times.push_back(0.f);
-                        sample.count = 1;
-                        arrayIndices = desc.valueIndices;
+                        AiNodeResetParameter(node, str::nlist);
+                        AiNodeResetParameter(node, str::nidxs);
                     }
-                    if (sample.count != _numberOfPositionKeys) {
-                        _RemapNormalKeys(sample.count, _numberOfPositionKeys, sample);
-                    }
-                    _ConvertVertexPrimvarToBuiltin<GfVec3f, AI_TYPE_VECTOR>(
-                            node, sample, arrayIndices, str::nlist, str::nidxs);
                 } else {
                     // If we get to points here, it's a computed primvar, so we need to use a different function.
                     if (primvar.first == HdTokens->points) {
                         HdArnoldSetPositionFromValue(node, str::vlist, desc.value);
                     } else {
-                        HdArnoldSetVertexPrimvar(node, primvar.first, desc.role, desc.value, GetRenderDelegate());
+                        HdArnoldSetVertexPrimvar(node, primvar.first, desc.role, desc.value, &desc.valueIndices, GetRenderDelegate());
                     }
                 }
             } else if (desc.interpolation == HdInterpolationUniform) {
-                HdArnoldSetUniformPrimvar(node, primvar.first, desc.role, desc.value, GetRenderDelegate());
-            } else if (desc.interpolation == HdInterpolationFaceVarying) {
-                if (primvar.first == _tokens->st || primvar.first == _tokens->uv) {
-                    _ConvertFaceVaryingPrimvarToBuiltin<GfVec2f, AI_TYPE_VECTOR2>(
-                        node, desc.value, desc.valueIndices, str::uvlist, str::uvidxs, &_vertexCounts,
-                        desc.valueIndices.empty() ? &_vertexCountSum : nullptr);
-                } else if (primvar.first == HdTokens->normals) {
-                    // The number of motion keys has to be matched between points and normals, so if there are multiple
-                    // position keys, so we are forcing the user to use the SamplePrimvars function.
-                    if (desc.value.IsEmpty() || _numberOfPositionKeys > 1) {
-                        HdArnoldIndexedSampledPrimvarType sample;
-                        sample.count = _numberOfPositionKeys;
-                        sceneDelegate->SampleIndexedPrimvar(id, primvar.first, &sample);
-
-                        if (sample.count != _numberOfPositionKeys) {
-                           _RemapNormalKeys(sample.count, _numberOfPositionKeys, sample);
-                        }
-                        _ConvertFaceVaryingPrimvarToBuiltin<GfVec3f, AI_TYPE_VECTOR, HdArnoldSampledPrimvarType>(
-                            node, sample, sample.indices.empty() ? VtIntArray{} : sample.indices[0],
-                            str::nlist, str::nidxs, &_vertexCounts, &_vertexCountSum);
+                // Filter uniform primvar values/indices for hole faces
+                VtValue uniformValue = desc.value;
+                VtIntArray uniformIndices = desc.valueIndices;
+                if (!_holeFilter.Empty()) {
+                    if (!uniformIndices.empty()) {
+                        _holeFilter.FilterUniformArray(uniformIndices);
                     } else {
-                        _ConvertFaceVaryingPrimvarToBuiltin<GfVec3f, AI_TYPE_VECTOR>(
-                            node, desc.value, desc.valueIndices, str::nlist, str::nidxs, &_vertexCounts,
-                            desc.valueIndices.empty() ? &_vertexCountSum : nullptr);
-
+                        _holeFilter.FilterUniformValue(uniformValue);
+                    }
+                }
+                HdArnoldSetUniformPrimvar(node, primvar.first, desc.role, uniformValue, &uniformIndices, GetRenderDelegate());
+            } else if (desc.interpolation == HdInterpolationFaceVarying) {
+                // Filter face-varying primvar values/indices for hole faces
+                VtValue fvValue = desc.value;
+                VtIntArray fvIndices = desc.valueIndices;
+                if (!_holeFilter.Empty()) {
+                    if (!fvIndices.empty()) {
+                        _holeFilter.FilterFaceVaryingArray(fvIndices);
+                    } else {
+                        _holeFilter.FilterFaceVaryingValue(fvValue);
+                    }
+                }
+                if (primvar.first == _tokens->st || primvar.first == _tokens->uv) {
+                    AiNodeSetArray(node, str::uvlist, _arrayHandler.CreateAtArrayFromVtValue<VtArray<GfVec2f>>(fvValue));
+                    if (!fvIndices.empty()) {
+                       AiNodeSetArray(node, str::uvidxs, GenerateVertexIdxs(fvIndices, leftHandedVertexCounts));
+                    } else {
+                        int numIdxs = AiArrayGetNumElements(AiNodeGetArray(node, str::uvlist));
+                        AiNodeSetArray(node, str::uvidxs, GenerateVertexIdxs(numIdxs, leftHandedVertexCounts, &_vertexCountSum));
+                    }
+                } else if (primvar.first == HdTokens->normals) {
+                    if (!_useSubdiv) {
+                        // The number of motion keys has to be matched between points and normals, so if there are multiple
+                        // position keys, so we are forcing the user to use the SamplePrimvars function.
+                        if (fvValue.IsEmpty() || _numberOfPositionKeys > 1) {
+                            HdArnoldIndexedSampledPrimvarType sample;
+                            SampleIndexedPrimvar(
+                                sceneDelegate, id, primvar.first, arnoldRenderParam->GetShutterRange(), &sample);
+                            HdArnoldEnsureSamplesCount(arnoldRenderParam->GetShutterRange(), sample);  
+                            if (sample.count != _numberOfPositionKeys) {
+                            _RemapNormalKeys(_numberOfPositionKeys, sample);
+                            }
+                            AiNodeSetArray(node, str::nlist, _arrayHandler.CreateAtArrayFromTimeSamples<VtArray<GfVec3f>>(sample));
+                            if (!fvIndices.empty()) {
+                                AiNodeSetArray(node, str::nidxs, GenerateVertexIdxs(fvIndices, leftHandedVertexCounts));
+                            } else {
+                                int numIdxs = AiArrayGetNumElements(AiNodeGetArray(node, str::nlist));
+                                AiNodeSetArray(node, str::nidxs, GenerateVertexIdxs(numIdxs, leftHandedVertexCounts, &_vertexCountSum));
+                            }
+                        } else {
+                            AiNodeSetArray(node, str::nlist, _arrayHandler.CreateAtArrayFromVtValue<VtArray<GfVec3f>>(fvValue));
+                            if (!fvIndices.empty()) {
+                                AiNodeSetArray(node, str::nidxs, GenerateVertexIdxs(fvIndices, leftHandedVertexCounts));
+                            } else {
+                                int numIdxs = AiArrayGetNumElements(AiNodeGetArray(node, str::nlist));
+                                AiNodeSetArray(node, str::nidxs, GenerateVertexIdxs(numIdxs, leftHandedVertexCounts, &_vertexCountSum));
+                            }
+                        }
+                    } else {
+                        AiNodeResetParameter(node, str::nlist);
+                        AiNodeResetParameter(node, str::nidxs);
                     }
                 } else {
                     HdArnoldSetFaceVaryingPrimvar(
-                        node, primvar.first, desc.role, desc.value, GetRenderDelegate(), desc.valueIndices, &_vertexCounts,
+                        // TODO check leftHandedVertexCounts
+                        node, primvar.first, desc.role, fvValue, GetRenderDelegate(), fvIndices, leftHandedVertexCounts,
                         &_vertexCountSum);
                 }
             }
+        }
+
+        // Set the filters of the mesh light : the ones of its node graph (primvars:arnold:light:shaders), stored
+        // when that primvar was last updated, followed by the UsdLux light filters (light:filters).
+        SdfPathVector lightFilterPaths;
+        if (meshLight) {
+            VtArray<std::string> filterNames = _nodeGraphLightFilters;
+            for (const std::string &filterName : HdArnoldLight::GetLightFilterNames(
+                    HdArnoldLight::ComputeUsdLuxLightFilters(sceneDelegate, _renderDelegate, id, &lightFilterPaths))) {
+                filterNames.push_back(filterName);
+            }
+            if (!filterNames.empty()) {
+                HdArnoldLight::SetLightFilters(meshLight, filterNames, _renderDelegate);
+                _hasLightFilters = true;
+            } else if (_hasLightFilters) {
+                // All the filters were removed, they must not stay linked to the light
+                AiNodeResetParameter(meshLight, str::filters);
+                _hasLightFilters = false;
+            }
+        }
+        // Make sure the mesh is updated when one of its light filters changes
+        if (lightFilterPaths != _lightFilterPaths) {
+            _lightFilterPaths = std::move(lightFilterPaths);
+            _TrackDependencies(id);
         }
 
         UpdateVisibilityAndSidedness();
@@ -561,35 +750,61 @@ void HdArnoldMesh::Sync(
         }        
     }
 
-    // We are forcing reassigning materials if topology is dirty and the mesh has geom subsets.
-    if (*dirtyBits & HdChangeTracker::DirtyMaterialId || (dirtyTopology && !_subsets.empty())) {
+    if (dirtyPrimvars && _IsNonInstancedDuplicate()) {
+        _SyncDuplicateConstantPrimvars(_primvars, param, [](const TfToken&) { return false; });
+    } else if (dirtyPrimvars && _IsDuplicate()) {
+        _SyncInstancedDuplicateVisibility(_primvars, param);
+    }
+
+    // The light linking is applied after the primvars: the arnold light group primvars take precedence over the
+    // UsdLux light linking, which applies again when they are removed (#2835).
+    if ((*dirtyBits & HdChangeTracker::DirtyCategories) || dirtyLightGroups) {
+        param.Interrupt();
+        _renderDelegate->ApplyLightLinking(sceneDelegate, node, id);
+    }
+
+    // We are forcing reassigning materials if topology is dirty and the mesh has geom subsets,
+    // or if the coordinate-system bindings changed (assignMaterials rewrites each material's
+    // "space" inputs to the cameras bound here - see the remap-aware GetCached*Shader).
+    if (*dirtyBits & (HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyCategories) ||
+        (dirtyTopology && !_subsets.empty())) {
         param.Interrupt();
         assignMaterials();
     }
 
-    SyncShape(*dirtyBits, sceneDelegate, param, transformDirtied);
+    // Note: we deliberately do not export the bound coordinate-system cameras as a
+    // "coord_sys" user attribute on the shape. Arnold's OSL render services resolve
+    // named spaces globally by camera node name and never consult such an array, so
+    // it would have no consumer - while holding AtNode pointers that dangle if the
+    // coordinate system is removed without this rprim being re-synced.
 
+    SyncShape(*dirtyBits, sceneDelegate, param, transformDirtied);
+    
     *dirtyBits = HdChangeTracker::Clean;
+}
+
+void HdArnoldMesh::_TrackDependencies(const SdfPath& id)
+{
+    HdArnoldRenderDelegate::PathSetWithDirtyBits dependencies = _materialDependencies;
+    for (const SdfPath& filterPath : _lightFilterPaths) {
+        dependencies.insert({filterPath, HdChangeTracker::DirtyPrimvar});
+    }
+    GetRenderDelegate()->TrackDependencies(id, dependencies);
 }
 
 HdDirtyBits HdArnoldMesh::GetInitialDirtyBitsMask() const
 {
     return HdChangeTracker::Clean | HdChangeTracker::InitRepr | HdChangeTracker::DirtyPoints |
-           HdChangeTracker::DirtyDisplayStyle | HdChangeTracker::DirtyDoubleSided | HdChangeTracker::DirtySubdivTags |
-           HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyTransform | HdChangeTracker::DirtyMaterialId |
-           HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyVisibility | HdArnoldShape::GetInitialDirtyBitsMask();
+           HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyDisplayStyle | HdChangeTracker::DirtyDoubleSided |
+           HdChangeTracker::DirtySubdivTags | HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyTransform |
+           HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyVisibility | 
+           HdChangeTracker::DirtyCategories | HdArnoldShape::GetInitialDirtyBitsMask();
 }
 
-bool HdArnoldMesh::_IsVolume() const { return AiNodeGetFlt(GetArnoldNode(), str::step_size) > 0.0f; }
 
 AtNode *HdArnoldMesh::_GetMeshLight(HdSceneDelegate* sceneDelegate, const SdfPath& id)
 {
-    bool hasMeshLight = false;
-    VtValue lightValue = sceneDelegate->Get(id, str::t_arnold_light);
-    if (lightValue.IsHolding<bool>()) {
-        hasMeshLight = lightValue.UncheckedGet<bool>();            
-    }
-    
+    const bool hasMeshLight = _HasMeshLight(sceneDelegate, id);
     if (hasMeshLight) {
         if (_geometryLight == nullptr) {
             // We need to create the mesh light, pointing to the current mesh.
@@ -600,14 +815,32 @@ AtNode *HdArnoldMesh::_GetMeshLight(HdSceneDelegate* sceneDelegate, const SdfPat
         }
         AiNodeSetPtr(_geometryLight, str::mesh, (void*)GetArnoldNode());
         _renderDelegate->RegisterMeshLight(_geometryLight);
+        // The light must be instanced with the mesh (#2193)
+        GetShape().SetInstancedLight(_geometryLight);
     } else if (_geometryLight) {
         // if a geometry light was previously set and it's not there anymore, 
         // we need to unregister and clear it now
+        GetShape().SetInstancedLight(nullptr);
         _renderDelegate->UnregisterMeshLight(_geometryLight);
         _renderDelegate->DestroyArnoldNode(_geometryLight);
         _geometryLight = nullptr;    
     }
     return _geometryLight;
+}
+
+bool HdArnoldMesh::_HasMeshLight(HdSceneDelegate* sceneDelegate, const SdfPath& id) const
+{
+    VtValue lightValue = sceneDelegate->Get(id, str::t_arnold_light);
+    if (lightValue.IsHolding<bool>() && lightValue.UncheckedGet<bool>())
+        return true;
+#ifndef ENABLE_SCENE_INDEX
+    // In Hydra 2 the meshLightResolvingSIP already handles MeshLightAPI by injecting a
+    // synthetic meshLight child sprim handled by light.cpp — don't create a second node here.
+    VtValue isLightValue = sceneDelegate->GetLightParamValue(id, HdTokens->isLight);
+    if (isLightValue.IsHolding<bool>() && isLightValue.UncheckedGet<bool>())
+        return true;
+#endif
+    return false;
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

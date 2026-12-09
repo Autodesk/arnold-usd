@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include <pxr/usd/usdLux/lightFilter.h>
 #include <pxr/usd/usdShade/material.h>
 #include <pxr/usd/usdShade/nodeGraph.h>
 #include <pxr/usd/usdShade/shader.h>
@@ -45,10 +46,13 @@ class MaterialUsdReader : public MaterialReader
 {
 public:
     MaterialUsdReader(UsdArnoldPrimReader& shaderReader, UsdArnoldReaderContext& context) : 
+        MaterialReader(),
+#ifdef ARNOLD_USD_MATERIAL_READER
         _shaderReader(shaderReader),
+#endif
         _context(context),
-        _reader(context.GetReader()),
-        MaterialReader() {}
+        _reader(context.GetReader())
+        {}
 
     AtNode* CreateArnoldNode(const char* nodeType, const char* nodeName) override
     {
@@ -98,17 +102,19 @@ public:
         if (!input)
             return false;
 
-        const UsdShadeAttributeVector attrs = 
+        const UsdShadeAttributeVector attrs =
             UsdShadeUtils::GetValueProducingAttributes(input);
 
         if (attrs.empty())
             return false;
 
         return attrs[0].Get(&value);
-        
+
     }
 private:
+#ifdef ARNOLD_USD_MATERIAL_READER
     UsdArnoldPrimReader& _shaderReader;
+#endif
     UsdArnoldReaderContext& _context;
     UsdArnoldReader *_reader = nullptr;
 };
@@ -170,17 +176,15 @@ AtNode* UsdArnoldReadShader::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
     UsdShadeShader shader(prim);
     const TimeSettings &time = context.GetTimeSettings();
     // The "Shader Id" will tell us what is the type of the shader
-    TfToken id;
-    shader.GetIdAttr().Get(&id, time.frame);
+    TfToken id = GetShaderId(prim, shader, time);
     if (id.IsEmpty())
         return nullptr;
 
     bool isArnoldShader = (TfStringStartsWith(id.GetString(), str::t_arnold_prefix.GetString()));
-    const AtNodeEntry* nentry = isArnoldShader ? AiNodeEntryLookUp(id.GetString().substr(7).c_str()) : nullptr;
+    const AtNodeEntry* nentry = isArnoldShader ? AiNodeEntryLookUp(AtString(id.GetString().substr(7).c_str())) : nullptr;
 
     const std::vector<UsdShadeInput> shadeNodeInputs = shader.GetInputs();
     InputAttributesList inputAttrs;
-    int index = 0;
     if (!shadeNodeInputs.empty()) {
         inputAttrs.clear();
         inputAttrs.reserve(shadeNodeInputs.size());
@@ -245,7 +249,35 @@ AtNode* UsdArnoldReadShader::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
     AtNode* shaderNode = ReadShader(nodeName, id, inputAttrs, context, time, materialReader);
     return shaderNode;
 }
-                            
+
+TfToken UsdArnoldReadShader::GetShaderId(
+    const UsdPrim &prim, const UsdShadeShader &shader, const TimeSettings &time) const
+{
+    TfToken id;
+    shader.GetIdAttr().Get(&id, time.frame);
+    return id;
+}
+
+TfToken UsdArnoldReadLightFilter::GetShaderId(
+    const UsdPrim &prim, const UsdShadeShader &shader, const TimeSettings &time) const
+{
+    // A UsdLuxLightFilter stores its shader id in lightFilter:shaderId, optionally
+    // overridden per render context (arnold:lightFilter:shaderId).
+    UsdLuxLightFilter lightFilter(prim);
+    if (!lightFilter)
+        return TfToken();
+    static const TfTokenVector renderContexts = {TfToken("arnold")};
+    TfToken id = lightFilter.GetShaderId(renderContexts);
+    if (id.IsEmpty())
+        return id;
+    // The arnold context can omit the "arnold:" prefix that ReadShader expects. We only add it when
+    // the id is the name of an arnold node, as the default shader id could be for another renderer.
+    if (!TfStringStartsWith(id.GetString(), str::t_arnold_prefix.GetString()) &&
+            AiNodeEntryLookUp(AtString(id.GetText())) != nullptr)
+        id = TfToken(str::t_arnold_prefix.GetString() + id.GetString());
+    return id;
+}
+
 void UsdArnoldReadShader::_ReadShaderParameter(
     UsdShadeShader &shader, AtNode *node, const std::string &usdAttr, const std::string &arnoldAttr,
     UsdArnoldReaderContext &context)

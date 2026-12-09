@@ -17,7 +17,7 @@
 // limitations under the License.
 #include "prim_writer.h"
 #include <constant_strings.h>
-#include <ai.h>
+#include <common_utils.h>
 
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/matrix4f.h>
@@ -26,6 +26,7 @@
 #include <pxr/usd/usdGeom/primvarsAPI.h>
 #include <pxr/usd/usdShade/material.h>
 #include <pxr/usd/usdShade/materialBindingAPI.h>
+#include <pxr/usd/usdShade/nodeGraph.h>
 #include <pxr/usd/usdShade/shader.h>
 
 #include <cstdio>
@@ -232,13 +233,13 @@ public:
     AtString GetParamName() const { return AiParamGetName(_paramEntry); }
 
     template <typename T>
-    void ProcessAttribute(const UsdArnoldWriter &writer, const SdfValueTypeName& typeName, const T& value)
+    void ProcessAttribute(const UsdArnoldWriter &writer, UsdArnoldPrimWriter &primWriter, const SdfValueTypeName& typeName, const T& value)
     {
         // The UsdAttribute already exists, we just need to set it
         writer.SetAttribute(_attr, value);
     }
     template <typename T>
-    void ProcessAttributeKeys(const UsdArnoldWriter &writer, 
+    void ProcessAttributeKeys(const UsdArnoldWriter &writer, UsdArnoldPrimWriter &primWriter, 
         const SdfValueTypeName& typeName, const std::vector<T>& values, float motionStart, float motionEnd)
     {
         if (values.empty())
@@ -289,7 +290,7 @@ public:
     AtString GetParamName() const { return AiParamGetName(_paramEntry); }
 
     template <typename T>
-    void ProcessAttribute(const UsdArnoldWriter &writer, const SdfValueTypeName& typeName, T& value)
+    void ProcessAttribute(const UsdArnoldWriter &writer, UsdArnoldPrimWriter &primWriter, const SdfValueTypeName& typeName, T& value)
     {
         // Create the UsdAttribute, in the desired scope, and set its value
         AtString paramNameStr = GetParamName();
@@ -328,14 +329,14 @@ public:
         writer.SetAttribute(_attr, value);
     }
     template <typename T>
-    void ProcessAttributeKeys(const UsdArnoldWriter &writer, 
+    void ProcessAttributeKeys(const UsdArnoldWriter &writer, UsdArnoldPrimWriter &primWriter, 
         const SdfValueTypeName& typeName, const std::vector<T>& values, float motionStart, float motionEnd)
     {
         if (values.empty())
             return;
 
         if (values.size() == 1) {
-            ProcessAttribute(writer, typeName, values[0]);
+            ProcessAttribute(writer, primWriter, typeName, values[0]);
             return;
         }
         // Create the UsdAttribute, in the desired scope, and set its value
@@ -399,7 +400,7 @@ public:
     AtString GetParamName() const { return AtString(AiUserParamGetName(_userParamEntry)); }
 
     template <typename T>
-    void ProcessAttribute(const UsdArnoldWriter &writer, const SdfValueTypeName& typeName, T& value)
+    void ProcessAttribute(const UsdArnoldWriter &writer, UsdArnoldPrimWriter &primWriter, const SdfValueTypeName& typeName, T& value)
     {
         SdfValueTypeName type = typeName;
 
@@ -417,13 +418,16 @@ public:
             case AI_USERDEF_INDEXED:
                 category = UsdGeomTokens->faceVarying;
                 break;
+#ifdef USE_NATIVE_INSTANCING
+            case AI_USERDEF_PER_INSTANCE:
+                category = str::t_instance;
+                break;
+#endif
             case AI_USERDEF_CONSTANT:
             default:
                 category = UsdGeomTokens->constant;
         }
-        unsigned int elementSize =
-            (paramType == AI_TYPE_ARRAY) ? AiArrayGetNumElements(AiNodeGetArray(_node, AtString(paramName))) : 1;
-
+        
         // Special case for displayColor, that needs to be set as a color array
         static AtString displayColorStr("displayColor");
         if (paramNameStr == displayColorStr && type == SdfValueTypeNames->Color3f) {
@@ -451,7 +455,7 @@ public:
             return;
         }
 
-        _primVar = _primvarsAPI.CreatePrimvar(TfToken(paramName), type, category, elementSize);
+        _primVar = _primvarsAPI.CreatePrimvar(TfToken(paramName), type, category);
         writer.SetPrimVar(_primVar, value);
 
         if (category == UsdGeomTokens->faceVarying) {
@@ -467,6 +471,7 @@ public:
                     vtIndices[i] = AiArrayGetInt(indexArray, i);
                 }
                 writer.SetPrimVarIndices(_primVar, vtIndices);
+                primWriter.AddExportedAttr(indexAttr);
             }
         }
 
@@ -480,11 +485,11 @@ public:
         }
     }
     template <typename T>
-    void ProcessAttributeKeys(const UsdArnoldWriter &writer, 
+    void ProcessAttributeKeys(const UsdArnoldWriter &writer, UsdArnoldPrimWriter &primWriter, 
         const SdfValueTypeName& typeName, const std::vector<T>& values, float motionStart, float motionEnd)
     {
         if (!values.empty())
-            ProcessAttribute(writer, typeName, values[0]);
+            ProcessAttribute(writer, primWriter, typeName, values[0]);
         // we're currently not supporting motion blur in primvars
     }
 
@@ -601,7 +606,7 @@ void UsdArnoldPrimWriter::_SanitizePrimName(std::string &name)
 
         if (c == '|')
             c = '/';
-        else if (c == '@' || c == '.' || c == ':' || c == '-')
+        else if (c == '@' || c == '.' || c == ':' || c == '-' || c == '*')
             c = '_';
 
         if (i == 0 && c != '/')
@@ -617,7 +622,7 @@ void UsdArnoldPrimWriter::_SanitizePrimName(std::string &name)
 }
 // Ensure a connected node is properly translated, handle the output attributes,
 // and return its name
-static inline std::string GetConnectedNode(UsdArnoldWriter& writer, AtNode* target, int outComp = -1)
+static inline std::string GetConnectedNode(UsdArnoldWriter& writer, AtNode* target, int outParam = -1, int outComp = -1)
 {
     // First, ensure the primitive was written to usd
     writer.WritePrimitive(target);
@@ -630,17 +635,34 @@ static inline std::string GetConnectedNode(UsdArnoldWriter& writer, AtNode* targ
     if (!targetPrim)
         return std::string();
 
+    const AtNodeEntry* nentry = AiNodeGetNodeEntry(target);
+    const AtParamEntry *outPentry = nullptr;
+    std::string outParamName;
+    if (outParam >= 0) {
+        // If we have an explicit output parameter name, we want to get its name and type.
+        outPentry = AiNodeEntryGetOutput(nentry, outParam);
+        outParamName = std::string(AiParamGetName(outPentry).c_str());
+        static std::string s_oslPrefix("param_");
+        // For OSL shaders, we want to remove the "param_" prefix from the arnold attribute as it's 
+        // not expected to be in the usd shaders. Thus when we convert back from usd to arnold it's added back
+        if (AiNodeIs(target, str::osl) && outParamName.length() > s_oslPrefix.length() && outParamName.substr(0, s_oslPrefix.length()) == s_oslPrefix) {
+            outParamName = outParamName.substr(s_oslPrefix.length());
+        }
+        outParamName = std::string("outputs:") + outParamName;
+    }
     // check the output type of this node
-    int targetEntryType = AiNodeEntryGetOutputType(AiNodeGetNodeEntry(target));
+    int targetEntryType = outPentry ? AiParamGetType(outPentry) : AiNodeEntryGetOutputType(nentry);
+    const TfToken outputName = outPentry ? TfToken(outParamName.c_str()) : _tokens->outputsOut;
+    
     if (outComp < 0) { // Connection on the full node output
         SdfValueTypeName type;
         const auto outputIterType = UsdArnoldPrimWriter::GetParamConversion(targetEntryType);
         if (outputIterType) {
             // Create the output attribute on the node, of the corresponding type
             // For now we call it outputs:out to be generic, but it could be called rgb, vec, float, etc...
-            UsdAttribute attr = targetPrim.CreateAttribute(_tokens->outputsOut, outputIterType->type, false);
+            UsdAttribute attr = targetPrim.CreateAttribute(outputName, outputIterType->type, false);
             // the connection will point at this output attribute
-            targetName += ".outputs:out";
+            targetName += std::string(".") + outputName.GetString();
         }
     } else { // connection on an output component (r, g, b, etc...)
         std::string compList;
@@ -664,9 +686,14 @@ static inline std::string GetConnectedNode(UsdArnoldWriter& writer, AtNode* targ
         if (outComp < (int)compList.length()) {
             // Let's create the output attribute for this component.
             // As of now, these components are always float
-            std::string outName = std::string("outputs:") + std::string(1, compList[outComp]);
+            std::string outName;
+            if (outPentry)
+                outName = outputName.GetString() + std::string(":") + std::string(1, compList[outComp]);
+            else
+                outName = std::string("outputs:") + std::string(1, compList[outComp]);
             UsdAttribute attr = targetPrim.CreateAttribute(TfToken(outName), SdfValueTypeNames->Float, false);
-            targetName += std::string(".") + outName;
+            targetName += std::string(".");
+            targetName += outName;
         }
     }
     return targetName;
@@ -718,119 +745,128 @@ static inline bool convertArnoldAttribute(
         switch (arrayType) {
             case AI_TYPE_BYTE: {
                 std::vector<VtArray<unsigned char> > vtMotionArray(numKeys);
-                unsigned char* arrayMap = (unsigned char*)AiArrayMap(array);
+                const unsigned char* arrayMap = (const unsigned char*)AiArrayMapConst(array);
                 for (unsigned int j = 0; j < numKeys; ++j) {
                     VtArray<unsigned char>& vtArr = vtMotionArray[j];
                     vtArr.resize(numElements);
-                    memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(unsigned char));
+                    if (numElements > 0)
+                        memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(unsigned char));
                 }
                 typeName = SdfValueTypeNames->UCharArray;
-                attrWriter.ProcessAttributeKeys(writer, typeName, vtMotionArray, motionStart, motionEnd);
-                AiArrayUnmap(array);
+                attrWriter.ProcessAttributeKeys(writer, primWriter, typeName, vtMotionArray, motionStart, motionEnd);
+                AiArrayUnmapConst(array);
                 break;
             }
             case AI_TYPE_INT: {
                 std::vector<VtArray<int> > vtMotionArray(numKeys);
-                int* arrayMap = (int*)AiArrayMap(array);
+                const int* arrayMap = (const int*)AiArrayMapConst(array);
                 for (unsigned int j = 0; j < numKeys; ++j) {
                     VtArray<int>& vtArr = vtMotionArray[j];
                     vtArr.resize(numElements);
-                    memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(int));
+                    if (numElements > 0)
+                        memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(int));
                 }
                 typeName = SdfValueTypeNames->IntArray;
-                attrWriter.ProcessAttributeKeys(writer, typeName, vtMotionArray, motionStart, motionEnd);
-                AiArrayUnmap(array);
+                attrWriter.ProcessAttributeKeys(writer, primWriter, typeName, vtMotionArray, motionStart, motionEnd);
+                AiArrayUnmapConst(array);
                 break;
             }
             case AI_TYPE_UINT: {
                 std::vector<VtArray<unsigned int> > vtMotionArray(numKeys);
-                unsigned int* arrayMap = (unsigned int*)AiArrayMap(array);
+                const unsigned int* arrayMap = (const unsigned int*)AiArrayMapConst(array);
                 for (unsigned int j = 0; j < numKeys; ++j) {
                     VtArray<unsigned int>& vtArr = vtMotionArray[j];
                     vtArr.resize(numElements);
-                    memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(unsigned int));
+                    if (numElements > 0)
+                        memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(unsigned int));
                 }
                 typeName = SdfValueTypeNames->UIntArray;
-                attrWriter.ProcessAttributeKeys(writer, typeName, vtMotionArray, motionStart, motionEnd);
-                AiArrayUnmap(array);
+                attrWriter.ProcessAttributeKeys(writer, primWriter, typeName, vtMotionArray, motionStart, motionEnd);
+                AiArrayUnmapConst(array);
                 break;
             }
             case AI_TYPE_BOOLEAN: {
                 std::vector<VtArray<bool> > vtMotionArray(numKeys);
-                bool* arrayMap = (bool*)AiArrayMap(array);
+                const bool* arrayMap = (const bool*)AiArrayMapConst(array);
                 for (unsigned int j = 0; j < numKeys; ++j) {
                     VtArray<bool>& vtArr = vtMotionArray[j];
                     vtArr.resize(numElements);
-                    memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(bool));
+                    if (numElements > 0)
+                        memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(bool));
                 }
                 typeName = SdfValueTypeNames->BoolArray;
-                attrWriter.ProcessAttributeKeys(writer, typeName, vtMotionArray, motionStart, motionEnd);
-                AiArrayUnmap(array);
+                attrWriter.ProcessAttributeKeys(writer, primWriter, typeName, vtMotionArray, motionStart, motionEnd);
+                AiArrayUnmapConst(array);
                 break;
             }
             case AI_TYPE_FLOAT: {
                 std::vector<VtArray<float> > vtMotionArray(numKeys);
-                float* arrayMap = (float*)AiArrayMap(array);
+                const float* arrayMap = (const float*)AiArrayMapConst(array);
                 for (unsigned int j = 0; j < numKeys; ++j) {
                     VtArray<float>& vtArr = vtMotionArray[j];
                     vtArr.resize(numElements);
-                    memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(float));
+                    if (numElements > 0)
+                        memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(float));
                 }
                 typeName = SdfValueTypeNames->FloatArray;
-                attrWriter.ProcessAttributeKeys(writer, typeName, vtMotionArray, motionStart, motionEnd);
-                AiArrayUnmap(array);
+                attrWriter.ProcessAttributeKeys(writer, primWriter, typeName, vtMotionArray, motionStart, motionEnd);
+                AiArrayUnmapConst(array);
                 break;
             }
             case AI_TYPE_RGB: {
                 std::vector<VtArray<GfVec3f> > vtMotionArray(numKeys);
-                GfVec3f* arrayMap = (GfVec3f*)AiArrayMap(array);
+                const GfVec3f* arrayMap = (GfVec3f*)AiArrayMapConst(array);
                 for (unsigned int j = 0; j < numKeys; ++j) {
                     VtArray<GfVec3f>& vtArr = vtMotionArray[j];
                     vtArr.resize(numElements);
-                    memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(GfVec3f));
+                    if (numElements > 0)
+                        memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(GfVec3f));
                 }
                 typeName = SdfValueTypeNames->Color3fArray;
-                attrWriter.ProcessAttributeKeys(writer, typeName, vtMotionArray, motionStart, motionEnd);
-                AiArrayUnmap(array);
+                attrWriter.ProcessAttributeKeys(writer, primWriter, typeName, vtMotionArray, motionStart, motionEnd);
+                AiArrayUnmapConst(array);
                 break;
             }
             case AI_TYPE_VECTOR: {
                 std::vector<VtArray<GfVec3f> > vtMotionArray(numKeys);
-                GfVec3f* arrayMap = (GfVec3f*)AiArrayMap(array);
+                const GfVec3f* arrayMap = (GfVec3f*)AiArrayMapConst(array);
                 for (unsigned int j = 0; j < numKeys; ++j) {
                     VtArray<GfVec3f>& vtArr = vtMotionArray[j];
                     vtArr.resize(numElements);
-                    memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(GfVec3f));
+                    if (numElements > 0)
+                        memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(GfVec3f));
                 }
                 typeName = SdfValueTypeNames->Vector3fArray;
-                attrWriter.ProcessAttributeKeys(writer, typeName, vtMotionArray, motionStart, motionEnd);
-                AiArrayUnmap(array);
+                attrWriter.ProcessAttributeKeys(writer, primWriter, typeName, vtMotionArray, motionStart, motionEnd);
+                AiArrayUnmapConst(array);
                 break;
             }
             case AI_TYPE_RGBA: {
                 std::vector<VtArray<GfVec4f> > vtMotionArray(numKeys);
-                GfVec4f* arrayMap = (GfVec4f*)AiArrayMap(array);
+                const GfVec4f* arrayMap = (GfVec4f*)AiArrayMapConst(array);
                 for (unsigned int j = 0; j < numKeys; ++j) {
                     VtArray<GfVec4f>& vtArr = vtMotionArray[j];
                     vtArr.resize(numElements);
-                    memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(GfVec4f));
+                    if (numElements > 0)
+                        memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(GfVec4f));
                 }
                 typeName = SdfValueTypeNames->Color4fArray;
-                attrWriter.ProcessAttributeKeys(writer, typeName, vtMotionArray, motionStart, motionEnd);
-                AiArrayUnmap(array);
+                attrWriter.ProcessAttributeKeys(writer, primWriter, typeName, vtMotionArray, motionStart, motionEnd);
+                AiArrayUnmapConst(array);
                 break;
             }
             case AI_TYPE_VECTOR2: {
                 std::vector<VtArray<GfVec2f> > vtMotionArray(numKeys);
-                GfVec2f* arrayMap = (GfVec2f*)AiArrayMap(array);
+                const GfVec2f* arrayMap = (GfVec2f*)AiArrayMapConst(array);
                 for (unsigned int j = 0; j < numKeys; ++j) {
                     VtArray<GfVec2f>& vtArr = vtMotionArray[j];
                     vtArr.resize(numElements);
-                    memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(GfVec2f));
+                    if (numElements > 0)
+                        memcpy(&vtArr[0], &arrayMap[j * numElements], numElements * sizeof(GfVec2f));
                 }
                 typeName = SdfValueTypeNames->Float2Array;
-                attrWriter.ProcessAttributeKeys(writer, typeName, vtMotionArray, motionStart, motionEnd);
-                AiArrayUnmap(array);
+                attrWriter.ProcessAttributeKeys(writer, primWriter, typeName, vtMotionArray, motionStart, motionEnd);
+                AiArrayUnmapConst(array);
                 break;
             }
             case AI_TYPE_STRING: {
@@ -841,12 +877,12 @@ static inline bool convertArnoldAttribute(
                     vtArr[i] = str.c_str();
                 }
                 typeName = SdfValueTypeNames->StringArray;
-                attrWriter.ProcessAttribute(writer, typeName, vtArr);
+                attrWriter.ProcessAttribute(writer, primWriter, typeName, vtArr);
                 break;
             }
             case AI_TYPE_MATRIX: {
                 std::vector<VtArray<GfMatrix4d> > vtMotionArray(numKeys);
-                AtMatrix* arrayMap = (AtMatrix*)AiArrayMap(array);
+                const AtMatrix* arrayMap = (AtMatrix*)AiArrayMapConst(array);
                 if (arrayMap) {
                     int index = 0;
                     for (unsigned int j = 0; j < numKeys; ++j) {
@@ -859,9 +895,9 @@ static inline bool convertArnoldAttribute(
                         }
                     }
                     typeName = SdfValueTypeNames->Matrix4dArray;
-                    attrWriter.ProcessAttributeKeys(writer, typeName, vtMotionArray, motionStart, motionEnd);
+                    attrWriter.ProcessAttributeKeys(writer, primWriter, typeName, vtMotionArray, motionStart, motionEnd);
                 }
-                AiArrayUnmap(array);
+                AiArrayUnmapConst(array);
                 break;
             }
 
@@ -880,12 +916,12 @@ static inline bool convertArnoldAttribute(
                 }
 
                 if (strcmp(paramName, "shader") == 0 && numElements == 1) {
-                    if (vtArr[0] == "ai_default_reflection_shader") {
+                    if (vtArr[0] == "ai_default_reflection_shader" || vtArr[0].empty()) {
                         break;
                     }
                 }
                 typeName = SdfValueTypeNames->StringArray;
-                attrWriter.ProcessAttribute(writer, typeName, vtArr);
+                attrWriter.ProcessAttribute(writer, primWriter, typeName, vtArr);
                 break;
             }
             default:
@@ -902,10 +938,11 @@ static inline bool convertArnoldAttribute(
                 indexStr = std::to_string(i);
                 paramElemName = paramName + std::string("[") + indexStr + std::string("]");
                 int outComp = -1;
-                AtNode* arrayLink = AiNodeGetLink(node, paramElemName.c_str(), &outComp);
+                int outParam = -1;
+                AtNode* arrayLink = AiNodeGetLinkOutput(node, paramElemName.c_str(), outParam, outComp);
                 if (arrayLink == nullptr)
                     continue;
-                std::string targetName = GetConnectedNode(writer, arrayLink, outComp);
+                std::string targetName = GetConnectedNode(writer, arrayLink, outParam, outComp);
 
                 paramElemName = attrWriter.GetAttr().GetName().GetText();
                 paramElemName += std::string(":i") + indexStr;
@@ -921,15 +958,16 @@ static inline bool convertArnoldAttribute(
         }
         if (iterType != nullptr && iterType->f != nullptr) {
             VtValue value = iterType->f(node, AtString(paramName));
-            attrWriter.ProcessAttribute(writer, iterType->type, value);
+            attrWriter.ProcessAttribute(writer, primWriter, iterType->type, value);
         }
 
         if (isLinked) {
             int outComp = -1;
-            AtNode* target = AiNodeGetLink(node, AtString(paramName), &outComp);
+            int outParam = -1;
+            AtNode* target = AiNodeGetLinkOutput(node, AtString(paramName), outParam, outComp);
             // Get the link on the arnold node
-            if (target) {
-                std::string targetName = GetConnectedNode(writer, target, outComp);
+            if (target) {            
+                std::string targetName = GetConnectedNode(writer, target, outParam, outComp);
                 // Process the connection
                 if (!targetName.empty())
                     attrWriter.AddConnection(SdfPath(targetName));
@@ -1015,9 +1053,9 @@ static inline bool convertArnoldAttribute(
                     
                     // check if this channel is linked and connect the corresponding adapter attr.
                     // Note that we can call AiNodeGetLink with e.g. attr.r, attr.x, etc...
-                    AtNode* channelTarget = AiNodeGetLink(node, channelName.c_str(), &outComp);
+                    AtNode* channelTarget = AiNodeGetLinkOutput(node, channelName.c_str(), outParam, outComp);
                     if (channelTarget) {
-                        std::string channelTargetName = GetConnectedNode(writer, channelTarget, outComp);
+                        std::string channelTargetName = GetConnectedNode(writer, channelTarget, outParam, outComp);
                         if (!channelTargetName.empty())
                             attributes[i].AddConnection(SdfPath(channelTargetName));
                     }
@@ -1076,6 +1114,9 @@ void UsdArnoldPrimWriter::_WriteArnoldParameters(
     while (!AiUserParamIteratorFinished(iter)) {
         const AtUserParamEntry* paramEntry = AiUserParamIteratorGetNext(iter);
         const char* paramName = AiUserParamGetName(paramEntry);
+        if (!_exportedAttrs.empty() &&
+            std::find(_exportedAttrs.begin(), _exportedAttrs.end(), std::string(paramName)) != _exportedAttrs.end())
+            continue;
         attrs.insert(paramName);
         UsdArnoldPrimvarWriter paramWriter(node, prim, paramEntry, writer);
         convertArnoldAttribute(node, prim, writer, *this, paramWriter);
@@ -1118,26 +1159,65 @@ bool UsdArnoldPrimWriter::WriteAttribute(
 void UsdArnoldPrimWriter::_WriteMatrix(UsdGeomXformable& xformable, const AtNode* node, UsdArnoldWriter& writer)
 {
     _exportedAttrs.insert("matrix");
+
+    const UsdPrim &prim = xformable.GetPrim();
+    const AtUniverse* universe = writer.GetUniverse();
+
+    AtMatrix invParentMtx = AiM4Identity();
+    bool applyInvParentMtx = false;
+    // Iterator through USD parents until we find one matching an arnold node.
+    // This node's matrix will give us the parent transform at this level of the USD hierarchy.
+    // We'll need to apply the inverse of this transform to our node's matrix so that its final
+    // world transform matches the arnold scene #2415
+    for (UsdPrim p = prim.GetParent(); !p.IsPseudoRoot(); p = p.GetParent()) {
+        
+        // By default the arnold node name is the same as the usd prim path, 
+        // unless we authored primvars:arnold:name on the primitive
+        std::string parentName = p.GetPath().GetString();
+        UsdAttribute parentNameAttr = p.GetAttribute(str::t_primvars_arnold_name);
+        if (parentNameAttr && parentNameAttr.HasAuthoredValue()) {
+            VtValue parentNameValue;
+            if (parentNameAttr.Get(&parentNameValue) && parentNameValue.IsHolding<std::string>())
+                parentName = parentNameValue.UncheckedGet<std::string>();
+        }
+        
+        AtNode *parent = AiNodeLookUpByName(universe, AtString(parentName.c_str()));
+        if (parent == nullptr)
+            continue;
+        // Special case for mesh lights pointing at our current mesh. Their transform will not be authored
+        // to USD so we must skip it here.
+        if (AiNodeIs(parent, str::mesh_light) && AiNodeGetPtr(parent, str::mesh) == (void*)node)
+            continue;
+        
+        AtMatrix parentMatrix = AiNodeGetMatrix(parent, str::matrix);
+        if (!AiM4IsIdentity(parentMatrix)) {
+            invParentMtx = AiM4Invert(parentMatrix);
+            applyInvParentMtx = true;
+        }
+        break;
+    }
+    
     AtArray* array = AiNodeGetArray(node, AtString("matrix"));
-    if (array == nullptr)
+    unsigned int numKeys = array ? AiArrayGetNumKeys(array) : 1;
+    const AtMatrix* matrices = array ? (const AtMatrix*)AiArrayMapConst(array) : nullptr;
+    if (matrices == nullptr && !applyInvParentMtx)
         return;
 
-    unsigned int numKeys = AiArrayGetNumKeys(array);
+    bool hasMatrix = applyInvParentMtx;
 
-    AtMatrix* matrices = (AtMatrix*)AiArrayMap(array);
-    if (matrices == nullptr)
-        return;
-
-    bool hasMatrix = false;
-
-    for (unsigned int i = 0; i < numKeys; ++i) {
-        if (!AiM4IsIdentity(matrices[i])) {
-            hasMatrix = true;
+    if (matrices && !hasMatrix) {
+        for (unsigned int i = 0; i < numKeys; ++i) {
+            if (!AiM4IsIdentity(matrices[i])) {
+                hasMatrix = true;
+            }
         }
     }
     // Identity matrix, nothing to write
-    if (!hasMatrix)
+    if (!hasMatrix) {
+        if (matrices)
+            AiArrayUnmapConst(array);
         return;
+    }
 
     UsdGeomXformOp xformOp = xformable.MakeMatrixXform();
     UsdAttribute attr = xformOp.GetAttr();
@@ -1150,7 +1230,7 @@ void UsdArnoldPrimWriter::_WriteMatrix(UsdGeomXformable& xformable, const AtNode
         // skipped a few lines above. We need to set it now
         // before we call SetAttribute (see #871)
         if (!attr.Get(&previousVal)) {
-            GfMatrix4d m;
+            GfMatrix4d m(1.0);
             attr.Set(m);
         }
     }
@@ -1165,7 +1245,9 @@ void UsdArnoldPrimWriter::_WriteMatrix(UsdGeomXformable& xformable, const AtNode
     float time = _motionStart;
 
     for (unsigned int k = 0; k < numKeys; ++k) {
-        AtMatrix& mtx = matrices[k];
+        AtMatrix mtx = matrices ? matrices[k] : AiM4Identity();
+        if (applyInvParentMtx)
+            mtx = AiM4Mult(mtx, invParentMtx);
         for (int i = 0; i < 4; ++i) {
             for (int j = 0; j < 4; ++j) {
                 m[i][j] = mtx[i][j];
@@ -1174,10 +1256,24 @@ void UsdArnoldPrimWriter::_WriteMatrix(UsdGeomXformable& xformable, const AtNode
         writer.SetAttribute(attr, GfMatrix4d(m), (hasMotion) ? &time : nullptr);
         time += timeDelta;
     }
-    AiArrayUnmap(array);
+    AiArrayUnmapConst(array);
 }
 
-static void processMaterialBinding(AtNode* shader, AtNode* displacement, UsdPrim& prim, UsdArnoldWriter& writer)
+// A shape is rendered as a volume either when it's a native volume node, or when
+// it's a polymesh with a positive step_size (an implicit / mesh volume). This must
+// stay consistent with the reader's IsVolume() (see reader/read_geometry.cpp),
+// otherwise volume shaders get wired into the surface slot and are dropped at import
+// (falling back to _fallbackVolume).
+static bool IsVolumeShape(const AtNode* node)
+{
+    if (AiNodeIs(node, str::volume))
+        return true;
+    if (AiNodeIs(node, str::polymesh))
+        return AiNodeGetFlt(node, str::step_size) > AI_EPSILON;
+    return false;
+}
+
+static void processMaterialBinding(AtNode* shader, AtNode* displacement, UsdPrim& prim, UsdArnoldWriter& writer, bool isVolume = false)
 {
    
     // Special case : by default when no shader is assigned, the shader that is returned
@@ -1198,9 +1294,18 @@ static void processMaterialBinding(AtNode* shader, AtNode* displacement, UsdPrim
 
     std::string shaderName = (shader) ? UsdArnoldPrimWriter::GetArnoldNodeName(shader, writer) : "";
     std::string dispName = (displacement) ? UsdArnoldPrimWriter::GetArnoldNodeName(displacement, writer) : "";
+    std::string materialName;    
+    UsdShadeMaterial mat;
 
-    UsdShadeMaterial mat = UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial();
-    std::string materialName;
+    // Find if there is an existing material binding to this direct primitive
+    // i.e. without taking into account parent primitives #2501
+    UsdRelationship matRel = UsdShadeMaterialBindingAPI(prim).GetDirectBindingRel();
+    SdfPathVector matTargets;
+    matRel.GetTargets(&matTargets);
+    if (!matTargets.empty()) {
+        mat = UsdShadeMaterial(writer.GetUsdStage()->GetPrimAtPath(matTargets[0]));
+    }
+    const bool reusedMaterial = static_cast<bool>(mat);
     if (mat) {
         materialName = mat.GetPath().GetString();
     } else {
@@ -1229,6 +1334,27 @@ static void processMaterialBinding(AtNode* shader, AtNode* displacement, UsdPrim
         UsdShadeMaterialBindingAPI::Apply(prim).Bind(mat);
     }
 
+    // A shape rendered as a volume uses only the volume terminal. If the bound
+    // material already exposes a surface terminal (e.g. a UsdPreviewSurface that
+    // MaxUSD authors for interop), strip it: UsdImaging's Hydra-1 material
+    // adapter builds the surface terminal and then SKIPS the volume one
+    // ("surface XOR volume" in UsdImagingMaterialAdapter::GetMaterialResource),
+    // so the volume shape would get no shader and render black. Removing the
+    // surface terminal lets ComputeSurfaceSource return empty, so the volume
+    // terminal is built for all code paths. See MAXTOA-2033.
+    if (isVolume && mat) {
+        static const TfToken s_surfaceOutputs[] = {
+            TfToken("outputs:surface"),         // universal render context
+            TfToken("outputs:arnold:surface"),  // arnold render context
+            TfToken("outputs:mtlx:surface")     // materialx render context
+        };
+        UsdPrim matPrim = mat.GetPrim();
+        for (const TfToken& outputName : s_surfaceOutputs) {
+            if (matPrim.HasProperty(outputName))
+                matPrim.RemoveProperty(outputName);
+        }
+    }
+
     // Now bind the eventual surface shader and displacement to the material.
 
     // Store the previous writer scope, and set a new one based on the material name.
@@ -1242,22 +1368,59 @@ static void processMaterialBinding(AtNode* shader, AtNode* displacement, UsdPrim
     std::string materialPath = TfGetPathName(shaderName);
     if (materialPath != "/")
         writer.SetStripHierarchy(materialPath);
-    
+
+    // A material authored by another exporter (e.g. the MaterialX or UsdPreviewSurface shaders
+    // written by MayaUSD) can already hold shader prims with the same names as the arnold ones,
+    // since both are named after the DCC nodes. Writing on top of them would mix both render
+    // contexts in a single prim, overriding its info:id and appending connections. So if the
+    // material has any child that isn't an arnold shader, we author the whole arnold shading
+    // tree in a dedicated "arnold" node graph under the material. Materials created by the
+    // writer on a previous frame only hold arnold shaders and keep their layout.
+    UsdShadeNodeGraph arnoldNodeGraph;
+    if (reusedMaterial) {
+        const SdfPath arnoldScopePath(materialName + "/arnold");
+        bool useArnoldScope = static_cast<bool>(writer.GetUsdStage()->GetPrimAtPath(arnoldScopePath));
+        for (const UsdPrim& child : mat.GetPrim().GetChildren()) {
+            if (useArnoldScope)
+                break;
+            TfToken shaderId;
+            useArnoldScope = !child.IsA<UsdShadeShader>() || !UsdShadeShader(child).GetShaderId(&shaderId) ||
+                             !TfStringStartsWith(shaderId.GetString(), "arnold:");
+        }
+        if (useArnoldScope) {
+            arnoldNodeGraph = UsdShadeNodeGraph::Define(writer.GetUsdStage(), arnoldScopePath);
+            writer.SetScope(arnoldScopePath.GetString());
+        }
+    }
+    // Connect a material terminal to the "out" output of an arnold shader. When the shading tree
+    // is in the "arnold" node graph, USD encapsulation rules require the material output to point
+    // at an output of its immediate child, so we route the connection through a node graph output.
+    auto connectTerminal = [&](UsdShadeOutput& matOutput, const std::string& shaderPrimName, const TfToken& ngOutputName) {
+        SdfPath shaderOutputPath(shaderPrimName + std::string(".outputs:out"));
+        if (arnoldNodeGraph) {
+            UsdShadeOutput ngOutput = arnoldNodeGraph.CreateOutput(ngOutputName, SdfValueTypeNames->Token);
+            ngOutput.ConnectToSource(shaderOutputPath);
+            matOutput.ConnectToSource(ngOutput);
+        } else {
+            matOutput.ConnectToSource(shaderOutputPath);
+        }
+    };
+
     const TfToken arnoldContext("arnold");
     if (shader) {
         // Write the surface shader under the material's scope.
         // Here we only want to consider the last name in the prim 
         // hierarchy, so we're stripping the scope here
-        const char *prevName = AiNodeGetName(shader);
         writer.WritePrimitive(shader); 
         
-        UsdShadeOutput surfaceOutput = mat.CreateSurfaceOutput(arnoldContext);
+        UsdShadeOutput shaderOutput = isVolume ? 
+            mat.CreateVolumeOutput(arnoldContext) : mat.CreateSurfaceOutput(arnoldContext);
         // retrieve the new shader name (with the material scope applied)
         shaderName = UsdArnoldPrimWriter::GetArnoldNodeName(shader, writer);
         if (writer.GetUsdStage()->GetPrimAtPath(SdfPath(shaderName))) {
             // Connect the surface shader output to the material
-            std::string surfaceTargetName = shaderName + std::string(".outputs:out");
-            surfaceOutput.ConnectToSource(SdfPath(surfaceTargetName));
+            static const TfToken surfaceToken("surface"), volumeToken("volume");
+            connectTerminal(shaderOutput, shaderName, isVolume ? volumeToken : surfaceToken);
         }
     }
     if (displacement) {
@@ -1268,8 +1431,8 @@ static void processMaterialBinding(AtNode* shader, AtNode* displacement, UsdPrim
         dispName = UsdArnoldPrimWriter::GetArnoldNodeName(displacement, writer);
         if (writer.GetUsdStage()->GetPrimAtPath(SdfPath(dispName))) {
             // Connect the displacement shader output to the material
-            std::string dispTargetName = dispName + std::string(".outputs:out");
-            dispOutput.ConnectToSource(SdfPath(dispTargetName));
+            static const TfToken displacementToken("displacement");
+            connectTerminal(dispOutput, dispName, displacementToken);
         }
     }
     // Restore the previous scope
@@ -1311,6 +1474,15 @@ void UsdArnoldPrimWriter::_WriteMaterialBinding(
             unsigned char* shidxs = (unsigned char*)AiArrayMap(shidxsArray);
 
             unsigned int numSubsets = AiMax(numShaders, numDisp);
+            if (writer.GetAppendFile()) {
+                // If we are in append mode, we want to check if the subsets already exist, in which case
+                // we don't want to create them again
+                std::vector<UsdGeomSubset> prevSubsets = UsdGeomSubset::GetGeomSubsets(geom, _tokens->face);
+                if (prevSubsets.size() >= numSubsets) {
+                    AiArrayUnmap(shidxsArray);
+                    return;
+                }
+            }
             for (unsigned int i = 0; i < numSubsets; ++i) {
                 AtNode* shader = (i < numShaders) ? (AtNode*)AiArrayGetPtr(shaders, i) : nullptr;
                 AtNode* displacement = (i < numDisp) ? (AtNode*)AiArrayGetPtr(displacements, i) : nullptr;
@@ -1331,7 +1503,7 @@ void UsdArnoldPrimWriter::_WriteMaterialBinding(
                 UsdPrim subsetPrim = subset.GetPrim();
 
                 // Process the material binding on the subset primitive
-                processMaterialBinding(shader, displacement, subsetPrim, writer);
+                processMaterialBinding(shader, displacement, subsetPrim, writer, IsVolumeShape(node));
             }
             AiArrayUnmap(shidxsArray);
             return;
@@ -1343,5 +1515,5 @@ void UsdArnoldPrimWriter::_WriteMaterialBinding(
     static const AtString polymesh_str("polymesh");
     AtNode* displacement = (AiNodeIs(node, polymesh_str)) ? (AtNode*)AiNodeGetPtr(node, AtString("disp_map")) : nullptr;
 
-    processMaterialBinding(shader, displacement, prim, writer);
+    processMaterialBinding(shader, displacement, prim, writer, IsVolumeShape(node));
 }

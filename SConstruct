@@ -24,11 +24,11 @@ SetOption('warn', 'no-python-version')
 sys.path = [os.path.abspath(os.path.join('tools'))] + sys.path
 
 from utils import system, configure
-from utils.system import IS_WINDOWS, IS_LINUX, IS_DARWIN
+from utils.system import is_windows, is_linux, is_darwin
 from utils.build_tools import *
 
 # Allowed compilers
-if IS_WINDOWS:
+if is_windows:
     ALLOWED_COMPILERS = ['msvc', 'icc']
     arnold_default_api_lib = os.path.join('$ARNOLD_PATH', 'lib')
 else:
@@ -63,11 +63,11 @@ vars = Variables('custom.py')
 vars.AddVariables(
     PathVariable('BUILD_DIR', 'Directory where temporary build files are placed by scons', 'build', PathVariable.PathIsDirCreate),
     PathVariable('REFERENCE_DIR', 'Directory where the test reference images are stored.', 'testsuite', PathVariable.PathIsDirCreate),
-    EnumVariable('MODE', 'Set compiler configuration', 'opt', allowed_values=('opt', 'debug', 'profile')),
-    EnumVariable('WARN_LEVEL', 'Set warning level', 'none', allowed_values=('strict', 'warn-only', 'none')),
+    EnumVariable('MODE', 'Set compiler configuration', 'opt', allowed_values=('opt', 'dev', 'debug', 'profile')),
+    EnumVariable('WARN_LEVEL', 'Set warning level', 'warn-only', allowed_values=('strict', 'warn-only', 'none')),
     StringVariable('COMPILER', 'Set compiler to use', ALLOWED_COMPILERS[0], compiler_validator),
     PathVariable('SHCXX', 'C++ compiler used for generating shared-library objects', None),
-    EnumVariable('CXX_STANDARD', 'C++ standard for gcc/clang.', '11', allowed_values=('11', '14', '17', '20')),
+    EnumVariable('CXX_STANDARD', 'C++ standard for gcc/clang.', '17', allowed_values=('11', '14', '17', '20')),
     BoolVariable('SHOW_CMDS', 'Display the actual command lines used for building', False),
     BoolVariable('COLOR_CMDS' , 'Display colored output messages when building', False),
     PathVariable('ARNOLD_PATH', 'Arnold installation root', os.getenv('ARNOLD_PATH', None), PathVariable.PathIsDir),
@@ -84,7 +84,7 @@ vars.AddVariables(
     BoolVariable('INSTALL_USD_PLUGIN_RESOURCES', 'Also install the content $USD_PATH/plugin/usd', False),
     # 'static'  will expect a static monolithic library "libusd_m". When doing a monolithic build of USD, this 
     # library can be found in the build/pxr folder
-    PathVariable('BOOST_INCLUDE', 'Where to find Boost includes', os.path.join('$USD_PATH', 'include', 'boost-1_61'), PathVariable.PathIsDir),
+    PathVariable('BOOST_INCLUDE', 'Where to find Boost includes', '.', PathVariable.PathIsDir),
     PathVariable('BOOST_LIB', 'Where to find Boost libraries', '.', PathVariable.PathIsDir),
     BoolVariable('BOOST_ALL_NO_LIB', 'Disable automatic linking of boost libraries on Windows.', False),
     PathVariable('PYTHON_INCLUDE', 'Where to find Python includes (pyconfig.h)', os.getenv('PYTHON_INCLUDE', None)),
@@ -96,7 +96,7 @@ vars.AddVariables(
     # Google test dependency
     PathVariable('GOOGLETEST_PATH', 'Google Test installation root', '.', PathVariable.PathAccept),
     PathVariable('GOOGLETEST_INCLUDE', 'Where to find Google Test includes', os.path.join('$GOOGLETEST_PATH', 'include'), PathVariable.PathAccept),
-    PathVariable('GOOGLETEST_LIB', 'Where to find Google Test libraries', os.path.join('$GOOGLETEST_PATH', 'lib64' if IS_LINUX else 'lib'), PathVariable.PathAccept),
+    PathVariable('GOOGLETEST_LIB', 'Where to find Google Test libraries', os.path.join('$GOOGLETEST_PATH', 'lib64' if is_linux else 'lib'), PathVariable.PathAccept),
     BoolVariable('ENABLE_UNIT_TESTS', 'Whether or not to enable C++ unit tests. This feature requires Google Test.', False),
     EnumVariable('TEST_ORDER', 'Set the execution order of tests to be run', 'reverse', allowed_values=('normal', 'reverse')),
     EnumVariable('SHOW_TEST_OUTPUT', 'Display the test log as it is being run', 'single', allowed_values=('always', 'never', 'single')),
@@ -106,9 +106,9 @@ vars.AddVariables(
     PathVariable('PREFIX', 'Directory to install under', '.', PathVariable.PathIsDirCreate),
     PathVariable('PREFIX_PROCEDURAL', 'Directory to install the procedural under.', os.path.join('$PREFIX', 'procedural'), PathVariable.PathIsDirCreate),
     PathVariable('PREFIX_RENDER_DELEGATE', 'Directory to install the render delegate under.', os.path.join('$PREFIX', 'plugin'), PathVariable.PathIsDirCreate),
-    PathVariable('PREFIX_NDR_PLUGIN', 'Directory to install the ndr plugin under.', os.path.join('$PREFIX', 'plugin'), PathVariable.PathIsDirCreate),
+    PathVariable('PREFIX_NDR_PLUGIN', 'Directory to install the node registry plugin under.', os.path.join('$PREFIX', 'plugin'), PathVariable.PathIsDirCreate),
     PathVariable('PREFIX_USD_IMAGING_PLUGIN', 'Directory to install the usd imaging plugin under.', os.path.join('$PREFIX', 'plugin'), PathVariable.PathIsDirCreate),
-    PathVariable('PREFIX_SCENE_DELEGATE', 'Directory to install the scene delegate under.', os.path.join('$PREFIX', 'plugin'), PathVariable.PathIsDirCreate),
+    PathVariable('PREFIX_SCENE_INDEX_PLUGIN', 'Directory to install the scene index plugin under.', os.path.join('$PREFIX', 'plugin'), PathVariable.PathIsDirCreate),
     PathVariable('PREFIX_HEADERS', 'Directory to install the headers under.', os.path.join('$PREFIX', 'include'), PathVariable.PathIsDirCreate),
     PathVariable('PREFIX_SCHEMAS', 'Directory to install the schemas under.', os.path.join('$PREFIX', 'schema'), PathVariable.PathIsDirCreate),
     PathVariable('PREFIX_BIN', 'Directory to install the binaries under.', os.path.join('$PREFIX', 'bin'), PathVariable.PathIsDirCreate),
@@ -118,30 +118,44 @@ vars.AddVariables(
     BoolVariable('BUILD_RENDER_DELEGATE', 'Whether or not to build the hydra render delegate.', True),
     BoolVariable('BUILD_NDR_PLUGIN', 'Whether or not to build the node registry plugin.', True),
     BoolVariable('BUILD_USD_IMAGING_PLUGIN', 'Whether or not to build the usdImaging plugin.', True),
+    BoolVariable('BUILD_SCENE_INDEX_PLUGIN', 'Whether or not to build the scene index plugin.', False),
+    BoolVariable('MTOA_BUILD', 'Build MtoA-specific scene index plugin.', False),
+    BoolVariable('HOUDINI_BUILD', 'Build Houdini-specific scene index plugins (e.g. the HD_HairDeform velocity fix).', False),
     BoolVariable('BUILD_PROCEDURAL', 'Whether or not to build the arnold procedural.', True),
-    BoolVariable('BUILD_SCENE_DELEGATE', 'Whether or not to build the arnold scene delegate.', False),
     BoolVariable('BUILD_TESTSUITE', 'Whether or not to build the testsuite.', True),
     BoolVariable('BUILD_DOCS', 'Whether or not to build the documentation.', True),
     BoolVariable('PROC_SCENE_FORMAT', 'Whether or not to build the procedural with a scene format plugin.', True),
     BoolVariable('DISABLE_CXX11_ABI', 'Disable the use of the CXX11 abi for gcc/clang', False),
-    BoolVariable('ENABLE_HYDRA_IN_USD_PROCEDURAL', 'Enable building hydra render delegate in the usd procedural', False),
+    BoolVariable('ENABLE_HYDRA_IN_USD_PROCEDURAL', 'Enable building hydra render delegate in the usd procedural', True),
+    BoolVariable('ENABLE_SHARED_ARRAYS', 'Enable the use of shared arrays in hydra', False),
+    BoolVariable('ENABLE_HYDRA2', 'Traverse the stage with the scene index (Hydra 2) by default. The USDIMAGINGGL_ENGINE_ENABLE_SCENE_INDEX environment variable overrides this at runtime. Unrelated to BUILD_SCENE_INDEX_PLUGIN, which must stay enabled either way since Hydra 1 needs the scene index filters too.', True),
+    BoolVariable('ENABLE_TRACING', 'Enable USD trace instrumentation (TRACE_FUNCTION/TRACE_SCOPE).', False),
+    BoolVariable('ENABLE_SYMBOLS', 'Keep what separate symbol files are made from after the build: debug info in opt mode, a build-id on Linux, the installed .pdb of each binary in MSVC opt builds, and the debug map of the procedural on macOS.', False),
     BoolVariable('BUILD_USDGENSCHEMA_ARNOLD', 'Whether or not to build the simplified usdgenschema', False),
     BoolVariable('IGNORE_ARCH_FLAGS', 'Ignore the arch flags when compiling usdgenschema', False),
+    BoolVariable('BUILD_TURNTABLE', 'Whether or not to build the turntable tool', False),
     StringVariable('BOOST_LIB_NAME', 'Boost library name pattern', 'boost_%s'),
     StringVariable('TBB_LIB_NAME', 'TBB library name pattern', '%s'),
     StringVariable('USD_MONOLITHIC_LIBRARY', 'Name of the USD monolithic library', 'usd_ms'),
     StringVariable('PYTHON_LIB_NAME', 'Name of the python library', 'python27'),
     StringVariable('USD_PROCEDURAL_NAME', 'Name of the usd procedural.', 'usd'),
+    BoolVariable('DIRECT_OUTPUTS_CPU_BUFFER', 'If true, the accelerated viewport is read back into CPU buffers through Map() instead of GL textures through GetResource(), for hosts that no longer display the latter', False),
+    BoolVariable('HYDRA_NORMALIZE_DEPTH', 'If true, return a normalized depth by using the P AOV. Otherwise, simply return the Z AOV for the depth', True),
     StringVariable('USDGENSCHEMA_CMD', 'Custom command to run usdGenSchema', None),
     StringVariable('TESTSUITE_OUTPUT', 'Optional output path where the testsuite results are saved', None),
+    StringVariable('TESTSUITE_PYTHON', 'Python interpreter of the USD being tested, running the python interactive render delegate tests (<USD_PATH>/bin/python3 by default)', os.getenv('TESTSUITE_PYTHON', '')),
     StringVariable('JUNIT_TESTSUITE_NAME', 'Optional name for the JUnit report', None),
+    StringVariable('JUNIT_TESTSUITE_URL', 'Optional URL for the JUnit report', None),
     BoolVariable('REPORT_ONLY_FAILED_TESTS', 'Only failed test will be kept', False),
-    StringVariable('TIMELIMIT', 'Time limit for each test (in seconds)', '300'),
+    StringVariable('TIMELIMIT', 'Time limit for each test (in seconds)', '60'),
+    ListVariable('TESTSUITE_PASSES', 'Test passes to enable', None, ['usd','hydra','hydra2']),
     ('TEST_PATTERN', 'Glob pattern of tests to be run', 'test_*'),
-    ('KICK_PARAMS', 'Additional parameters for kick', '-v 6')
+    ('KICK_PARAMS', 'Additional parameters for kick', '-v 6'),
+    ('TESTSUITE_RERUNS_FAILED', 'Numbers of reruns of failed test to detect instability', 1),
+    ('TESTSUITE_INSTABILITY_THRESHOLD', 'Make the testsuite fail if the unstable test count is above the threshold percentage of the total test count', 0.1)
 )
 
-if IS_WINDOWS:
+if is_windows:
     vars.Add(('MSVC_VERSION', 'Version of MS Visual C++ Compiler to use', '14.2'))
     # If explicitely provided in the command line, MSVC_USE_SCRIPT will override the MSVC_VERSION.
     # MSVC_USE_SCRIPT should point to a "vcvars*.bat" script
@@ -150,7 +164,7 @@ if IS_WINDOWS:
 else:
     vars.Add(BoolVariable('RPATH_ADD_ARNOLD_BINARIES', 'Add Arnold binaries to the RPATH', False))
 
-if IS_DARWIN:
+if is_darwin:
     vars.Add(('SDK_VERSION', 'Version of the Mac OSX SDK to use', '')) # use system default
     vars.Add(PathVariable('SDK_PATH', 'Root path to installed OSX SDKs', '/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs'))
     vars.Add(('MACOS_VERSION_MIN', 'Minimum compatibility with Mac OSX', '10.11'))
@@ -169,7 +183,7 @@ REFERENCE_DIR = env.subst(env['REFERENCE_DIR'])
 SConsignFile(os.path.join(BUILD_DIR, '.sconsign.%s' % (SCons.__version__)))
 
 # We are disabling unit tests on MacOS for now.
-if IS_DARWIN:
+if is_darwin:
     env['ENABLE_UNIT_TESTS'] = False
 
 env['ARNOLD_ADP_DISABLE'] = "1"
@@ -181,8 +195,8 @@ def get_optional_env_path(env_name):
 USD_BUILD_MODE        = env['USD_BUILD_MODE']
 
 BUILD_USDGENSCHEMA_ARNOLD    = env['BUILD_USDGENSCHEMA_ARNOLD']
-BUILD_RENDER_DELEGATE        = env['BUILD_RENDER_DELEGATE'] if USD_BUILD_MODE != 'static' else False
-BUILD_SCENE_DELEGATE         = env['BUILD_SCENE_DELEGATE'] if USD_BUILD_MODE != 'static' else False
+BUILD_TURNTABLE              = env['BUILD_TURNTABLE']
+BUILD_RENDER_DELEGATE        = env['BUILD_RENDER_DELEGATE'] if USD_BUILD_MODE != 'static' or env['ENABLE_HYDRA_IN_USD_PROCEDURAL'] else False
 BUILD_PROCEDURAL             = env['BUILD_PROCEDURAL']
 BUILD_TESTSUITE              = env['BUILD_TESTSUITE']
 BUILD_DOCS                   = env['BUILD_DOCS']
@@ -190,16 +204,23 @@ BUILD_DOCS                   = env['BUILD_DOCS']
 USD_LIB_PREFIX        = env['USD_LIB_PREFIX']
 
 # if we want the hydra procedural to be enabled with a static USD, we need
-# schemas, usd_imaging and ndr plugins to be compiled as well. For shared / monolithic USD builds
+# schemas, usd_imaging and node registry plugins to be compiled as well. For shared / monolithic USD builds
 # we might want these modules to be built separately
 if BUILD_PROCEDURAL and env['ENABLE_HYDRA_IN_USD_PROCEDURAL'] and USD_BUILD_MODE == 'static':
     env['BUILD_SCHEMAS'] = True
     env['BUILD_USD_IMAGING_PLUGIN'] = True
     env['BUILD_NDR_PLUGIN'] = True
+    env['BUILD_RENDER_DELEGATE'] = True
+    # Scene index (hydra2) is on by default with the hydra procedural, but callers
+    # that only want the classic Hydra render delegate can still turn it off explicitly.
+    if 'BUILD_SCENE_INDEX_PLUGIN' not in ARGUMENTS:
+        env['BUILD_SCENE_INDEX_PLUGIN'] = True
 
 BUILD_SCHEMAS                = env['BUILD_SCHEMAS']
 BUILD_NDR_PLUGIN             = env['BUILD_NDR_PLUGIN']
 BUILD_USD_IMAGING_PLUGIN     = env['BUILD_USD_IMAGING_PLUGIN'] if BUILD_SCHEMAS else False
+BUILD_SCENE_INDEX_PLUGIN     = env['BUILD_SCENE_INDEX_PLUGIN']
+BUILD_RENDER_DELEGATE        = env['BUILD_RENDER_DELEGATE']
 
 # Set default amount of threads set to the cpu counts in this machine.
 # This can be overridden through command line by setting e.g. "abuild -j 1"
@@ -210,7 +231,7 @@ env['USD_LIB_AS_SOURCE'] = None
 # then we have to remove it, since gcc and clang automatically substitutes it on
 # non windows platforms. If the prefix does not start with lib, then we have to
 # force scons to properly link against libs named in a non-standard way.
-if not IS_WINDOWS:
+if not is_windows:
     if USD_LIB_PREFIX.startswith('lib'):
         USD_LIB_PREFIX = USD_LIB_PREFIX[3:]
     else:
@@ -226,8 +247,7 @@ ARNOLD_API_INCLUDES = os.path.abspath(env.subst(env['ARNOLD_API_INCLUDES']))
 ARNOLD_API_LIB      = os.path.abspath(env.subst(env['ARNOLD_API_LIB']))
 ARNOLD_BINARIES     = os.path.abspath(env.subst(env['ARNOLD_BINARIES']))
 
-
-if not IS_WINDOWS and env['RPATH_ADD_ARNOLD_BINARIES']:
+if not is_windows and env['RPATH_ADD_ARNOLD_BINARIES']:
     env['RPATH'] = ARNOLD_BINARIES
 
 env['ARNOLD_BINARIES'] = ARNOLD_BINARIES
@@ -237,7 +257,7 @@ PREFIX_PROCEDURAL         = env.subst(env['PREFIX_PROCEDURAL'])
 PREFIX_RENDER_DELEGATE    = env.subst(env['PREFIX_RENDER_DELEGATE'])
 PREFIX_NDR_PLUGIN         = env.subst(env['PREFIX_NDR_PLUGIN'])
 PREFIX_USD_IMAGING_PLUGIN = env.subst(env['PREFIX_USD_IMAGING_PLUGIN'])
-PREFIX_SCENE_DELEGATE     = env.subst(env['PREFIX_SCENE_DELEGATE'])
+PREFIX_SCENE_INDEX_PLUGIN = env.subst(env['PREFIX_SCENE_INDEX_PLUGIN'])
 PREFIX_HEADERS            = env.subst(env['PREFIX_HEADERS'])
 PREFIX_SCHEMAS            = env.subst(env['PREFIX_SCHEMAS'])
 PREFIX_BIN                = env.subst(env['PREFIX_BIN'])
@@ -254,6 +274,7 @@ env['USD_INCLUDE'] = USD_INCLUDE
 env['USD_LIB'] = USD_LIB
 env['USD_BIN'] = USD_BIN
 env['PREFIX_RENDER_DELEGATE'] = PREFIX_RENDER_DELEGATE
+env['PREFIX_SCHEMAS'] = PREFIX_SCHEMAS
 
 # these could be supplied by linux / osx
 BOOST_INCLUDE = get_optional_env_path('BOOST_INCLUDE')
@@ -286,7 +307,7 @@ if env['PROC_SCENE_FORMAT']:
 else:
     env['ARNOLD_HAS_SCENE_FORMAT_API'] = 0
     
-if BUILD_SCHEMAS or BUILD_RENDER_DELEGATE or BUILD_NDR_PLUGIN or BUILD_USD_IMAGING_PLUGIN or BUILD_SCENE_DELEGATE or BUILD_PROCEDURAL or BUILD_DOCS:
+if BUILD_SCHEMAS or BUILD_RENDER_DELEGATE or BUILD_NDR_PLUGIN or BUILD_USD_IMAGING_PLUGIN or BUILD_PROCEDURAL or BUILD_DOCS or BUILD_SCENE_INDEX_PLUGIN:
     # Get USD Version
     header_info = get_usd_header_info(USD_INCLUDE) 
     env['USD_VERSION'] = header_info['USD_VERSION']
@@ -294,6 +315,11 @@ if BUILD_SCHEMAS or BUILD_RENDER_DELEGATE or BUILD_NDR_PLUGIN or BUILD_USD_IMAGI
     env['USD_HAS_PYTHON_SUPPORT'] = header_info['USD_HAS_PYTHON_SUPPORT']
     env['USD_HAS_UPDATED_COMPOSITOR'] = header_info['USD_HAS_UPDATED_COMPOSITOR']
     env['USD_HAS_FULLSCREEN_SHADER'] = header_info['USD_HAS_FULLSCREEN_SHADER']
+    env['USD_HAS_HGI_GL'] = header_info['USD_HAS_HGI_GL']
+    # Deactivate the scene index plugin for usd version < 25.05
+    if convert_usd_version_to_int(env['USD_VERSION']) < 2505:
+        env['BUILD_SCENE_INDEX_PLUGIN'] = False
+        BUILD_SCENE_INDEX_PLUGIN = False
 elif BUILD_TESTSUITE:
     # Need to set dummy values for the testsuite to run properly without 
     # recompiling arnold-usd
@@ -313,11 +339,11 @@ print(" - Arnold version: '{}'".format(env['ARNOLD_VERSION']))
 
 
 # Platform definitions
-if IS_DARWIN:
+if is_darwin:
     env.Append(CPPDEFINES = Split('_DARWIN'))
-elif IS_LINUX:
+elif is_linux:
     env.Append(CPPDEFINES = Split('_LINUX'))
-elif IS_WINDOWS:
+elif is_windows:
     env.Append(CPPDEFINES = Split('_WINDOWS _WIN32 WIN32 _USE_MATH_DEFINES'))
     env.Append(CPPDEFINES = Split('_WIN64'))
     env.Append(LINKFLAGS=Split('/DEBUG'))
@@ -326,18 +352,23 @@ elif IS_WINDOWS:
     if env['BOOST_ALL_NO_LIB']:
         env.Append(CPPDEFINES = Split('BOOST_ALL_NO_LIB HBOOST_ALL_NO_LIB'))
 
+env.Append(CPPDEFINES = Split('TBB_SUPPRESS_DEPRECATED_MESSAGES'))
+
 # This definition allows to re-enable deprecated function when using c++17 headers, this fixes the compilation issue
 #   error: no template named 'unary_function' in namespace 'std'
-if env['_COMPILER'] == 'clang':
+
+if env['_COMPILER'] in ['clang', 'gcc']: # on mac even if the compiler is clang, scons sees gcc
     env.Append(CPPDEFINES = Split('_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION'))
+    env.Append(CCFLAGS = Split('-Wno-deprecated -Wno-deprecated-declarations -Wno-deprecated-builtins'))
+
 
 # If USD is built in static, we need to define PXR_STATIC in order to hide the symbols
 if env['USD_BUILD_MODE'] == 'static':
     env.Append(CPPDEFINES=['PXR_STATIC'])
 
 # Adding USD paths to environment for the teststuite
-dylib = 'PATH' if IS_WINDOWS else ('DYLD_LIBRARY_PATH' if IS_DARWIN else 'LD_LIBRARY_PATH')
-env_separator = ';' if IS_WINDOWS else ':'
+dylib = 'PATH' if is_windows else ('DYLD_LIBRARY_PATH' if is_darwin else 'LD_LIBRARY_PATH')
+env_separator = ';' if is_windows else ':'
 
 env.AppendENVPath(dylib, USD_LIB, envname='ENV', sep=env_separator, delete_existing=1)
 env.AppendENVPath(dylib, USD_BIN, envname='ENV', sep=env_separator, delete_existing=1)
@@ -356,10 +387,19 @@ env['ENV']['ARNOLD_BINARIES'] = os.path.abspath(ARNOLD_BINARIES)
 env['ENV']['PREFIX_BIN'] = os.path.abspath(PREFIX_BIN)
 env['ENV']['PREFIX_PROCEDURAL'] = os.path.abspath(PREFIX_PROCEDURAL)
 
+if env['DIRECT_OUTPUTS_CPU_BUFFER']:
+    env.Append(CPPDEFINES = Split('DIRECT_OUTPUTS_CPU_BUFFER'))
+
+if env['HYDRA_NORMALIZE_DEPTH']:
+    env.Append(CPPDEFINES = Split('HYDRA_NORMALIZE_DEPTH'))
+
+if not env['ENABLE_TRACING']:
+    env.Append(CPPDEFINES = [{'TRACE_ENABLE': 0}])
+
 # Compiler settings
 if env['_COMPILER'] in ['gcc', 'clang']:
     env.Append(CCFLAGS = Split('-fno-operator-names -std=c++{}'.format(env['CXX_STANDARD'])))
-    if IS_DARWIN:
+    if is_darwin:
         env_dict = env.Dictionary()
         # Minimum compatibility with Mac OSX "env['MACOS_VERSION_MIN']"
         env.Append(CCFLAGS   = ['-mmacosx-version-min={MACOS_VERSION_MIN}'.format(**env_dict)])
@@ -381,6 +421,10 @@ if env['_COMPILER'] in ['gcc', 'clang']:
             env.Append(LINKFLAGS = ['-arch', 'x86_64'])
     else:
         env.Append(LINKFLAGS = '-Wl,--no-undefined')
+        if env['ENABLE_SYMBOLS']:
+            # The clang driver does not ask the linker for a build-id. Tools
+            # that pair a binary with its symbol file compare it
+            env.Append(LINKFLAGS = '-Wl,--build-id=sha1')
         if env['DISABLE_CXX11_ABI']:
             env.Append(CPPDEFINES = [{'_GLIBCXX_USE_CXX11_ABI' : 0}])
     # Warning level
@@ -395,12 +439,23 @@ if env['_COMPILER'] in ['gcc', 'clang']:
     if env['MODE'] == 'opt' or env['MODE'] == 'profile':
         env.Append(CCFLAGS = Split('-O3'))
 
+    if env['MODE'] == 'opt':
+        env.Append(CPPDEFINES=Split('NDEBUG'))
+        if env['ENABLE_SYMBOLS']:
+            env.Append(CCFLAGS = Split('-g'))
+            env.Append(LINKFLAGS = Split('-g'))
+
     # Debug and profile flags
     if env['MODE'] == 'debug' or env['MODE'] == 'profile':
         env.ParseFlags('-DDEBUG')
         env.Append(CCFLAGS = Split('-g'))
         env.Append(LINKFLAGS = Split('-g'))
         env.Append(CCFLAGS = Split('-O0'))
+    
+    # Release build with debug symbols
+    if env['MODE'] == 'dev':
+        env.Append(CCFLAGS = Split('-O2 -g'))
+        env.Append(LINKFLAGS = Split('-g'))
 
     # Linux profiling
     if system.os == 'linux' and env['MODE'] == 'profile':
@@ -409,7 +464,7 @@ if env['_COMPILER'] in ['gcc', 'clang']:
 
 # msvc settings
 elif env['_COMPILER'] == 'msvc':
-    cxx_standard = env['CXX_STANDARD'];
+    cxx_standard = env['CXX_STANDARD']
     if cxx_standard != '11':
         env.Append(CCFLAGS=Split('/std:c++{}'.format(cxx_standard)))
     env.Append(CCFLAGS=Split('/EHsc'))
@@ -422,21 +477,37 @@ elif env['_COMPILER'] == 'msvc':
     env.Append(LINKFLAGS=Split('/ignore:4099'))
     env.Append(LINKFLAGS=Split('/ignore:4217'))
 
-    env.Append(CCFLAGS=Split('/D "NOMINMAX" /D "TBB_SUPPRESS_DEPRECATED_MESSAGES" /Zc:inline-'))
+    env.Append(CCFLAGS=Split('/D "NOMINMAX" /Zc:inline-'))
     # Optimization/profile/debug flags
     if env['MODE'] == 'opt':
         env.Append(CCFLAGS=Split('/O2 /Oi /Ob2 /MD'))
         env.Append(CPPDEFINES=Split('NDEBUG'))
+        if env['ENABLE_SYMBOLS']:
+            # SCons compiles with /Z7 when PDB is set, and makes each linked
+            # binary's .pdb a target, so it is installed next to the binary.
+            # The /DEBUG that every MSVC build links with makes /INCREMENTAL
+            # and /OPT:NOREF,NOICF the defaults
+            env['PDB'] = '${TARGET.base}.pdb'
+            env.Append(LINKFLAGS=Split('/INCREMENTAL:NO /OPT:REF /OPT:ICF'))
     elif env['MODE'] == 'profile':
         env.Append(CCFLAGS=Split('/Ob2 /MD /Zi'))
-    else:  # debug mode
-        env.Append(CCFLAGS=Split('/Od /Zi /MD'))
+    elif env['MODE'] == 'debug':
+        env.Append(CCFLAGS=Split('/Od /MD'))
         env.Append(LINKFLAGS=Split('/DEBUG'))
+    elif env['MODE'] == 'dev':
+        # Release build with debug symbols
+        env.Append(CCFLAGS = Split('/O2 /Zi /MD /FS'))
+        env.Append(CPPDEFINES=env.Split('NDEBUG'))
+        env.Append(LINKFLAGS=Split('/DEBUG'))
+        env.Append(LINKFLAGS=env.Split("/INCREMENTAL:NO"))
+
+    if env['WARN_LEVEL'] == 'strict':
+        env.Append(CCFLAGS=Split('/WX'))
 
 
 if not env['SHOW_CMDS']:
     # Hide long compile lines from the user
-    arch = env['MACOS_ARCH'] if IS_DARWIN else 'x86_64'
+    arch = env['MACOS_ARCH'] if is_darwin else 'x86_64'
     env['CCCOMSTR']     = 'Compiling {} $SOURCE ...'.format(arch)
     env['SHCCCOMSTR']   = 'Compiling {} $SOURCE ...'.format(arch)
     env['CXXCOMSTR']    = 'Compiling {} $SOURCE ...'.format(arch)
@@ -447,8 +518,8 @@ if not env['SHOW_CMDS']:
     env['YACCCOMSTR']   = 'Generating $TARGET ...'
     env['RCCOMSTR']     = 'Generating $TARGET ...'
     if env['COLOR_CMDS']:
-        from utils.contrib import colorama
-        from utils.contrib.colorama import Fore, Style
+        from tools.utils.contrib import colorama
+        from tools.utils.contrib.colorama import Fore, Style
         colorama.init(convert=system.is_windows, strip=False)
 
         ansi_bold_green     = Fore.GREEN + Style.BRIGHT
@@ -478,7 +549,7 @@ env['ROOT_DIR'] = os.getcwd()
 
 
 # Configure base directory for temp files
-if IS_DARWIN:
+if is_darwin:
     BUILD_BASE_DIR = os.path.join(BUILD_DIR, '%s_%s' % (system.os, env['MACOS_ARCH']), '%s_%s' % (env['_COMPILER'], env['MODE']), 'usd-%s_arnold-%s' % (env['USD_VERSION'], env['ARNOLD_VERSION']))
 else:
     BUILD_BASE_DIR = os.path.join(BUILD_DIR, '%s_%s' % (system.os, 'x86_64'), '%s_%s' % (env['_COMPILER'], env['MODE']), 'usd-%s_arnold-%s' % (env['USD_VERSION'], env['ARNOLD_VERSION']))
@@ -513,6 +584,8 @@ else:
 #
 usdgenschema_script = os.path.join('tools', 'usdgenschema', 'SConscript')
 usdgenschema_build = os.path.join(BUILD_BASE_DIR, 'usdgenschema')
+turntable_script = os.path.join('tools', 'turntable', 'SConscript')
+turntable_build = os.path.join(BUILD_BASE_DIR, 'turntable')
 
 # common 
 env.Append(CPPPATH = [os.path.join(env['ROOT_DIR'], 'libs', 'common')])
@@ -538,20 +611,20 @@ renderdelegateplugin_build = os.path.join(BUILD_BASE_DIR, 'plugins', 'render_del
 renderdelegateplugin_plug_info = os.path.join('plugins', 'render_delegate', 'plugInfo.json.in')
 renderdelegateplugin_out_plug_info = os.path.join(renderdelegateplugin_build, 'plugInfo.json')
 
-ndrplugin_script = os.path.join('plugins', 'ndr', 'SConscript')
-ndrplugin_build = os.path.join(BUILD_BASE_DIR, 'plugins', 'ndr')
-ndrplugin_plug_info = os.path.join('plugins', 'ndr', 'plugInfo.json.in')
-ndrplugin_out_plug_info = os.path.join(ndrplugin_build, 'plugInfo.json')
+node_registry_plugin_script = os.path.join('plugins', 'node_registry', 'SConscript')
+node_registry_plugin_build = os.path.join(BUILD_BASE_DIR, 'plugins', 'node_registry')
+node_registry_plugin_plug_info = os.path.join('plugins', 'node_registry', 'plugInfo.json.in')
+node_registry_plugin_out_plug_info = os.path.join(node_registry_plugin_build, 'plugInfo.json')
 
 usdimagingplugin_script = os.path.join('plugins', 'usd_imaging', 'SConscript')
 usdimagingplugin_build = os.path.join(BUILD_BASE_DIR, 'plugins', 'usd_imaging')
 usdimagingplugin_plug_info = os.path.join('plugins', 'usd_imaging', 'plugInfo.json.in')
 usdimagingplugin_out_plug_info = os.path.join(usdimagingplugin_build, 'plugInfo.json')
 
-scenedelegate_script = os.path.join('plugins', 'scene_delegate', 'SConscript')
-scenedelegate_build = os.path.join(BUILD_BASE_DIR, 'plugins', 'scene_delegate')
-scenedelegate_plug_info = os.path.join('plugins', 'scene_delegate', 'plugInfo.json.in')
-scenedelegate_out_plug_info = os.path.join(scenedelegate_build, 'plugInfo.json')
+sceneindexplugin_script = os.path.join('plugins', 'scene_index', 'SConscript')
+sceneindexplugin_build = os.path.join(BUILD_BASE_DIR, 'plugins', 'scene_index')
+sceneindexplugin_plug_info = os.path.join('plugins', 'scene_index', 'plugInfo.json.in')
+sceneindexplugin_out_plug_info = os.path.join(sceneindexplugin_build, 'plugInfo.json')
 
 testsuite_build = env.get('TESTSUITE_OUTPUT') or os.path.join(BUILD_BASE_DIR, 'testsuite')
 
@@ -591,9 +664,38 @@ if BUILD_USDGENSCHEMA_ARNOLD:
                     shutil.copytree(source_dir, target_dir)
                 # Also copy the plugInfo.
     shutil.copy2(os.path.join(USD_LIB, 'usd', 'plugInfo.json'), usd_target_resource_folder)
-else: 
+else:
     USDGENSCHEMA_ARNOLD = None
 
+if BUILD_TURNTABLE:
+    TURNTABLE = env.SConscript(turntable_script, variant_dir = turntable_build, duplicate = 0, exports = 'env')
+    SConscriptChdir(0)
+    turntable_hdri_resource_folder = os.path.join(os.path.dirname(os.path.abspath(str(TURNTABLE[0]))), 'hdri')
+    turntable_hdri_source_folder = os.path.join('tools', 'turntable', 'hdri')
+    if os.path.exists(turntable_hdri_source_folder) and not os.path.exists(turntable_hdri_resource_folder):
+        shutil.copytree(turntable_hdri_source_folder, turntable_hdri_resource_folder)
+    if env['USD_BUILD_MODE'] == 'static':
+        # For static USD builds, copy the usd plugin config folder next to the binary.
+        turntable_usd_resource_folder = os.path.join(os.path.dirname(os.path.abspath(str(TURNTABLE[0]))), 'usd')
+        usd_input_resource_folders = [os.path.join(USD_LIB, 'usd'), os.path.join(turntable_build, 'usd')]
+        for usd_input_resource_folder in usd_input_resource_folders:
+            if os.path.exists(usd_input_resource_folder):
+                for entry in os.listdir(usd_input_resource_folder):
+                    source_dir = os.path.join(usd_input_resource_folder, entry)
+                    target_dir = os.path.join(turntable_usd_resource_folder, entry)
+                    if os.path.isdir(source_dir) and not os.path.exists(target_dir):
+                        shutil.copytree(source_dir, target_dir)
+                shutil.copy2(os.path.join(USD_LIB, 'usd', 'plugInfo.json'), turntable_usd_resource_folder)
+        # Also copy USD_PATH/plugin/usd (contains adskAssetResolver and other USD-distribution plugins).
+        usd_plugin_resource_folder = os.path.join(USD_PATH, 'plugin', 'usd')
+        if os.path.exists(usd_plugin_resource_folder):
+            for entry in os.listdir(usd_plugin_resource_folder):
+                source_dir = os.path.join(usd_plugin_resource_folder, entry)
+                target_dir = os.path.join(turntable_usd_resource_folder, entry)
+                if os.path.isdir(source_dir) and not os.path.exists(target_dir):
+                    shutil.copytree(source_dir, target_dir)
+else:
+    TURNTABLE = None
 
 if BUILD_SCHEMAS:
     SCHEMAS = env.SConscript(schemas_script,
@@ -605,7 +707,7 @@ if BUILD_SCHEMAS:
 else:
     SCHEMAS = None
 
-if BUILD_RENDER_DELEGATE:
+if (BUILD_PROCEDURAL and env['ENABLE_HYDRA_IN_USD_PROCEDURAL']) or BUILD_RENDER_DELEGATE:
     RENDERDELEGATEPLUGIN = env.SConscript(renderdelegateplugin_script, variant_dir = renderdelegateplugin_build, duplicate = 0, exports = 'env')
     Depends(RENDERDELEGATEPLUGIN, COMMON[0])
     SConscriptChdir(0)
@@ -613,7 +715,7 @@ else:
     RENDERDELEGATEPLUGIN = None
 
 if BUILD_NDR_PLUGIN:
-    NDRPLUGIN = env.SConscript(ndrplugin_script, variant_dir = ndrplugin_build, duplicate = 0, exports = 'env')
+    NDRPLUGIN = env.SConscript(node_registry_plugin_script, variant_dir = node_registry_plugin_build, duplicate = 0, exports = 'env')
     Depends(NDRPLUGIN, COMMON[0])
     SConscriptChdir(0)
 else:
@@ -626,13 +728,12 @@ if BUILD_USD_IMAGING_PLUGIN:
 else:
     USDIMAGINGPLUGIN = None
 
-if BUILD_SCENE_DELEGATE:
-    SCENEDELEGATE = env.SConscript(scenedelegate_script, variant_dir = scenedelegate_build, duplicate = 0, exports = 'env')
-    Depends(SCENEDELEGATE, COMMON[0])
+if BUILD_SCENE_INDEX_PLUGIN:
+    SCENEINDEXPLUGIN = env.SConscript(sceneindexplugin_script, variant_dir = sceneindexplugin_build, duplicate = 0, exports = 'env')
+    Depends(SCENEINDEXPLUGIN, COMMON[0])
     SConscriptChdir(0)
 else:
-    SCENEDELEGATE = None
-
+    SCENEINDEXPLUGIN = None
 
 # Target for the USD procedural
 if BUILD_PROCEDURAL:
@@ -648,9 +749,12 @@ if BUILD_PROCEDURAL:
             Depends(PROCEDURAL, NDRPLUGIN[0])
         if BUILD_USD_IMAGING_PLUGIN:            
             Depends(PROCEDURAL, USDIMAGINGPLUGIN[0])
+        if BUILD_SCENE_INDEX_PLUGIN:            
+            Depends(PROCEDURAL, SCENEINDEXPLUGIN[0])
         if BUILD_SCHEMAS:
             Depends(PROCEDURAL, SCHEMAS[0])
-
+        if BUILD_RENDER_DELEGATE:
+            Depends(PROCEDURAL, RENDERDELEGATEPLUGIN)
     if env['USD_BUILD_MODE'] == 'static':
         # For static builds of the procedural, we need to copy the usd 
         # resources to the same path as the procedural
@@ -694,16 +798,15 @@ else:
 
 plugInfos = [
     (renderdelegateplugin_plug_info, renderdelegateplugin_out_plug_info),
-    (scenedelegate_plug_info, scenedelegate_out_plug_info),
 ]
 
 for (source, target) in plugInfos:
     env.Command(target=target, source=source,
-                action=configure.configure_plug_info)
+                action=configure.configure_hdarnold_plug_info)
 
 if BUILD_NDR_PLUGIN:
-    env.Command(target=ndrplugin_out_plug_info,
-                source=ndrplugin_plug_info,
+    env.Command(target=node_registry_plugin_out_plug_info,
+                source=node_registry_plugin_plug_info,
                 action=configure.configure_ndr_plug_info)
     
 if BUILD_USD_IMAGING_PLUGIN:
@@ -711,18 +814,20 @@ if BUILD_USD_IMAGING_PLUGIN:
                 source=usdimagingplugin_plug_info,
                 action=configure.configure_usd_imaging_plug_info)
 
+if BUILD_SCENE_INDEX_PLUGIN:
+    env.Command(target=sceneindexplugin_out_plug_info,
+                source=sceneindexplugin_plug_info,
+                action=configure.configure_scene_index_plug_info)
+
 if RENDERDELEGATEPLUGIN:
     Depends(RENDERDELEGATEPLUGIN, renderdelegateplugin_plug_info)
 
-if SCENEDELEGATE:
-    Depends(SCENEDELEGATE, scenedelegate_plug_info)
-
-# We now include the ndr plugin in the procedural, so we must add the plugInfo.json as well
+# We now include the node_registry plugin in the procedural, so we must add the plugInfo.json as well
 if BUILD_PROCEDURAL and env['ENABLE_HYDRA_IN_USD_PROCEDURAL']:
     if BUILD_NDR_PLUGIN:
-        procedural_ndr_plug_info = os.path.join(BUILD_BASE_DIR, 'plugins', 'procedural', 'usd', 'ndrArnold', 'resources', 'plugInfo.json')
+        procedural_ndr_plug_info = os.path.join(BUILD_BASE_DIR, 'plugins', 'procedural', 'usd', 'nodeRegistryArnold', 'resources', 'plugInfo.json')
         env.Command(target=procedural_ndr_plug_info,
-                    source=ndrplugin_plug_info,
+                    source=node_registry_plugin_plug_info,
                         action=configure.configure_procedural_ndr_plug_info)
         Depends(PROCEDURAL, procedural_ndr_plug_info)
 
@@ -730,8 +835,22 @@ if BUILD_PROCEDURAL and env['ENABLE_HYDRA_IN_USD_PROCEDURAL']:
         procedural_imaging_plug_info = os.path.join(BUILD_BASE_DIR, 'plugins', 'procedural', 'usd', 'usdImagingArnold', 'resources', 'plugInfo.json')
         env.Command(target=procedural_imaging_plug_info,
                     source=usdimagingplugin_plug_info,
-                    action=configure.configure_usd_imaging_proc_plug_info)
+                    action=configure.configure_procedural_usd_imaging_plug_info)
         Depends(PROCEDURAL, usdimagingplugin_plug_info)
+
+    if BUILD_SCENE_INDEX_PLUGIN:
+        procedural_scene_index_plug_info = os.path.join(BUILD_BASE_DIR, 'plugins', 'procedural', 'usd', 'sceneIndexArnold', 'resources', 'plugInfo.json')
+        env.Command(target=procedural_scene_index_plug_info,
+                    source=sceneindexplugin_plug_info,
+                    action=configure.configure_procedural_scene_index_plug_info)
+        Depends(PROCEDURAL, sceneindexplugin_plug_info)
+
+    if BUILD_RENDER_DELEGATE:
+        procedural_render_delegate_plug_info = os.path.join(BUILD_BASE_DIR, 'plugins', 'procedural', 'usd', 'hdArnold', 'resources', 'plugInfo.json')
+        env.Command(target=procedural_render_delegate_plug_info,
+                    source=renderdelegateplugin_plug_info,
+                    action=configure.configure_procedural_hdarnold_plug_info)
+        Depends(PROCEDURAL, renderdelegateplugin_plug_info)
 
     if BUILD_SCHEMAS:
         schemas_plug_info = os.path.join(schemas_build, 'source', 'plugInfo.json')
@@ -742,7 +861,8 @@ if BUILD_PROCEDURAL and env['ENABLE_HYDRA_IN_USD_PROCEDURAL']:
         env.Command(schemas_out_file, schemas_file, Copy("$TARGET", "$SOURCE"))
         Depends(PROCEDURAL, SCHEMAS[0])
         Depends(PROCEDURAL, SCHEMAS[1])
-    
+
+
 if BUILD_TESTSUITE:
     if BUILD_PROCEDURAL:
         env['USD_PROCEDURAL_PATH'] = os.path.abspath(str(PROCEDURAL[0]))
@@ -772,12 +892,16 @@ if BUILD_TESTSUITE:
 else:
     TESTSUITE = None
 
-for target in [RENDERDELEGATEPLUGIN, PROCEDURAL, SCHEMAS, RENDERDELEGATE, DOCS, TESTSUITE, NDRPLUGIN, USDIMAGINGPLUGIN]:
+for target in [RENDERDELEGATEPLUGIN, PROCEDURAL, SCHEMAS, RENDERDELEGATE, DOCS, TESTSUITE, NDRPLUGIN, USDIMAGINGPLUGIN, SCENEINDEXPLUGIN]:
     if target:
-        env.AlwaysBuild(target)
+        if isinstance(target, dict):
+            for t in target:
+                env.AlwaysBuild(t)
+        else:
+            env.AlwaysBuild(target)
 
 if TESTSUITE:
-    env.Alias('testsuite', TESTSUITE)
+    env.Alias('testsuite', TESTSUITE['TESTSUITE_REPORT'])
 env.Alias('install', PREFIX)
 
 # Install compiled dynamic library
@@ -788,7 +912,7 @@ if PROCEDURAL:
     env.Alias('procedural-install', INSTALL_PROC)
 
 if RENDERDELEGATEPLUGIN:
-    if IS_WINDOWS:
+    if is_windows:
         INSTALL_RENDERDELEGATE = env.Install(PREFIX_RENDER_DELEGATE, RENDERDELEGATEPLUGIN)
     else:
         INSTALL_RENDERDELEGATE = env.InstallAs(os.path.join(PREFIX_RENDER_DELEGATE, 'hdArnold%s' % system.LIB_EXTENSION), RENDERDELEGATEPLUGIN)
@@ -798,17 +922,17 @@ if RENDERDELEGATEPLUGIN:
     env.Alias('delegate-install', INSTALL_RENDERDELEGATE)
    
 if NDRPLUGIN:
-    if IS_WINDOWS:
+    if is_windows:
         INSTALL_NDRPLUGIN = env.Install(PREFIX_NDR_PLUGIN, NDRPLUGIN)
     else:
-        INSTALL_NDRPLUGIN = env.InstallAs(os.path.join(PREFIX_NDR_PLUGIN, 'ndrArnold%s' % system.LIB_EXTENSION), NDRPLUGIN)
-    INSTALL_NDRPLUGIN += env.Install(os.path.join(PREFIX_NDR_PLUGIN, 'ndrArnold', 'resources'), [ndrplugin_out_plug_info])
+        INSTALL_NDRPLUGIN = env.InstallAs(os.path.join(PREFIX_NDR_PLUGIN, 'nodeRegistryArnold%s' % system.LIB_EXTENSION), NDRPLUGIN)
+    INSTALL_NDRPLUGIN += env.Install(os.path.join(PREFIX_NDR_PLUGIN, 'nodeRegistryArnold', 'resources'), [node_registry_plugin_out_plug_info])
     INSTALL_NDRPLUGIN += env.Install(PREFIX_NDR_PLUGIN, ['plugInfo.json'])
-    INSTALL_NDRPLUGIN += env.Install(os.path.join(PREFIX_HEADERS, 'arnold_usd', 'ndr'), env.Glob(os.path.join('ndr', '*.h')))
-    env.Alias('ndrplugin-install', INSTALL_NDRPLUGIN)
+    INSTALL_NDRPLUGIN += env.Install(os.path.join(PREFIX_HEADERS, 'arnold_usd', 'node_registry'), env.Glob(os.path.join('ndr', '*.h')))
+    env.Alias('node_registry_plugin-install', INSTALL_NDRPLUGIN)
 
 if USDIMAGINGPLUGIN:
-    if IS_WINDOWS:
+    if is_windows:
         INSTALL_USDIMAGINGPLUGIN = env.Install(PREFIX_USD_IMAGING_PLUGIN, USDIMAGINGPLUGIN)
     else:
         INSTALL_USDIMAGINGPLUGIN = env.InstallAs(os.path.join(PREFIX_USD_IMAGING_PLUGIN, 'usdImagingArnold%s' % system.LIB_EXTENSION), USDIMAGINGPLUGIN)
@@ -817,26 +941,42 @@ if USDIMAGINGPLUGIN:
     INSTALL_USDIMAGINGPLUGIN += env.Install(os.path.join(PREFIX_HEADERS, 'arnold_usd', 'usd_imaging'), env.Glob(os.path.join('usd_imaging', '*.h')))
     env.Alias('usdimagingplugin-install', INSTALL_USDIMAGINGPLUGIN)
 
-if SCENEDELEGATE:
-    if IS_WINDOWS:
-        INSTALL_SCENEDELEGATE = env.Install(PREFIX_SCENE_DELEGATE, SCENEDELEGATE)
+if SCENEINDEXPLUGIN:
+    if is_windows:
+        INSTALL_SCENEINDEXPLUGIN = env.Install(PREFIX_SCENE_INDEX_PLUGIN, SCENEINDEXPLUGIN)
     else:
-        INSTALL_SCENEDELEGATE = env.InstallAs(os.path.join(PREFIX_SCENE_DELEGATE, 'imagingArnold%s' % system.LIB_EXTENSION), SCENEDELEGATE)
-    INSTALL_SCENEDELEGATE += env.Install(os.path.join(PREFIX_SCENE_DELEGATE, 'imagingArnold', 'resources'), [scenedelegate_out_plug_info])
-    INSTALL_SCENEDELEGATE += env.Install(PREFIX_SCENE_DELEGATE, ['plugInfo.json'])
-    INSTALL_SCENEDELEGATE += env.Install(os.path.join(PREFIX_HEADERS, 'arnold_usd', 'scene_delegate'), env.Glob(os.path.join('scene_delegate', '*.h')))
-    env.Alias('scenedelegate-install', INSTALL_SCENEDELEGATE)
+        INSTALL_SCENEINDEXPLUGIN = env.InstallAs(os.path.join(PREFIX_SCENE_INDEX_PLUGIN, 'sceneIndexArnold%s' % system.LIB_EXTENSION), SCENEINDEXPLUGIN)
+    INSTALL_SCENEINDEXPLUGIN += env.Install(os.path.join(PREFIX_SCENE_INDEX_PLUGIN, 'sceneIndexArnold', 'resources'), [sceneindexplugin_out_plug_info])
+    INSTALL_SCENEINDEXPLUGIN += env.Install(PREFIX_SCENE_INDEX_PLUGIN, ['plugInfo.json'])
+    INSTALL_SCENEINDEXPLUGIN += env.Install(os.path.join(PREFIX_HEADERS, 'arnold_usd', 'scene_index'), env.Glob(os.path.join('scene_index', '*.h')))
+    env.Alias('sceneindexplugin-install', INSTALL_SCENEINDEXPLUGIN)
+
 
 # This follows the standard layout of USD plugins / libraries.
 if SCHEMAS:
     INSTALL_SCHEMAS = env.Install(os.path.join(PREFIX_SCHEMAS), ['plugInfo.json'])
     INSTALL_SCHEMAS += env.Install(os.path.join(PREFIX_SCHEMAS, 'usdArnold', 'resources' ), [SCHEMAS[0], SCHEMAS[1]])
     INSTALL_SCHEMAS += env.Install(os.path.join(PREFIX_SCHEMAS, 'usdArnold', 'resources', 'usdArnold'), [SCHEMAS[0], SCHEMAS[2]])
+    if SCHEMAS[3]:
+        # usdArnold library, loaded by USD through the plugInfo.json LibraryPath
+        INSTALL_SCHEMAS += env.Install(os.path.join(PREFIX_SCHEMAS, 'usdArnold'), SCHEMAS[3])
     env.Alias('schemas-install', INSTALL_SCHEMAS)
 
 if DOCS:
     INSTALL_DOCS = env.Install(PREFIX_DOCS, DOCS)
     env.Alias('docs-install', INSTALL_DOCS)
+
+if TURNTABLE:
+    INSTALL_TURNTABLE = env.Install(PREFIX_BIN, TURNTABLE)
+    if os.path.exists(turntable_hdri_resource_folder):
+        INSTALL_TURNTABLE += env.Install(PREFIX_BIN, turntable_hdri_resource_folder)
+    if env['USD_BUILD_MODE'] == 'static':
+        INSTALL_TURNTABLE += env.Install(PREFIX_BIN, turntable_usd_resource_folder)
+    if SCHEMAS:
+        # Arnold schemas configuration, it doesn't load any library as the code is linked in the turntable.
+        # A static USD finds it under <bin>/usd, with a shared USD the turntable registers it at startup.
+        INSTALL_TURNTABLE += env.Install(os.path.join(PREFIX_BIN, 'usd', 'usdArnold', 'resources'), [SCHEMAS[4], SCHEMAS[0]])
+    env.Alias('turntable-install', INSTALL_TURNTABLE)
 
 # We don't need to install the license if the prefix is left to its default #553
 if PREFIX != '.':

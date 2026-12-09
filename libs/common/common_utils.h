@@ -33,6 +33,12 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
+// This new const API was introduced in 7.3.7.0
+#if ARNOLD_VERSION_NUM < 70307 
+constexpr auto AiArrayMapConst = AiArrayMap;
+constexpr auto AiArrayUnmapConst = AiArrayUnmap;
+#endif
+
 // Older versions of Arnold had imagers defined as drivers
 #if ARNOLD_VERSION_NUM < 70301
 static const int AI_NODE_IMAGER = AI_NODE_DRIVER;
@@ -44,6 +50,13 @@ static const int AI_NODE_IMAGER = AI_NODE_DRIVER;
 //
 ARCH_HIDDEN
 std::string ArnoldUsdMakeCamelCase(const std::string &in);
+
+// convert from "CamelCase" or "camelCase" to "snake_case"
+// an underscore is inserted before each uppercase letter (except at the very
+// start of the string) and the letter is lowercased.
+//
+ARCH_HIDDEN
+std::string ArnoldUsdMakeSnakeCase(const std::string &in);
 
 template <typename F>
 ARCH_HIDDEN
@@ -78,5 +91,7 @@ void ArnoldUsdCheckForSdfPathVectorValue(const VtValue& value, F&& f)
 
 ARCH_HIDDEN
 int ArnoldUsdGetLogVerbosityFromFlags(int flags);
+
+void ArnoldUsdApplyParentMatrix(AtNode *child, const AtNode *parent);
 
 PXR_NAMESPACE_CLOSE_SCOPE

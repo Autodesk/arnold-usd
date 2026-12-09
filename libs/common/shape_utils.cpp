@@ -31,6 +31,11 @@
 #include <pxr/base/gf/matrix4d.h>
 
 #include <pxr/base/tf/staticTokens.h>
+#include <pxr/usd/usd/attribute.h>
+#include <pxr/usd/usd/prim.h>
+#if PXR_VERSION >= 2505
+#include <pxr/usd/usd/colorSpaceAPI.h>
+#endif
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -42,6 +47,13 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((name, "arnold:name"))
     ((shader, "arnold:shader"))
     ((id, "arnold:id"))
+    ((shCoeffs, "radiance:sphericalHarmonicsCoefficients"))
+    ((shCoeffsh, "radiance:sphericalHarmonicsCoefficientsh"))
+    ((displayColor, "primvars:displayColor"))
+    (raw)
+    (identity)
+    (data)
+    (unknown)
 );
 // clang-format on
 
@@ -90,6 +102,9 @@ void ArnoldUsdReadCreases(
         jj += creaseLength;
         ll += 1;
     }
+
+    AiArrayUnmap(creaseIdxsArray);
+    AiArrayUnmap(creaseSharpnessArray);
 
     AiNodeSetArray(node, str::crease_idxs, creaseIdxsArray);
     AiNodeSetArray(node, str::crease_sharpness, creaseSharpnessArray);
@@ -175,7 +190,7 @@ void ArnoldUsdCurvesData::SetOrientationFromValue(AtNode* node, const VtValue& v
 
     const VtVec3fArray& values = value.UncheckedGet<VtVec3fArray>();
     // Arnold requires the amount of orientation values to be the same as the amount of points
-    if (values.size() == _numPoints) {
+    if (values.size() == (size_t)_numPoints) {
         AiNodeSetArray(node, str::orientations, AiArrayConvert(values.size(), 1, AI_TYPE_VECTOR, values.data()));
         // If orientation is set on the arnold curves, then the mode needs to be "oriented"
         AiNodeSetStr(node, str::mode, str::oriented);
@@ -271,13 +286,15 @@ AtArray* GenerateVertexIdxs(const VtIntArray& indices, AtArray* vidxs)
         return AiArrayAllocate(0, 1, AI_TYPE_UINT);
     }
     // This primvar has no indices, so we return a copy of vidxs
+    // NOTE that if vidx is a shared array, it will create a shallow copy of it and reference it internally
+    // which can will potentially lead to a call on double free memory error
     if (indices.empty())
         return AiArrayCopy(vidxs);
 
     const auto numIdxs = static_cast<uint32_t>(AiArrayGetNumElements(vidxs));
-    auto* array = AiArrayAllocate(numIdxs, 1, AI_TYPE_UINT);
-    auto* out = static_cast<uint32_t*>(AiArrayMap(array));
-    auto* in = static_cast<uint32_t*>(AiArrayMap(vidxs));
+    AtArray* array = AiArrayAllocate(numIdxs, 1, AI_TYPE_UINT);
+    uint32_t* out = static_cast<uint32_t*>(AiArrayMap(array));
+    const uint32_t* in = static_cast<const uint32_t*>(AiArrayMapConst(vidxs));
    
     for (unsigned int i = 0; i < numIdxs; ++i) {
         if (in[i] >= indices.size()) {
@@ -288,7 +305,7 @@ AtArray* GenerateVertexIdxs(const VtIntArray& indices, AtArray* vidxs)
     }
 
     AiArrayUnmap(array);
-    AiArrayUnmap(vidxs);
+    AiArrayUnmapConst(vidxs);
     return array;
 }
 
@@ -299,6 +316,8 @@ inline bool _FlattenIndexedValue(const VtValue& in, const VtIntArray& idx, VtVal
         return false;
 
     const VtArray<T>& inArray = in.UncheckedGet<VtArray<T>>();
+    if (inArray.empty())
+        return false;
 
     VtArray<T> outArray;
     outArray.resize(idx.size());
@@ -325,8 +344,159 @@ bool FlattenIndexedValue(const VtValue& in, const VtIntArray& idx, VtValue& out)
         return false;
 
     return _FlattenIndexedValue<float, double, GfVec2f, GfVec2d, GfVec3f, 
-                GfVec3d, GfVec4f, GfVec4d, int, unsigned int, unsigned char, bool,
+                GfVec3d, GfVec4f, GfVec4d, int, unsigned int, unsigned char, bool, std::string,
                 TfToken, GfHalf, GfVec2h, GfVec3h, GfVec4h, GfMatrix4f, GfMatrix4d>(in, idx, out);
 
 }
+
+// ---------------------------------------------------------------------------
+// MeshHoleFilter
+// ---------------------------------------------------------------------------
+
+void MeshHoleFilter::Clear()
+{
+    _isHole.clear();
+    _offsets.clear();
+    _holeCount = 0;
+}
+
+void MeshHoleFilter::Build(const VtIntArray& holeIndices, const VtIntArray& originalFaceVertexCounts)
+{
+    Clear();
+    if (holeIndices.empty() || originalFaceVertexCounts.empty())
+        return;
+
+    const size_t numFaces = originalFaceVertexCounts.size();
+    _isHole.assign(numFaces, false);
+    for (int idx : holeIndices) {
+        if (idx >= 0 && static_cast<size_t>(idx) < numFaces && !_isHole[idx]) {
+            _isHole[idx] = true;
+            ++_holeCount;
+        }
+    }
+    if (_holeCount == 0) {
+        _isHole.clear();
+        return;
+    }
+
+    // Prefix sum of face vertex counts so face-varying ranges can be copied directly.
+    _offsets.resize(numFaces + 1);
+    _offsets[0] = 0;
+    for (size_t i = 0; i < numFaces; ++i) {
+        const int count = originalFaceVertexCounts[i];
+        _offsets[i + 1] = _offsets[i] + (count > 0 ? static_cast<size_t>(count) : 0);
+    }
+}
+
+namespace {
+
+template <typename T>
+inline bool _TryFilterUniform(const MeshHoleFilter& f, VtValue& value)
+{
+    if (!value.IsHolding<VtArray<T>>())
+        return false;
+    VtArray<T> arr = value.UncheckedGet<VtArray<T>>();
+    if (f.FilterUniformArray(arr))
+        value = VtValue(std::move(arr));
+    return true;
+}
+
+template <typename T>
+inline bool _TryFilterFaceVarying(const MeshHoleFilter& f, VtValue& value)
+{
+    if (!value.IsHolding<VtArray<T>>())
+        return false;
+    VtArray<T> arr = value.UncheckedGet<VtArray<T>>();
+    if (f.FilterFaceVaryingArray(arr))
+        value = VtValue(std::move(arr));
+    return true;
+}
+
+} // namespace
+
+bool MeshHoleFilter::FilterUniformValue(VtValue& value) const
+{
+    if (Empty())
+        return false;
+    return _TryFilterUniform<float>(*this, value) ||
+           _TryFilterUniform<double>(*this, value) ||
+           _TryFilterUniform<int>(*this, value) ||
+           _TryFilterUniform<bool>(*this, value) ||
+           _TryFilterUniform<GfVec2f>(*this, value) ||
+           _TryFilterUniform<GfVec3f>(*this, value) ||
+           _TryFilterUniform<GfVec4f>(*this, value) ||
+           _TryFilterUniform<GfVec2d>(*this, value) ||
+           _TryFilterUniform<GfVec3d>(*this, value) ||
+           _TryFilterUniform<TfToken>(*this, value) ||
+           _TryFilterUniform<std::string>(*this, value);
+}
+
+bool MeshHoleFilter::FilterFaceVaryingValue(VtValue& value) const
+{
+    if (Empty())
+        return false;
+    return _TryFilterFaceVarying<float>(*this, value) ||
+           _TryFilterFaceVarying<double>(*this, value) ||
+           _TryFilterFaceVarying<int>(*this, value) ||
+           _TryFilterFaceVarying<bool>(*this, value) ||
+           _TryFilterFaceVarying<GfVec2f>(*this, value) ||
+           _TryFilterFaceVarying<GfVec3f>(*this, value) ||
+           _TryFilterFaceVarying<GfVec4f>(*this, value) ||
+           _TryFilterFaceVarying<GfVec2d>(*this, value) ||
+           _TryFilterFaceVarying<GfVec3d>(*this, value) ||
+           _TryFilterFaceVarying<TfToken>(*this, value) ||
+           _TryFilterFaceVarying<std::string>(*this, value);
+}
+
+UsdAttribute ArnoldUsdGetGaussianSplatColorAttribute(const UsdPrim& prim)
+{
+    // Same precedence as the readers: the float coefficients, the half ones, then displayColor
+    for (const TfToken& name : {_tokens->shCoeffs, _tokens->shCoeffsh}) {
+        UsdAttribute attr = prim.GetAttribute(name);
+        if (attr && attr.HasAuthoredValue())
+            return attr;
+    }
+    if (UsdAttribute attr = prim.GetAttribute(_tokens->displayColor))
+        return attr;
+    // No color is authored, the splats use the schema's fallback coefficients
+    return prim.GetAttribute(_tokens->shCoeffs);
+}
+
+TfToken ArnoldUsdComputeGaussianSplatColorSpace(const UsdPrim& prim)
+{
+#if PXR_VERSION >= 2505
+    // The attribute's color space resolves up to the colorSpace:name of the prim and its ancestors
+    if (UsdAttribute attr = ArnoldUsdGetGaussianSplatColorAttribute(prim))
+        return UsdColorSpaceAPI::ComputeColorSpaceName(attr);
+    // Only for a prim without any color attribute
+    return UsdColorSpaceAPI::ComputeColorSpaceName(prim);
+#else
+    TF_UNUSED(prim);
+    return {};
+#endif
+}
+
+void ArnoldUsdSetGaussianSplatColorSpace(AtNode* node, const TfToken& colorSpace)
+{
+    AtString arnoldColorSpace;
+    if (colorSpace.IsEmpty() || colorSpace == _tokens->unknown) {
+        // When no color space is authored, the UsdColorSpaceAPI rules default to linear Rec.709, but we keep Arnold's
+        // sRGB default: the spherical harmonics of splats are usually sRGB, and existing scenes keep rendering the same
+        const AtParamEntry* paramEntry =
+            AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(node), str::gs_input_color_space);
+        if (paramEntry == nullptr)
+            return;
+        arnoldColorSpace = AiParamGetDefault(paramEntry)->STR();
+    } else if (colorSpace == _tokens->raw || colorSpace == _tokens->identity || colorSpace == _tokens->data) {
+        // Arnold's color manager can't transform from these spaces, "linear" leaves the colors untouched
+        arnoldColorSpace = str::linear;
+    } else {
+        // Arnold's default OCIO config knows the USD color space names (lin_rec709_scene, srgb_rec709_scene...)
+        arnoldColorSpace = AtString(colorSpace.GetText());
+    }
+    // Changing this parameter reinitializes the points, don't set it again on unrelated updates
+    if (AiNodeGetStr(node, str::gs_input_color_space) != arnoldColorSpace)
+        AiNodeSetStr(node, str::gs_input_color_space, arnoldColorSpace);
+}
+
 PXR_NAMESPACE_CLOSE_SCOPE

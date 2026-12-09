@@ -46,7 +46,8 @@ public:
           _shutterStart(0.f),
           _shutterEnd(0.f),
           _allAttributes(false),
-          _time(UsdTimeCode::Default())
+          _time(UsdTimeCode::Default()),
+          _metersPerUnit(-1.f)
     {
     }
     ~UsdArnoldWriter() {}
@@ -128,7 +129,7 @@ public:
     void CreateScopeHierarchy(const SdfPath &path);
 
     const std::vector<float> &GetAuthoredFrames() const {return _authoredFrames;}
-
+    const std::vector<float> &GetNearestFrames() const {return _nearestFrames;}
     /** Set a parameter value on a usd attribute. If we're appending data from varying times, 
      *  this function will take care of creating time samples if needed, or just keeping a 
      *  constant value otherwise. A sub-frame can eventually be provided, in case we need to 
@@ -150,9 +151,16 @@ public:
                     // so far it just has a constant value. 
                     // We want to check if it's different from the current one
                     VtValue previousVal;
-                    if (!attr.Get(&previousVal))
+                    if (!attr.HasAuthoredValue()) {
+                        // No previously authored value at all. This can happen when an 
+                        // object first appears mid-animation. Write as default so that 
+                        // constant attributes don't get spurious time samples. For motion  
+                        // blur sub-frame keys we still need actual time samples.
+                        attr.Set(value, subFrame ? GetTime(*subFrame) : UsdTimeCode::Default());
+                    } else if (!attr.Get(&previousVal))
                     {
-                        // couldn't get the previous value, just set the current time
+                        // Has authored value but can't read at default time (e.g. only 
+                        // has time samples from motion blur keys). Write at current time.
                         attr.Set(value, subFrame ? GetTime(*subFrame) : GetTime());
                     } else if (previousVal != value) {
                         // the attribute value has changed since the previously 
@@ -212,7 +220,22 @@ public:
     static const SdfPath &GetRenderScope();
     static const SdfPath &GetRenderProductsScope();
     static const SdfPath &GetRenderVarsScope();
-    
+
+    void SetAppendFile(bool b )
+    {
+        _appendFile = b;
+    }
+    bool GetAppendFile() const
+    {
+        return _appendFile;
+    }
+
+    void SetUpAxis(const std::string &upAxis) { _upAxis = upAxis; }
+    const std::string &GetUpAxis() const { return _upAxis; }
+
+    void SetMetersPerUnit(float metersPerUnit) { _metersPerUnit = metersPerUnit; }
+    float GetMetersPerUnit() const { return _metersPerUnit; }
+
 private:
     const AtUniverse *_universe;        // Arnold universe to be converted
     UsdArnoldWriterRegistry *_registry; // custom registry used for this writer. If null, a global
@@ -236,4 +259,7 @@ private:
     std::vector<float> _nearestFrames; // based on the _authoredFrames list, we store the 1 or 2 nearest frames
     std::string _defaultPrim;          // usd files have a defaultPrim that can be used for file references
     std::unordered_set<AtNode*> _requiredShaders;
+    bool _appendFile = false;
+    std::string _upAxis;
+    float _metersPerUnit;
 };

@@ -3,6 +3,8 @@
 //
 
 #include "procedural_reader.h"
+#include "diagnostic_utils.h"
+#include "trace_utils.h"
 #include <ai.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdUtils/stageCache.h>
@@ -17,6 +19,10 @@ PXR_NAMESPACE_USING_DIRECTIVE
 void ProceduralReader::Read(const std::string &filename, 
     AtArray *overrides, const std::string &path)
 {
+    // Install diagnostic delegate to capture USD composition errors
+    ArnoldUsdDiagnostic diagnostic;
+    ArnoldUsdTraceDiagnostic traceDiagnostic;
+    
     // Nodes were already exported, should we skip here,
     // or should we just append the new nodes ?
     if (!GetNodes().empty()) {
@@ -31,11 +37,13 @@ void ProceduralReader::Read(const std::string &filename,
         // Only open the usd file as a root layer
         if (rootLayer == nullptr) {
             AiMsgError("[usd] Failed to open file (%s)", filename.c_str());
+            _filename = "";
             _overrides = nullptr;
             return;
         }
         UsdStageRefPtr stage = UsdStage::Open(rootLayer, UsdStage::LoadAll);
         ReadStage(stage, path);
+
     } else {
         _overrides = overrides; // Store the overrides that are currently being applied
         auto getLayerName = []() -> std::string {
@@ -70,8 +78,7 @@ void ProceduralReader::Read(const std::string &filename,
         // If there is no rootLayer for a usd file, we only pass the overrideLayer to prevent
         // USD from crashing #235
         auto stage = rootLayer ? UsdStage::Open(rootLayer, overrideLayer, UsdStage::LoadAll)
-                               : UsdStage::Open(overrideLayer, UsdStage::LoadAll);
-
+                                : UsdStage::Open(overrideLayer, UsdStage::LoadAll);
         ReadStage(stage, path);
     }
 
@@ -81,6 +88,10 @@ void ProceduralReader::Read(const std::string &filename,
 
 bool ProceduralReader::Read(long int cacheId, const std::string &path)
 {
+    // Install diagnostic delegate to capture USD composition errors
+    ArnoldUsdDiagnostic diagnostic;
+    ArnoldUsdTraceDiagnostic traceDiagnostic;
+    
     if (!GetNodes().empty()) {
         return true;
     }
@@ -91,7 +102,7 @@ bool ProceduralReader::Read(long int cacheId, const std::string &path)
    
     UsdStageRefPtr stage = (id.IsValid()) ? stageCache.Find(id) : nullptr;
     if (!stage) {
-        AiMsgWarning("[usd] Cache ID not valid %d", cacheId);
+        AiMsgWarning("[usd] Cache ID not valid %ld", cacheId);
         _cacheId = 0;
         return false;
     }

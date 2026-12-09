@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <string>
 
 int main(int argc, char **argv)
 {
@@ -14,7 +15,7 @@ int main(int argc, char **argv)
 
     AiSceneLoad(render_universe, "scene.ass", nullptr);
     AtUniverse *proc_universe = AiUniverse();
-    AtNode *proc = AiNode(proc_universe, "usd", "usd_proc");
+    AtNode *proc = AiNode(proc_universe, AtString("usd"), AtString("usd_proc"));
     AtArray *array = AiArrayAllocate(1, 1, AI_TYPE_STRING);
     
     std::string overrides = "#usda 1.0\ndef \"pCube1\"\n{def Mesh \"pCubeShape1\"{\nuniform bool doubleSided = 1\n";
@@ -22,7 +23,7 @@ int main(int argc, char **argv)
     overrides += "rel material:binding = </materials/lambert1>\nuniform token orientation = \"rightHanded\"\n";
     overrides += "point3f[] points = [(-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (-0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5)]\n}\n}";
     AiArraySetStr(array, 0, overrides.c_str());
-    AiNodeSetArray(proc, "overrides", array);
+    AiNodeSetArray(proc, AtString("overrides"), array);
 
     AiProceduralViewport(proc, render_universe, AI_PROC_POLYGONS);
 

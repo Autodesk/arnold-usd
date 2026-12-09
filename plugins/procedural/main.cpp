@@ -22,6 +22,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <atomic>
 // FIXME: include paths below
 #include "../../libs/translator/utils/utils.h"
 #include "../../libs/translator/reader/reader.h"
@@ -32,10 +33,19 @@
 #include <constant_strings.h>
 #include <pxr/base/tf/pathUtils.h>
 #include <pxr/base/arch/env.h>
+#ifdef ARNOLD_USD_BUNDLE
+#include <pxr/base/arch/symbols.h>
+#include <pxr/base/plug/registry.h>
+#include <pxr/base/tf/fileUtils.h>
+#include <pxr/base/tf/stringUtils.h>
+#include <mutex>
+#include "../bundle/pin_bundle.h"
+#endif
 #include "procedural_reader.h"
 #include <pxr/usd/usd/stageCache.h>
 #include <pxr/usd/usdUtils/stageCache.h>
 #include "writer.h"
+#include "asset_utils.h"
 
 #if defined(_DARWIN) || defined(_LINUX)
 #include <dlfcn.h>
@@ -53,25 +63,70 @@
 static std::unordered_map<AtNode*, ProceduralReader*> s_readers;
 static std::mutex s_readersMutex;
 
-inline ProceduralReader *CreateProceduralReader(AtUniverse *universe, bool hydra = false)
+#ifdef ARNOLD_USD_BUNDLE
+// The bundle is linked against a shared USD, so unlike the static usd_proc it doesn't embed
+// its plugInfo files. They are installed next to the bundle library and point back to it,
+// so we register them ourselves, which makes the bundle work in kick or any other standalone
+// Arnold host without setting PXR_PLUGINPATH_NAME (#2793).
+// Registering the same path twice is a no-op, and if the host already registered plugins
+// with the same names from another location, USD keeps the ones registered first.
+// Note that the hydra plugin registries only discover the plugins once, so this has to
+// happen before the first render delegate is created.
+static void RegisterBundlePlugins()
 {
+    static std::once_flag s_registerOnce;
+    std::call_once(s_registerOnce, []() {
+        std::string libraryPath;
+        if (!ArchGetAddressInfo(
+                reinterpret_cast<void *>(&RegisterBundlePlugins), &libraryPath, nullptr, nullptr, nullptr) ||
+            libraryPath.empty()) {
+            AiMsgDebug("[usd] Unable to find the location of the bundle library to register its plugins");
+            return;
+        }
+        const std::string plugInfoPath = TfStringCatPaths(TfGetPathName(libraryPath), "plugInfo.json");
+        if (!TfIsFile(plugInfoPath)) {
+            AiMsgDebug("[usd] No plugInfo.json found next to %s", libraryPath.c_str());
+            return;
+        }
+        PlugRegistry::GetInstance().RegisterPlugins(plugInfoPath);
+    });
+}
+#endif
+
+inline ProceduralReader *CreateProceduralReader(AtUniverse *universe, bool hydra = true, AtNode* procParent = nullptr)
+{
+#ifdef ARNOLD_USD_BUNDLE
+    RegisterBundlePlugins();
+#endif
 #ifdef ENABLE_HYDRA_IN_USD_PROCEDURAL
     // Enable the hydra procedural if it's required by the procedural parameters, 
     // or if the environment variable is defined
     if (ArchHasEnv("PROCEDURAL_USE_HYDRA")) {
+        // The environment variable is defined, it takes precedence on any other setting
         std::string useHydra = ArchGetEnv("PROCEDURAL_USE_HYDRA");
         std::string::size_type i = useHydra.find(" ");
         while(i != std::string::npos) {
             useHydra.erase(i, 1);
             i = useHydra.find(" ");
         }
-        hydra = (useHydra != "0");            
+        hydra = (useHydra != "0");
+    } else {
+        // If no env variable is defined, we check in the global options to eventually override the hydra value
+        AtNode *options = AiUniverseGetOptions(universe);
+        if (options && AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(options), str::usd_legacy_translation)) {
+            // If the global option "usd_legacy_translation" is activated, we force "hydra" to be off, 
+            // even if it was set to true in the procedural. 
+            // In other words, we use the legacy "usd" mode if the procedural's "hydra" attribute is disabled, OR
+            // if the options "usd_legacy_translation" attribute is enabled.
+            if (AiNodeGetBool(options, str::usd_legacy_translation))
+                hydra = false;
+        }
     }
     if (hydra)
-        return new HydraArnoldReader(universe);
+        return new HydraArnoldReader(universe, procParent);
 
 #endif
-    return new UsdArnoldReader();
+    return new UsdArnoldReader(universe, procParent);
 }
 
 //-*************************************************************************
@@ -84,25 +139,40 @@ node_parameters
     AiParameterStr("filename", "");
     AiParameterStr("object_path", "");
     AiParameterFlt("frame", 0.0);
-    AiParameterBool("debug", false);
-    AiParameterInt("threads", 0);
     AiParameterArray("overrides", AiArray(0, 1, AI_TYPE_STRING));
+
     AiParameterInt("cache_id", 0);
     AiParameterBool("interactive", false);
-    AiParameterBool("hydra", false);
+    
+    AiParameterBool("debug", false);
+    AiParameterInt("threads", 0);
+    AiParameterBool("hydra", true);
+    
     // Note : if a new attribute is added here, it should be added to the schema in createSchemaFile.py
     
     // Set metadata that triggers the re-generation of the procedural contents when this attribute
     // is modified (see #176)
     AiMetaDataSetBool(nentry, AtString("filename"), AtString("_triggers_reload"), true);
     AiMetaDataSetBool(nentry, AtString("object_path"), AtString("_triggers_reload"), true);
-    AiMetaDataSetBool(nentry, AtString("frame"), AtString("_triggers_reload"), true);
     AiMetaDataSetBool(nentry, AtString("overrides"), AtString("_triggers_reload"), true);
     AiMetaDataSetBool(nentry, AtString("cache_id"), AtString("_triggers_reload"), true);
     AiMetaDataSetBool(nentry, AtString("hydra"), AtString("_triggers_reload"), true);
 
+    // Note that the frame does *not* trigger a reload. Frame changes are handled in procedural_update,
+    // either incrementally when the usd stage was kept in memory, or by regenerating the procedural contents.
+
     // This type of procedural can be initialized in parallel
     AiMetaDataSetBool(nentry, AtString(""), AtString("parallel_init"), true);
+
+    // These 2 attributes are needed internally but should not be exposed to the
+    // user interface
+    AiMetaDataSetBool(nentry, str::cache_id, str::hide, true);
+    AiMetaDataSetBool(nentry, str::interactive, str::hide, true);
+    
+    // deprecated parameters
+    AiMetaDataSetBool(nentry, str::debug, str::deprecated, true);
+    AiMetaDataSetBool(nentry, str::threads, str::deprecated, true);
+    AiMetaDataSetBool(nentry, str::hydra, str::deprecated, true);
 }
 typedef std::vector<std::string> PathList;
 
@@ -112,13 +182,17 @@ void applyProceduralSearchPath(std::string &filename, const AtUniverse *universe
     if (optionsNode) {
         // We want to allow using the procedural search path to point to directories containing .abc files in the same
         // way procedural search paths are used to resolve procedural .ass files.
-        // To do this we extract the procedural path from the options node, where environment variables specified using
+        // To do this we extract the asset path from the options node, where environment variables specified using
         // the Arnold standard (e.g. [HOME]) are expanded. If our .abc file exists in any of the directories we
         // concatenate the path and the relative filename to create a new procedural argument filename using the full
         // path.
+#if ARNOLD_VERSION_NUM <= 70403
         std::string proceduralPath = std::string(AiNodeGetStr(optionsNode, AtString("procedural_searchpath")));
         std::string expandedSearchpath = ExpandEnvironmentVariables(proceduralPath.c_str());
-
+#else
+        std::string assetPath = std::string(AiNodeGetStr(optionsNode, AtString("asset_searchpath")));
+        std::string expandedSearchpath = ExpandEnvironmentVariables(assetPath.c_str());
+#endif
         PathList pathList;
         TokenizePath(expandedSearchpath, pathList, ":;", true);
         if (!pathList.empty()) {
@@ -134,24 +208,53 @@ void applyProceduralSearchPath(std::string &filename, const AtUniverse *universe
     }
 }
 
-procedural_init
+// Store the reader for this procedural in the global map, deleting an eventual previous one
+static void StoreProceduralReader(AtNode *node, ProceduralReader *reader)
 {
-    ProceduralReader *data = CreateProceduralReader(AiNodeGetUniverse(node), AiNodeGetBool(node, AtString("hydra")));
-    *user_ptr = data;
-    bool interactive = AiNodeGetBool(node, AtString("interactive"));
-
-    // For interactive renders, we want to store the ProceduralReader in 
-    // the global map, so that we can retrieve it in procedural_update
-    if (interactive) {
+    ProceduralReader *previousReader = nullptr;
+    {
         std::lock_guard<std::mutex> lock(s_readersMutex);
-        s_readers[node] = data;
+        auto it = s_readers.find(node);
+        if (it != s_readers.end()) {
+            previousReader = it->second;
+            it->second = reader;
+        } else {
+            s_readers[node] = reader;
+        }
     }
+    // A previous reader exists when the procedural is reloaded (e.g. its filename changed).
+    // Its nodes were already destroyed by arnold, deleting the reader won't touch them
+    if (previousReader && previousReader != reader)
+        delete previousReader;
+}
 
+// Determine if the reader should keep the usd stage in memory after the procedural expansion,
+// so that it can later be updated through procedural_update
+static bool IsInteractiveReader(AtNode *node, const ProceduralReader *reader)
+{
+    // The client explicitly asked for interactive updates
+    if (AiNodeGetBool(node, str::interactive))
+        return true;
+
+    // When the usd stage is owned by the client (cache_id), we only update it if we're explicitly
+    // asked to, through the interactive attribute (MTOA-2359)
+    if (AiNodeGetInt(node, str::cache_id) != 0)
+        return false;
+
+    // For readers able to update to a new frame without regenerating their nodes (hydra),
+    // we keep the usd stage in memory during interactive sessions, so that frame changes are fast
+    if (!reader->SupportsFrameUpdates())
+        return false;
+    const AtRenderSession *renderSession = AiUniverseGetRenderSession(AiNodeGetUniverse(node));
+    return renderSession && AiGetSessionMode(renderSession) != AI_SESSION_BATCH;
+}
+
+// Configure the reader based on the procedural attributes, and read the usd data
+static void ReadProcedural(AtNode *node, ProceduralReader *data)
+{
+    const bool interactive = IsInteractiveReader(node, data);
     std::string objectPath(AiNodeGetStr(node, AtString("object_path")));
-    data->SetProceduralParent(node);
     data->SetFrame(AiNodeGetFlt(node, AtString("frame")));
-    data->SetDebug(AiNodeGetBool(node, AtString("debug")));
-    data->SetThreadCount(AiNodeGetInt(node, AtString("threads")));
     data->SetId(AiNodeGetUInt(node, AtString("id")));
     data->SetInteractive(interactive);
 
@@ -169,17 +272,67 @@ procedural_init
     if (cache_id != 0) {
         // We have an id to load the Usd Stage in memory, using UsdStageCache
         if (data->Read(cache_id, objectPath))
-            return 1;
-        // If the reader didn't manage to load this cache id, then we read the usd data 
+            return;
+        // If the reader didn't manage to load this cache id, then we read the usd data
         // through a filename as usual
 
-    } 
+    }
     // We load a usd file, with eventual serialized overrides
     const std::string originalFilename(AiNodeGetStr(node, AtString("filename")));
+#if ARNOLD_VERSION_NUM >= 70405
+    std::string filename(AiResolveFilePath(originalFilename.c_str(), AtFileType::Asset));
+#else
     std::string filename(AiResolveFilePath(originalFilename.c_str(), AtFileType::Procedural));
+#endif
     applyProceduralSearchPath(filename, nullptr);
     data->Read(filename, AiNodeGetArray(node, AtString("overrides")), objectPath);
-    
+}
+
+// Regenerate the whole procedural contents, for readers that can't update their nodes
+// incrementally. This replaces the reload that arnold used to do when the frame changed.
+static void RegenerateProcedural(AtNode *node, ProceduralReader *reader)
+{
+    // Get rid of the nodes created by the previous reader. Arnold doesn't let us destroy all of them
+    // during a procedural update :
+    //   - in batch sessions, no node can be destroyed during an update
+    //   - destroying lights or cameras during a procedural update crashes
+    // In these cases we "retire" the node instead : we reset it to free its data, disable it,
+    // and rename it so that its name can be used by the new nodes. Retired nodes remain
+    // children of the procedural, and will be destroyed with it.
+    const AtRenderSession *renderSession = AiUniverseGetRenderSession(AiNodeGetUniverse(node));
+    const bool batch = renderSession == nullptr || AiGetSessionMode(renderSession) == AI_SESSION_BATCH;
+    static std::atomic<unsigned int> s_retiredCounter{0};
+
+    const std::vector<AtNode *> previousNodes = reader->GetNodes();
+    for (AtNode *previousNode : previousNodes) {
+        const int type = AiNodeEntryGetType(AiNodeGetNodeEntry(previousNode));
+        if (!batch && (type == AI_NODE_SHAPE || type == AI_NODE_SHADER)) {
+            AiNodeDestroy(previousNode);
+            continue;
+        }
+        const std::string retiredName = std::string(AiNodeGetName(previousNode)) +
+            "__retired_" + std::to_string(s_retiredCounter++);
+        AiNodeReset(previousNode);
+        AiNodeSetStr(previousNode, str::name, AtString(retiredName.c_str()));
+        AiNodeSetDisabled(previousNode, true);
+    }
+
+    // Create a new reader, it will replace (and delete) the previous one in the global map.
+    // The new nodes will be added to the procedural
+    ProceduralReader *newReader = CreateProceduralReader(AiNodeGetUniverse(node), AiNodeGetBool(node, str::hydra), node);
+    StoreProceduralReader(node, newReader);
+    ReadProcedural(node, newReader);
+}
+
+procedural_init
+{
+    ProceduralReader *data = CreateProceduralReader(AiNodeGetUniverse(node), AiNodeGetBool(node, AtString("hydra")), node);
+    *user_ptr = data;
+
+    // We store the ProceduralReader in the global map, so that we can retrieve it in procedural_update.
+    // It will be deleted in procedural_finish
+    StoreProceduralReader(node, data);
+    ReadProcedural(node, data);
     return 1;
 }
 
@@ -187,11 +340,9 @@ procedural_init
 
 procedural_cleanup
 {
-    ProceduralReader *data = reinterpret_cast<ProceduralReader *>(user_ptr);
-    // For interactive procedurals, we don't want to delete the ProceduralReader 
-    // when the render finishes, as we will need it later on, during procedural_update
-    if (data && !data->GetInteractive())
-        delete data;
+    // The ProceduralReader is stored in the global map and will be deleted in procedural_finish,
+    // as we need it during procedural_update. Non-interactive readers already released the usd stage
+    // at the end of their translation, and with shared arrays we need to hold the VtValues during the render
     return 1;
 }
 procedural_finish
@@ -212,12 +363,7 @@ procedural_finish
 // Procedural update will be called right after procedural_init, and at every update,
 // i.e. every time an attribute of the procedural is modified
 procedural_update
-{    
-    bool interactive = AiNodeGetBool(node, AtString("interactive"));
-    // If the procedural is not set for interactive updates, we can skip this function
-    if (!interactive)
-        return;
-         
+{
     ProceduralReader* reader = nullptr;
     {
         // Retrieve the eventual procedural reader stored globally
@@ -229,9 +375,28 @@ procedural_update
     }
     if (!reader)
         return;
- 
+
+    // When the usd stage is owned by the client (cache_id), it can disable the interactive
+    // attribute to prevent us from accessing the stage from arnold threads (MTOA-2359)
+    if (reader->GetInteractive() && !AiNodeGetBool(node, str::interactive) && AiNodeGetInt(node, str::cache_id) != 0)
+        return;
+
+    const float frame = AiNodeGetFlt(node, str::frame);
+    if (reader->SupportsFrameUpdates()) {
+        // The usd stage was kept in memory, we just need to set the new frame and
+        // sync the primitives that were modified
+        reader->SetFrame(frame);
+        reader->Update();
+        return;
+    }
+    if (frame != reader->GetFrame()) {
+        // This reader can't update its nodes to the new frame, we need to regenerate them
+        RegenerateProcedural(node, reader);
+        return;
+    }
     // Update the arnold scene based on the modified USD contents
-    reader->Update();
+    if (reader->GetInteractive())
+        reader->Update();
 }
 //-*************************************************************************
 
@@ -267,7 +432,11 @@ procedural_viewport
     int cache_id = AiNodeGetInt(node, AtString("cache_id"));
 
     const std::string originalFilename(AiNodeGetStr(node, AtString("filename")));
+#if ARNOLD_VERSION_NUM >= 70405
+    std::string filename(AiResolveFilePath(originalFilename.c_str(), AtFileType::Asset));
+#else
     std::string filename(AiResolveFilePath(originalFilename.c_str(), AtFileType::Procedural));
+#endif
     AtArray *overrides = AiNodeGetArray(node, AtString("overrides"));
 
     // We support empty filenames if overrides are being set #552
@@ -287,15 +456,15 @@ procedural_viewport
 
     // For now we always create a new reader for the viewport display,
     // can we reuse the eventual existing one ?
-    ProceduralReader *reader = new UsdArnoldReader();
+#ifdef ARNOLD_USD_BUNDLE
+    RegisterBundlePlugins();
+#endif
+    ProceduralReader *reader = new UsdArnoldReader(universe);
 
     std::string objectPath(AiNodeGetStr(node, AtString("object_path")));
     // note that we must *not* set the parent procedural, as we'll be creating
     // nodes in a separate universe
-    reader->SetFrame(AiNodeGetFlt(node, AtString("frame")));
-    reader->SetUniverse(universe);
-    reader->SetThreadCount(AiNodeGetInt(node, AtString("threads")));
-
+    reader->SetFrame(AiNodeGetFlt(node, str::frame));
     bool listNodes = false;
     // If we receive the bool param value "list" set to true, then we're being
     // asked to return the list of nodes in the usd file. We just need to create
@@ -348,6 +517,7 @@ extern "C"
         // Create an Arnold-USD writer, that can write an Arnold univers to a UsdStage
         UsdArnoldWriter writer;
         writer.SetUsdStage(stage); 
+        writer.SetAppendFile(true);
 
         if (params) {
             // eventually check the input param map in case we have an entry for "frame"
@@ -385,6 +555,11 @@ node_loader
     if (i > 0) {
         return false;
     }
+
+#ifdef ARNOLD_USD_BUNDLE
+    // Arnold unloads the bundle in AiEnd, which crashes a host that keeps using its USD afterwards (#2857)
+    ArnoldUsdPinBundleInMemory();
+#endif
 
     node->methods = UsdProceduralMethods;
     node->output_type = AI_TYPE_NONE;
@@ -426,38 +601,35 @@ scene_load
 
     // Create a reader with no procedural parent
     ProceduralReader *reader = CreateProceduralReader(universe);
-    // set the arnold universe on which the scene will be converted
-    reader->SetUniverse(universe);
     // default to options.frame
     float frame = AiNodeGetFlt(AiUniverseGetOptions(universe), AtString("frame"));
-    int threadCount = 0;
-
-    // It is currently not possible to pass any custom arguments when we kick a usd file.
-    // In order to support any amount of threads in that use case, we're checking if an 
-    // environment variable is set, and use that value in that case    
-    const static std::string envThreads = "ARNOLD_USD_READER_THREADS";
-    if (ArchHasEnv(envThreads)) {
-        std::string envThreadsVal = ArchGetEnv(envThreads);
-        threadCount = std::max(0, std::stoi(envThreadsVal));
-    }
-    
     if (params) {
+        AtString commandLine;
+        if (AiParamValueMapGetStr(params, str::command_line, &commandLine)) {
+            const std::string commandLineStr(commandLine.c_str());
+            reader->SetCommandLine(commandLineStr);
+        }
+
         // eventually check the input param map in case we have an entry for "frame"
         AiParamValueMapGetFlt(params, str::frame, &frame);
-        // eventually get an amount of threads to read the usd file
-        AiParamValueMapGetInt(params, str::threads, &threadCount);
         int mask = AI_NODE_ALL;
         if (AiParamValueMapGetInt(params, str::mask, &mask))
             reader->SetMask(mask);
         AtString renderSettings;
         if (AiParamValueMapGetStr(params, str::render_settings, &renderSettings) && renderSettings.length() > 0)
             reader->SetRenderSettings(std::string(renderSettings.c_str()));
-        
+        // We use the "render_pass" argument to set the path to the render pass to use for rendering
+        // With kick you can use -sceneload_arg to pass the argument, note that it works only with the scene index enabled (hydra2)
+        //
+        // kick -sceneload_arg render_pass /Render/Passes/renderpass2 myscene.usda
+        //
+        AtString renderPass;
+        if (AiParamValueMapGetStr(params, str::render_pass, &renderPass) && renderPass.length() > 0) {
+            reader->SetRenderPass(std::string(renderPass.c_str()));
+        }
     }
- 
     reader->SetFrame(frame);
-    reader->SetThreadCount(threadCount);
-
+    
     // Read the USD file
     reader->Read(filename, nullptr);
     delete reader;
@@ -501,6 +673,7 @@ scene_write
 
     // Create a "writer" Translator that will handle the conversion
     UsdArnoldWriter *writer = new UsdArnoldWriter();
+    writer->SetAppendFile(appendFile);
     writer->SetUsdStage(stage); // give it the output stage
 
     // Check if a mask has been set through the params map
@@ -528,6 +701,14 @@ scene_write
         bool allAttributes;
         if (AiParamValueMapGetBool(params, str::all_attributes, &allAttributes))
             writer->SetWriteAllAttributes(allAttributes);
+
+        AtString upAxis;
+        if (AiParamValueMapGetStr(params, str::upAxis, &upAxis))
+            writer->SetUpAxis(std::string(upAxis.c_str()));
+
+        float metersPerUnit;
+        if (AiParamValueMapGetFlt(params, str::metersPerUnit, &metersPerUnit))
+            writer->SetMetersPerUnit(metersPerUnit);
     }
     writer->Write(universe);       // convert this universe please
     stage->GetRootLayer()->Save(); // Ask USD to save out the file
@@ -536,6 +717,34 @@ scene_write
     delete writer;
     return true;
 }
+
+// scene_get_assets function was added in Arnold 7.4.5.0
+#if ARNOLD_VERSION_NUM >= 70405
+// static AtArray* SceneGetAssets(const char* filename, const AtParamValueMap* params)
+scene_get_assets
+{
+    bool isProcedural = false;
+    if (params)
+        AiParamValueMapGetBool(params, AtString("is_procedural"), &isProcedural);
+
+    // collect assets from the scene
+    std::vector<AtAsset*> assets;
+    CollectSceneAssets(filename, isProcedural, assets);
+
+    if (assets.empty())
+        return nullptr;
+
+    // convert our list to an Arnold array
+    // the ownership of the array and the assets is delegated to the caller
+    AtArray* assetArray = AiArrayAllocate(assets.size(), 1, AI_TYPE_POINTER);
+    void* assetArrayData = AiArrayMap(assetArray);
+    void* assetData = assets.data();
+    if (assetArrayData && assetData)
+       memcpy(assetArrayData, assetData, assets.size() * sizeof(void*));
+
+    return assetArray;
+}
+#endif
 
 scene_format_loader
 {

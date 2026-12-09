@@ -13,26 +13,27 @@ over "ShaderBall" (
     prepend variantSets = "shadingVariant"
 )
 {
+    over "one_ball_MeshShape" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+    }
     variantSet "shadingVariant" = {
         "Brick" {
             over "one_ball_MeshShape"
             {
-            	rel material:binding = </MaterialX/Materials/M_BrickPattern>
+                rel material:binding = </MaterialX/Materials/M_BrickPattern>
             }
+
         }
-        
     }
 }
 
-over "MaterialX"
-(
-    references = [
-        @./standard_surface_brick_procedural.mtlx@</MaterialX>		
-	]
+over "MaterialX" (
+    references = @./standard_surface_brick_procedural.mtlx@</MaterialX>
 )
 {
 }
-
 
 def Xform "persp"
 {
@@ -83,12 +84,12 @@ def Xform "aiSkyDomeLight1"
     }
 }
 
-
 def Scope "Render"
 {
     def RenderSettings "rendersettings1"
     {
         custom int arnold:global:AA_seed
+        int arnold:global:AA_seed = 103
         int arnold:global:AA_seed.timeSamples = {
             103: 103,
         }
