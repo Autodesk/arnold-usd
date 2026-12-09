@@ -197,11 +197,12 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
     }
     AiNodeIteratorDestroy(iter);
 
-    std::string prevScope = _scope;
-    std::string mtlScope = _scope + GetMtlScope();
     // Then, do a second loop only through shaders in the arnold universe.
     // Those that weren't exported yet in the previous step, and that aren't 
     // therefore assigned to any geometry, will be exported here.
+    // The arnold shaders are written under the materials scope (#2174)
+    const std::string prevScope = _scope;
+    const std::string mtlScope = _scope + GetMtlScope();
     // Some of these shaders might have been marked as being "required" because other nodes
     // are pointing at them (operators, etc...). For these shaders to show up in hydra, we need 
     // an ArnoldNodeGraph primitive to point at them.
@@ -220,9 +221,11 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
             if (_exportedShaders.find(node) != _exportedShaders.end())
                 continue;
 
-            bool isArnoldShader = AiNodeEntryGetType(AiNodeGetNodeEntry(node)) == AI_NODE_SHADER;
+            // Only the actual arnold shaders go under the materials scope, not the
+            // other node types (operators, imagers, etc...)
+            const bool isArnoldShader = AiNodeEntryGetType(AiNodeGetNodeEntry(node)) == AI_NODE_SHADER;
             if (isArnoldShader) {
-                _scope = mtlScope;
+                _scope = _unassignedShadersScope = mtlScope;
                 if (!createdScope) {
                     // Ensure the mtl scope will be created as a Scope
                     CreateScopeHierarchy(SdfPath(mtlScope));
@@ -230,9 +233,6 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
                 }
             }
             WritePrimitive(node);
-            if (isArnoldShader) {
-                _scope = prevScope;
-            }
 
             if (_requiredShaders.find(node) != _requiredShaders.end()) {
                 unassignedShaders = _stage->GetPrimAtPath(unassignedShadersPath);
@@ -258,7 +258,10 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
                 nodeGraphAttr.AddConnection(targetOutput); 
 
             }
-            
+            // Restore the scope after the target name was computed above
+            _scope = prevScope;
+            _unassignedShadersScope.clear();
+
         }
         AiNodeIteratorDestroy(iter);
             
