@@ -324,10 +324,30 @@ void HdArnoldBasisCurves::Sync(
                 if (primvar.first == HdTokens->points) {
                     HdArnoldSetPositionFromValue(node, str::points, value);
                 } else if (primvar.first == HdTokens->normals) {
-                    if (_interpolation == HdTokens->linear)
+                    if (_interpolation == HdTokens->linear) {
                         AiMsgWarning("%s : Orientations not supported on linear curves", AiNodeGetName(node));
-                    else
-                        curvesData.SetOrientationFromValue(node, value);
+                    } else {
+                        // The orientations must have the same number of motion keys as the points #2342
+                        const AtArray* pointsArray = AiNodeGetArray(node, str::points);
+                        const uint32_t numKeys = pointsArray ? AiArrayGetNumKeys(pointsArray) : 1;
+                        if (numKeys > 1) {
+                            const GfVec2f& shutter = param()->GetShutterRange();
+                            HdArnoldSampledPrimvarType sample;
+                            SamplePrimvar(sceneDelegate, id, HdTokens->normals, shutter, &sample);
+                            TfSmallVector<float, HD_ARNOLD_DEFAULT_PRIMVAR_SAMPLES> timeSamples;
+                            GetShutterTimeSamples(shutter, numKeys, timeSamples);
+                            // Static normals are replicated over the keys
+                            std::vector<VtValue> values(numKeys, value);
+                            if (sample.count > 0) {
+                                for (uint32_t i = 0; i < numKeys; ++i) {
+                                    values[i] = sample.Resample(timeSamples[i]);
+                                }
+                            }
+                            curvesData.SetOrientationFromValues(node, values);
+                        } else {
+                            curvesData.SetOrientationFromValue(node, value);
+                        }
+                    }
                 } else {
                     if (!desc.valueIndices.empty()) {
                         // This vertex-interpolated primvar is also indexed. Since we might have to remap them 

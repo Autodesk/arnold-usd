@@ -34,6 +34,7 @@
 - [usd#2882](https://github.com/Autodesk/arnold-usd/pull/2882) - Fix the install of the usdArnold schema library with SCons on Windows, which failed on its missing import library
 - [usd#2871](https://github.com/Autodesk/arnold-usd/pull/2871) - Fix the render pass `renderVisibility` collection hiding everything with native instances (OpenUSD#4122): the pass rules are no longer applied to the native instance prototypes, and are applied per instance on the instancer instead
 - [usd#2193](https://github.com/Autodesk/arnold-usd/issues/2193) - Fix the instances of mesh lights authored with `primvars:arnold:light` (as written by Solaris) in the hydra render delegate: only the mesh was instanced, its light was emitting once from the prototype. The instances of mesh lights authored with `primvars:arnold:light` or the MeshLightAPI are also supported in nested point instancers. The per-instance light primvars of the point instancers (e.g. `primvars:arnold:light:color` or `primvars:arnold:light:intensity`) override the light parameters of each instance. The per-instance primvars of the mesh, e.g. user data read by a shader linked to the light color, don't apply to the light emission yet
+- [usd#2342](https://github.com/Autodesk/arnold-usd/issues/2342) - Fix the motion key error of deforming oriented curves (curves with normals) rendered with motion blur in the hydra render delegate: the orientations now have the same motion keys as the points
 
 ## [7.5.4.3] (Unreleased)
 

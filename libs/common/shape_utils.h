@@ -28,6 +28,8 @@
 
 #include "common_utils.h"
 
+#include <vector>
+
 PXR_NAMESPACE_OPEN_SCOPE
 
 /// Read subdivision creases from a Usd or a Hydra mesh.
@@ -72,6 +74,14 @@ public:
     /// @param node Arnold node to set the orientations on.
     /// @param value VtValue holding the orientation values.
     void SetOrientationFromValue(AtNode* node, const VtValue& value);
+
+    /// Set the Arnold curves orientation from one VtValue per motion key.
+    ///
+    /// The orientations need the same number of motion keys as the points.
+    ///
+    /// @param node Arnold node to set the orientations on.
+    /// @param values VtValues holding the orientation values, one per motion key.
+    void SetOrientationFromValues(AtNode* node, const std::vector<VtValue>& values);
 
     template <typename T>
     inline bool RemapCurvesVertexPrimvar(VtValue& value)
