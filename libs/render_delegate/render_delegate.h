@@ -273,6 +273,12 @@ public:
     /// @return Name of the preferred material binding.
     HDARNOLD_API
     TfToken GetMaterialBindingPurpose() const override;
+    /// Static version of GetMaterialBindingPurpose, usable without a render delegate instance.
+    HDARNOLD_API
+    static TfToken GetStaticMaterialBindingPurpose();
+    /// Static version of GetMaterialRenderContexts, usable without a render delegate instance.
+    HDARNOLD_API
+    static TfTokenVector GetStaticMaterialRenderContexts();
     /// Returns a list, in decending order of preference, that can be used to
     /// select among multiple material network implementations. The default
     /// list contains an empty token.

@@ -32,6 +32,11 @@
 #include "renderer_plugin.h"
 
 #include <pxr/imaging/hd/rendererPluginRegistry.h>
+#if HD_API_VERSION >= 90
+#include <pxr/imaging/hd/renderDelegateInfo.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
+#include <pxr/imaging/hd/sceneIndexInputArgsSchema.h>
+#endif
 
 #include "render_delegate.h"
 
@@ -141,6 +146,25 @@ bool HdArnoldRendererPlugin::IsSupported(
 {
     return true;
 };
+#endif
+
+#if HD_API_VERSION >= 90
+HdContainerDataSourceHandle HdArnoldRendererPlugin::GetSceneIndexInputArgs() const
+{
+    HdRenderDelegateInfo info;
+    info.materialBindingPurpose = HdArnoldRenderDelegate::GetStaticMaterialBindingPurpose();
+    info.materialRenderContexts = HdArnoldRenderDelegate::GetStaticMaterialRenderContexts();
+    // The other fields match the defaults of HdRenderDelegate, which HdArnoldRenderDelegate doesn't override.
+    info.isPrimvarFilteringNeeded = false;
+    info.isCoordSysSupported = true;
+
+    const auto boolDataSource = [](bool value) { return HdRetainedTypedSampledDataSource<bool>::New(value); };
+    return HdSceneIndexInputArgsSchema::Builder()
+        .SetMotionBlurSupport(boolDataSource(true))
+        .SetCameraMotionBlurSupport(boolDataSource(true))
+        .SetLegacyRenderDelegateInfo(HdRetainedTypedSampledDataSource<HdRenderDelegateInfo>::New(info))
+        .Build();
+}
 #endif
 
 PXR_NAMESPACE_CLOSE_SCOPE

@@ -40,6 +40,7 @@
 #include "hdarnold.h"
 
 #include <pxr/imaging/hd/rendererPlugin.h>
+#include <pxr/imaging/hd/version.h>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -95,6 +96,15 @@ public:
 #if PXR_VERSION >= 2511
     bool IsSupported(
         HdRendererCreateArgs const& rendererCreateArgs, std::string* reasonWhyNot = nullptr) const override;
+#endif
+
+#if HD_API_VERSION >= 90
+    /// Returns the arguments applications should pass to the scene indices they create, following
+    /// HdSceneIndexInputArgsSchema.
+    ///
+    /// @return Container data source describing motion blur support and the legacy render delegate info.
+    HDARNOLD_API
+    HdContainerDataSourceHandle GetSceneIndexInputArgs() const override;
 #endif
 };
 

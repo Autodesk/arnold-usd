@@ -1718,12 +1718,16 @@ void HdArnoldRenderDelegate::DestroyBprim(HdBprim* bPrim)
     delete bPrim;
 }
 
-TfToken HdArnoldRenderDelegate::GetMaterialBindingPurpose() const { return HdTokens->full; }
+TfToken HdArnoldRenderDelegate::GetStaticMaterialBindingPurpose() { return HdTokens->full; }
 
-TfTokenVector HdArnoldRenderDelegate::GetMaterialRenderContexts() const
+TfTokenVector HdArnoldRenderDelegate::GetStaticMaterialRenderContexts()
 {
     return {_tokens->arnold, str::t_mtlx};
 }
+
+TfToken HdArnoldRenderDelegate::GetMaterialBindingPurpose() const { return GetStaticMaterialBindingPurpose(); }
+
+TfTokenVector HdArnoldRenderDelegate::GetMaterialRenderContexts() const { return GetStaticMaterialRenderContexts(); }
 
 AtString HdArnoldRenderDelegate::GetLocalNodeName(const AtString& name) const
 {
