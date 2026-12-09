@@ -90,14 +90,18 @@ public:
 #endif
 
     /// Syncs internal data and arnold state with hydra.
+    ///
+    /// @param lightGroupsDirty The arnold light or shadow group primvars of the rprim changed, the light
+    ///  linking of its instances has to be applied again.
     void SyncShape(
-        HdDirtyBits dirtyBits, HdSceneDelegate* sceneDelegate, HdArnoldRenderParamInterrupt& param, bool force = false)
+        HdDirtyBits dirtyBits, HdSceneDelegate* sceneDelegate, HdArnoldRenderParamInterrupt& param, bool force = false,
+        bool lightGroupsDirty = false)
     {
         // Newer USD versions need to update the instancer before accessing the instancer id.
         HydraType::_UpdateInstancer(sceneDelegate, &dirtyBits);
         // We also force syncing of the parent instancers.
         HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), HydraType::GetInstancerId());
-        _shape.Sync(this, dirtyBits, sceneDelegate, param, force);
+        _shape.Sync(this, dirtyBits, sceneDelegate, param, force, lightGroupsDirty);
     }
 
     bool SkipHiddenPrim(HdSceneDelegate* sceneDelegate, const SdfPath& id, HdDirtyBits* dirtyBits, HdArnoldRenderParamInterrupt& param)
