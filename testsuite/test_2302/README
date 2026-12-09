@@ -1,0 +1,17 @@
+husk -o with a comma separated list of filenames must write one image per arnold RenderProduct
+
+husk -o accepts a comma separated list of filenames, one per render product in order. husk sets each of them as the
+productName of its product in the delegateRenderProducts render setting, and also gives the whole -o value to the
+render delegate through the batchCommandLine render setting. The render delegate used that whole value
+("a.exr,b.exr") as the filename of the driver of the first product holding the beauty, so this image was written to
+a file named "a.exr,b.exr".
+
+husk is the only host setting delegateRenderProducts, and its layout isn't wrapped in python, so this test builds it
+in C++ like test_2851, with the render settings husk sets for "husk -o test_2302_a.exr,test_2302_b.exr" and two arnold
+RenderProducts (color and N), renders, and checks that both images are written.
+
+See #2302
+
+author: sebastien.blaineau-ortega
+
+PARAMS: {'program_env': 'render_delegate'}
