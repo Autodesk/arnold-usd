@@ -43,6 +43,13 @@ void ArnoldUsdReadCreases(
     AtNode* node, const VtIntArray& cornerIndices, const VtFloatArray& cornerWeights, const VtIntArray& creaseIndices,
     const VtIntArray& creaseLengths, const VtFloatArray& creaseWeights);
 
+/// Area of a polymesh in world space, from its first motion key.
+///
+/// @param mesh Arnold polymesh, with its vertices and its matrix already set.
+/// @return The area, using a triangle fan for each face.
+ARCH_HIDDEN
+float ArnoldUsdGetPolymeshWorldArea(const AtNode* mesh);
+
 /// Helper class meant to read primvars & width from a USD / Hydra curves
 /// It will eventually handle remapping of vertex & varying primvars,
 /// since this is not supported in Arnold. To do so, it might initialize

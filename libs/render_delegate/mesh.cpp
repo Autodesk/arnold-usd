@@ -36,6 +36,8 @@
 
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/imaging/pxOsd/tokens.h>
+#include <pxr/imaging/hd/tokens.h>
+#include <pxr/usd/usdLux/tokens.h>
 
 #include <constant_strings.h>
 #include <shape_utils.h>
@@ -64,6 +66,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((arnoldShadowGroup, "arnold:shadow_group"))
     ((arnoldIntensity, "arnold:intensity"))
     ((arnoldLightIntensity, "arnold:light:intensity"))
+    // Name of the light prim that meshLightResolvingSIP adds under a mesh with the MeshLightAPI
+    (arnoldMeshLight)
 );
 // clang-format on
 
@@ -189,6 +193,7 @@ HdArnoldMesh::HdArnoldMesh(HdArnoldRenderDelegate* renderDelegate, const SdfPath
 
 HdArnoldMesh::~HdArnoldMesh() {
     _ReleaseGeometryDedup();
+    _ClearMaterialSyncNodes();
     if (_geometryLight) {
         _renderDelegate->UnregisterMeshLight(_geometryLight);
     }
@@ -470,6 +475,9 @@ void HdArnoldMesh::Sync(
             setMaterial(_subsets[subset], subset);
         }
         setMaterial(sceneDelegate->GetMaterialId(id), numSubsets);
+        if (!isVolume) {
+            _ApplyMaterialSyncMode(sceneDelegate, id, shader, numShaders);
+        }
         // Keep track of the materials assigned to this mesh
         _materialDependencies = std::move(nodeGraphs);
         _TrackDependencies(id);
@@ -766,8 +774,11 @@ void HdArnoldMesh::Sync(
     // We are forcing reassigning materials if topology is dirty and the mesh has geom subsets,
     // or if the coordinate-system bindings changed (assignMaterials rewrites each material's
     // "space" inputs to the cameras bound here - see the remap-aware GetCached*Shader).
+    // They are also assigned again when the light of the MeshLightAPI was synced, as it is dirtied with the
+    // primvars (see _TrackDependencies), to apply the materialSyncMode to the light again.
     if (*dirtyBits & (HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyCategories) ||
-        (dirtyTopology && !_subsets.empty())) {
+        (dirtyTopology && !_subsets.empty()) ||
+        (!_meshLightAPIPath.IsEmpty() && (*dirtyBits & HdChangeTracker::DirtyPrimvar))) {
         param.Interrupt();
         assignMaterials();
     }
@@ -788,6 +799,15 @@ void HdArnoldMesh::_TrackDependencies(const SdfPath& id)
     HdArnoldRenderDelegate::PathSetWithDirtyBits dependencies = _materialDependencies;
     for (const SdfPath& filterPath : _lightFilterPaths) {
         dependencies.insert({filterPath, HdChangeTracker::DirtyPrimvar});
+    }
+    // The glow tint copies emission values of the material, which are edited without changing its terminals
+    if (!_glowMaterialPath.IsEmpty()) {
+        dependencies.insert({HdArnoldNodeGraph::GetParametersDependency(_glowMaterialPath), HdChangeTracker::DirtyPrimvar});
+    }
+    if (!_meshLightAPIPath.IsEmpty()) {
+        // Not DirtyMaterialId: with the scene index, it dirties the material bindings of the mesh, and
+        // meshLightResolvingSIP dirties the light again for them
+        dependencies.insert({_meshLightAPIPath, HdChangeTracker::DirtyPrimvar});
     }
     GetRenderDelegate()->TrackDependencies(id, dependencies);
 }
@@ -841,6 +861,172 @@ bool HdArnoldMesh::_HasMeshLight(HdSceneDelegate* sceneDelegate, const SdfPath& 
         return true;
 #endif
     return false;
+}
+
+namespace {
+
+// Sets an input of a node from a parameter of another node: the same link, or its value. A float value is
+// set on all the channels of a color input.
+void _CopyInput(const AtNode* src, const AtString& srcParam, AtNode* dst, const AtString& dstParam)
+{
+    int outputParam = -1;
+    int outputComp = -1;
+    AtNode* link = AiNodeGetLinkOutput(src, srcParam.c_str(), outputParam, outputComp);
+    if (link) {
+        const AtNodeEntry* linkEntry = AiNodeGetNodeEntry(link);
+        std::string output;
+        int outputType = AiNodeEntryGetOutputType(linkEntry);
+        if (outputParam >= 0) {
+            const AtParamEntry* outputEntry = AiNodeEntryGetOutput(linkEntry, outputParam);
+            output = AiParamGetName(outputEntry).c_str();
+            outputType = AiParamGetType(outputEntry);
+        }
+        if (outputComp >= 0) {
+            const bool isVector = outputType == AI_TYPE_VECTOR || outputType == AI_TYPE_VECTOR2;
+            const char* components = isVector ? "xyz" : "rgba";
+            if (!output.empty())
+                output += ".";
+            output += components[outputComp];
+        }
+        AiNodeLinkOutput(link, output.c_str(), dst, dstParam.c_str());
+        return;
+    }
+    // AiNodeSet* keeps the links, they must be removed for the value to be used
+    AiNodeUnlink(dst, dstParam.c_str());
+    const AtParamEntry* srcEntry = AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(src), srcParam);
+    if (srcEntry && AiParamGetType(srcEntry) == AI_TYPE_FLOAT) {
+        const float value = AiNodeGetFlt(src, srcParam);
+        AiNodeSetRGB(dst, dstParam, value, value, value);
+    } else {
+        const AtRGB value = AiNodeGetRGB(src, srcParam);
+        AiNodeSetRGB(dst, dstParam, value.r, value.g, value.b);
+    }
+}
+
+} // namespace
+
+AtNode* HdArnoldMesh::_GetMeshLightAPINode(HdSceneDelegate* sceneDelegate, const SdfPath& id) const
+{
+    const VtValue isLight = sceneDelegate->GetLightParamValue(id, HdTokens->isLight);
+    if (!isLight.IsHolding<bool>() || !isLight.UncheckedGet<bool>())
+        return nullptr;
+    if (_geometryLight)
+        return _geometryLight;
+    // With the scene index, the light is a prim of its own under the mesh (meshLightResolvingSIP). It is
+    // already synced, as Hydra syncs the sprims before the rprims.
+    AtNode* light = _renderDelegate->LookupNode(id.AppendChild(_tokens->arnoldMeshLight).GetText());
+    return (light && AiNodeIs(light, str::mesh_light)) ? light : nullptr;
+}
+
+void HdArnoldMesh::_UnlinkGlowTint()
+{
+    if (_glowTint == nullptr || _glowTintLight.empty())
+        return;
+    AtNode* light = _renderDelegate->LookupNode(_glowTintLight.c_str());
+    _glowTintLight.clear();
+    if (light == nullptr || AiNodeGetLink(light, str::color.c_str()) != _glowTint)
+        return;
+    // The light sync sets its color value under our link: unless the light has a shader of its own on its
+    // color, unlinking it is enough
+    if (AiNodeIsLinked(_glowTint, str::input2.c_str()))
+        _CopyInput(_glowTint, str::input2, light, str::color);
+    else
+        AiNodeUnlink(light, str::color.c_str());
+}
+
+void HdArnoldMesh::_ClearMaterialSyncNodes()
+{
+    // When the translation is complete, the nodes belong to Arnold: the light must stay linked to its tint
+    if (!_renderDelegate->IsNodesDestructionEnabled())
+        return;
+    _UnlinkGlowTint();
+    for (AtNode** node : {&_lightSurface, &_lightSurfaceColor, &_glowColor, &_glowTint}) {
+        if (*node) {
+            _renderDelegate->DestroyArnoldNode(*node);
+            *node = nullptr;
+        }
+    }
+}
+
+void HdArnoldMesh::_ApplyMaterialSyncMode(
+    HdSceneDelegate* sceneDelegate, const SdfPath& id, AtNode** shaders, size_t numShaders)
+{
+    // Start from the light and the mesh as their own syncs set them
+    _UnlinkGlowTint();
+    _visibilityMask = AI_RAY_ALL;
+
+    AtNode* light = _GetMeshLightAPINode(sceneDelegate, id);
+    // The light sync resets its color, which removes the link to the glow tint: the materials of the mesh
+    // must be assigned again after it, see _TrackDependencies
+    _meshLightAPIPath = (light && light != _geometryLight) ? id.AppendChild(_tokens->arnoldMeshLight) : SdfPath();
+    TfToken mode = UsdLuxTokens->independent;
+    if (light) {
+        mode = UsdLuxTokens->materialGlowTintsLight; // Default of the MeshLightAPI
+        const VtValue modeValue = sceneDelegate->GetLightParamValue(id, HdTokens->materialSyncMode);
+        if (modeValue.IsHolding<TfToken>() && !modeValue.UncheckedGet<TfToken>().IsEmpty())
+            mode = modeValue.UncheckedGet<TfToken>();
+    }
+    const std::string nodePrefix = std::string(AiNodeGetName(GetArnoldNode())) + "/materialSyncMode/";
+    auto getNode = [&](AtNode*& node, const AtString& type, const char* name) {
+        if (node == nullptr)
+            node = _renderDelegate->CreateArnoldNode(type, AtString((nodePrefix + name).c_str()));
+        return node;
+    };
+    bool useLightSurface = false;
+    bool useGlowTint = false;
+    _glowMaterialPath = SdfPath();
+
+    if (mode == UsdLuxTokens->noMaterialResponse) {
+        // The mesh shows the light instead of its material: a flat shader with the radiance of the light.
+        // It is only visible to camera and shadow rays, the light already handles the illumination.
+        useLightSurface = true;
+        AtNode* surfaceColor = getNode(_lightSurfaceColor, str::multiply, "surface_color");
+        AtNode* surface = getNode(_lightSurface, str::flat, "surface");
+        _CopyInput(light, str::color, surfaceColor, str::input1);
+        float scale = AiNodeGetFlt(light, str::intensity) * powf(2.f, AiNodeGetFlt(light, str::exposure));
+        if (AiNodeGetBool(light, str::normalize)) {
+            const float area = ArnoldUsdGetPolymeshWorldArea(GetArnoldNode());
+            if (area > AI_EPSILON)
+                scale /= area;
+        }
+        AiNodeSetRGB(surfaceColor, str::input2, scale, scale, scale);
+        AiNodeLink(surfaceColor, str::color.c_str(), surface);
+        for (size_t i = 0; i < numShaders; ++i)
+            shaders[i] = surface;
+        _visibilityMask = AI_RAY_CAMERA | AI_RAY_SHADOW;
+    } else if (mode == UsdLuxTokens->materialGlowTintsLight && numShaders > 0) {
+        // The light color is tinted by the emission of the material. Without a material, or with a shader
+        // whose emission we can't read, the light keeps its own color.
+        AtNode* surface = shaders[numShaders - 1];
+        if (surface && surface != GetRenderDelegate()->GetFallbackSurfaceShader() &&
+            AiNodeIs(surface, str::standard_surface)) {
+            useGlowTint = true;
+            AtNode* glowColor = getNode(_glowColor, str::multiply, "glow_color");
+            AtNode* glowTint = getNode(_glowTint, str::multiply, "glow_tint");
+            _CopyInput(surface, str::emission_color, glowColor, str::input1);
+            _CopyInput(surface, str::emission, glowColor, str::input2);
+            AiNodeLink(glowColor, str::input1.c_str(), glowTint);
+            _CopyInput(light, str::color, glowTint, str::input2);
+            AiNodeLink(glowTint, str::color.c_str(), light);
+            _glowTintLight = AiNodeGetName(light);
+            _glowMaterialPath = sceneDelegate->GetMaterialId(id);
+        }
+    }
+
+    // Remove the nodes of the other modes
+    auto destroyNodes = [&](std::initializer_list<AtNode**> nodes) {
+        for (AtNode** node : nodes) {
+            if (*node) {
+                _renderDelegate->DestroyArnoldNode(*node);
+                *node = nullptr;
+            }
+        }
+    };
+    if (!useLightSurface)
+        destroyNodes({&_lightSurface, &_lightSurfaceColor});
+    if (!useGlowTint)
+        destroyNodes({&_glowColor, &_glowTint});
+    UpdateVisibilityAndSidedness();
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

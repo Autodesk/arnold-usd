@@ -214,6 +214,7 @@ void HdArnoldMeshLightResolvingSceneIndex::_PrimsDirtied(
             // Propagate dirtiness to the meshLight light if applicable.
             // HdDataSourceLocator::EmptyLocator() == AllDirty in Hydra 1.0
             if (entry.dirtyLocators.Intersects(HdDataSourceLocator::EmptyLocator()) ||
+                entry.dirtyLocators.Intersects(HdLightSchema::GetDefaultLocator()) ||
                 entry.dirtyLocators.Intersects(HdCategoriesSchema::GetDefaultLocator()) ||
                 entry.dirtyLocators.Intersects(HdMaterialBindingsSchema::GetDefaultLocator())) {
                 _SendPrimsDirtied(

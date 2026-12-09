@@ -153,7 +153,7 @@ public:
             param.Interrupt();
             HydraType::_UpdateVisibility(sceneDelegate, dirtyBits);
             _visibilityFlags.SetHydraFlag(this->_sharedData.visible ? AI_RAY_ALL : 0);
-            _shape.SetVisibility(this->_sharedData.visible ? _visibilityFlags.Compose() : 0);
+            _shape.SetVisibility(this->_sharedData.visible ? (_visibilityFlags.Compose() & _visibilityMask) : 0);
         }
 
         
@@ -174,7 +174,7 @@ public:
     /// updated.
     void UpdateVisibilityAndSidedness()
     {        
-        _shape.SetVisibility(this->_sharedData.visible ? _visibilityFlags.Compose() : 0);
+        _shape.SetVisibility(this->_sharedData.visible ? (_visibilityFlags.Compose() & _visibilityMask) : 0);
         AiNodeSetByte(GetArnoldNode(), str::sidedness, _sidednessFlags.Compose());
     }
     /// Allows setting additional Dirty Bits based on the ones already set.
@@ -550,6 +550,7 @@ protected:
     HdArnoldRayFlags _visibilityFlags{AI_RAY_ALL};            ///< Visibility of the shape.
     HdArnoldRayFlags _sidednessFlags{AI_RAY_SUBSURFACE};      ///< Sidedness of the shape.
     HdArnoldRayFlags _autobumpVisibilityFlags{AI_RAY_CAMERA}; ///< Autobump visibility of the shape.
+    uint8_t _visibilityMask = AI_RAY_ALL; ///< Rays the shape stays visible to, whatever its visibility flags.
     int _deformKeys = 2;                                      ///< Number of deform keys. Used with velocity and accelerations
     bool _skipped = false;
     uint64_t _dedupHash = 0;                                  ///< Geometry hash registered for deduplication, 0 if none.

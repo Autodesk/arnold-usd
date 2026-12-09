@@ -57,6 +57,45 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
 );
 // clang-format on
 
+float ArnoldUsdGetPolymeshWorldArea(const AtNode* mesh)
+{
+    const AtArray* vlist = AiNodeGetArray(mesh, str::vlist);
+    const AtArray* vidxs = AiNodeGetArray(mesh, str::vidxs);
+    const AtArray* nsides = AiNodeGetArray(mesh, str::nsides);
+    if (vlist == nullptr || vidxs == nullptr || nsides == nullptr)
+        return 0.f;
+    const AtArray* matrices = AiNodeGetArray(mesh, str::matrix);
+    const AtMatrix matrix =
+        (matrices && AiArrayGetNumElements(matrices) > 0) ? AiArrayGetMtx(matrices, 0) : AiM4Identity();
+    auto getIndex = [](const AtArray* array, uint32_t i) {
+        return AiArrayGetType(array) == AI_TYPE_BYTE ? uint32_t(AiArrayGetByte(array, i)) : AiArrayGetUInt(array, i);
+    };
+    const uint32_t numPoints = AiArrayGetNumElements(vlist);
+    const uint32_t numIndices = AiArrayGetNumElements(vidxs);
+    const uint32_t numFaces = AiArrayGetNumElements(nsides);
+    float area = 0.f;
+    uint32_t start = 0;
+    for (uint32_t face = 0; face < numFaces; ++face) {
+        const uint32_t count = getIndex(nsides, face);
+        if (start + count > numIndices)
+            break;
+        // Triangle fan, good enough for the planar and convex faces of a mesh light
+        const uint32_t i0 = getIndex(vidxs, start);
+        for (uint32_t k = 1; k + 1 < count; ++k) {
+            const uint32_t i1 = getIndex(vidxs, start + k);
+            const uint32_t i2 = getIndex(vidxs, start + k + 1);
+            if (i0 >= numPoints || i1 >= numPoints || i2 >= numPoints)
+                continue;
+            const AtVector p0 = AiM4PointByMatrixMult(matrix, AiArrayGetVec(vlist, i0));
+            const AtVector p1 = AiM4PointByMatrixMult(matrix, AiArrayGetVec(vlist, i1));
+            const AtVector p2 = AiM4PointByMatrixMult(matrix, AiArrayGetVec(vlist, i2));
+            area += 0.5f * AiV3Length(AiV3Cross(p1 - p0, p2 - p0));
+        }
+        start += count;
+    }
+    return area;
+}
+
 void ArnoldUsdReadCreases(
     AtNode* node, const VtIntArray& cornerIndices, const VtFloatArray& cornerWeights, const VtIntArray& creaseIndices,
     const VtIntArray& creaseLengths, const VtFloatArray& creaseWeights)

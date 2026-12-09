@@ -334,6 +334,9 @@ void HdArnoldNodeGraph::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* rend
         if (_wasSyncedOnce && nodeGraphChanged) {
             _renderDelegate->DirtyDependency(id);
         }
+        if (_wasSyncedOnce) {
+            _renderDelegate->DirtyDependency(GetParametersDependency(id));
+        }
     }
     *dirtyBits = HdMaterial::Clean;
     _wasSyncedOnce = true;
@@ -1152,6 +1155,12 @@ HdArnoldNodeGraph* HdArnoldNodeGraph::GetNodeGraph(HdRenderIndex &renderIndex, c
     if (remapped.IsEmpty() || remapped == id)
         return nullptr;
     return GetNodeGraph(renderIndex, remapped, nullptr);
+}
+
+SdfPath HdArnoldNodeGraph::GetParametersDependency(const SdfPath& id)
+{
+    static const TfToken parameters("arnold:parameters");
+    return id.AppendProperty(parameters);
 }
 
 HdArnoldNodeGraph* HdArnoldNodeGraph::GetNodeGraph(HdRenderIndex* renderIndex, const SdfPath& id, const HdArnoldRenderDelegate* renderDelegate)

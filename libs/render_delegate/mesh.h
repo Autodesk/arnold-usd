@@ -91,6 +91,21 @@ protected:
     /// Returns true if this mesh has a mesh light.
     bool _HasMeshLight(HdSceneDelegate* sceneDelegate, const SdfPath& id) const;
 
+    /// Returns the mesh light of a mesh with the UsdLux MeshLightAPI, or nullptr.
+    AtNode *_GetMeshLightAPINode(HdSceneDelegate* sceneDelegate, const SdfPath& id) const;
+
+    /// Applies the UsdLux light:materialSyncMode of the mesh light to the shaders assigned to this mesh,
+    /// to its visibility and to the color of the light.
+    ///
+    /// @param shaders The shaders assigned to the mesh, the last one being the shader of the whole mesh.
+    void _ApplyMaterialSyncMode(HdSceneDelegate* sceneDelegate, const SdfPath& id, AtNode** shaders, size_t numShaders);
+
+    /// Unlinks the light color from the glow tint of materialGlowTintsLight, giving it back its own color.
+    void _UnlinkGlowTint();
+
+    /// Destroys the nodes created by _ApplyMaterialSyncMode.
+    void _ClearMaterialSyncNodes();
+
     /// Updates the dependencies of this mesh : the materials assigned to it, and the
     /// UsdLux light filters of its mesh light.
     void _TrackDependencies(const SdfPath& id);
@@ -108,6 +123,14 @@ protected:
     size_t _numberOfPositionKeys = 1; ///< Number of vertex position keys for the mesh.
     MeshHoleFilter _holeFilter;       ///< Cached membership/offset tables for USD holeIndices filtering.
     AtNode *_geometryLight = nullptr; ///< Eventual mesh light for this polymesh
+    // Nodes for the materialSyncMode of the mesh light, see _ApplyMaterialSyncMode.
+    AtNode *_lightSurface = nullptr;      ///< noMaterialResponse: flat shader showing the light on the mesh.
+    AtNode *_lightSurfaceColor = nullptr; ///< noMaterialResponse: the radiance of the light, for _lightSurface.
+    AtNode *_glowColor = nullptr;         ///< materialGlowTintsLight: emission color times weight of the material.
+    AtNode *_glowTint = nullptr;          ///< materialGlowTintsLight: _glowColor times the light color.
+    std::string _glowTintLight;           ///< Name of the light whose color is linked to _glowTint.
+    SdfPath _meshLightAPIPath;            ///< Light prim of the MeshLightAPI, that the mesh depends on.
+    SdfPath _glowMaterialPath;            ///< Material whose emission tints the light, that the mesh depends on.
     ArrayHandler _arrayHandler; ///< Structure managing the Vt and At arrays of the scene
 };
 
