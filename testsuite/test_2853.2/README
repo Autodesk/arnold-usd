@@ -1,0 +1,22 @@
+Interactive USD edits of arnold light groups on the prototype of a point instancer linked with UsdLux, with the usd procedural cache_id and with the render delegate
+
+see #2853
+
+Three instances of a grey sphere are lit by a red light, whose UsdLux light link collection includes their point
+instancer, while a green and a blue light are linked to nothing. An arnold light group
+(primvars:arnold:use_light_group / primvars:arnold:light_group, holding arnold node names) with the green light is
+added to the prototype, taking precedence over the UsdLux links, and removed, so the UsdLux links apply again. It is
+added again, the collections are edited to link the blue light instead of the red one, which the arnold light group
+ignores, and the primvars are removed, so the instances are lit by the blue light. The stage is re-rendered after each
+edit.
+The scenario runs with the "usd" procedural reading the stage through its cache_id in an interactive render session,
+and with the HdArnoldRendererPlugin render delegate driven like a Hydra host, see
+testsuite/common/interactive_usd_test.h. Each render is checked in test.cpp, and the procedural render of step 1
+(the arnold light group with the green light) is compared against the reference image. The legacy reader doesn't
+apply the edits of the arnold light group primvars of the prototype, they are reported as warnings (known issues in
+test.cpp). The "usd" pass has its own reference image (ref/reference.usd.tif), showing the known issue of the legacy
+reader.
+
+author: cyril.pichard
+
+PARAMS: {'program_env': 'interactive_usd'}
