@@ -512,10 +512,13 @@ std::unordered_map<std::string, int> ArnoldUsdGetVolumeFileChannelTypes(const st
     static std::once_flag initFlag;
     static bool openVdbInitialized = false;
     std::call_once(initFlag, []() {
+        // AiUniverse returns null when the universe limit is reached. Don't let AiNode fall back to the
+        // default universe then, it would leave a stray volume node in the scene.
         AtUniverse* tmpUniverse = AiUniverse();
-        AtNode* tmpVolume = AiNode(tmpUniverse, str::volume);
+        AtNode* tmpVolume = tmpUniverse ? AiNode(tmpUniverse, str::volume) : nullptr;
         openVdbInitialized = tmpVolume != nullptr;
-        AiUniverseDestroy(tmpUniverse);
+        if (tmpUniverse)
+            AiUniverseDestroy(tmpUniverse);
         if (!openVdbInitialized)
             AiMsgWarning("[usd] Could not create a volume node to initialize OpenVDB, vdb files will be queried serially");
     });
