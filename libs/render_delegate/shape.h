@@ -155,10 +155,11 @@ public:
     /// @param sceneDelegate Pointer to the Hydra scene delegate.
     /// @param param Reference to the HdArnold struct handling interrupt eents.
     /// @param force Whether or not to force recreating instances.
+    /// @param lightGroupsDirty Whether the arnold light or shadow group primvars of the rprim changed.
     HDARNOLD_API
     void Sync(
         HdRprim* rprim, HdDirtyBits dirtyBits, HdSceneDelegate* sceneDelegate, HdArnoldRenderParamInterrupt& param,
-        bool force = false);
+        bool force = false, bool lightGroupsDirty = false);
 
     /// @brief Update the render tag of the rprim
     /// @param rprim 
@@ -205,11 +206,13 @@ protected:
     /// @param force Forces updating of the instances even if they are not dirtied.
     /// @param primId Prim ID of the primitive.
     /// @param cryptoObject Cryptomatte object name of the primitive, if overridden.
+    /// @param lightGroupsDirty The arnold light or shadow group primvars of the primitive changed, which
+    ///  take precedence over the light linking of the instances.
     HDARNOLD_API
     void _SyncInstances(
         HdDirtyBits dirtyBits, HdArnoldRenderDelegate* renderDelegate, HdSceneDelegate* sceneDelegate,
         HdArnoldRenderParamInterrupt& param, const SdfPath& id, const SdfPath& instancerId, bool force,
-        int32_t primId, const SdfPath& cryptoObject);
+        int32_t primId, const SdfPath& cryptoObject, bool lightGroupsDirty);
     /// Checks if existing instance visibility for the first @param count instances.
     ///
     /// @param param Reference to HdArnoldRenderParamInterrupt.

@@ -1,0 +1,17 @@
+Interactive render delegate edits of arnold light groups on the prototype of native instances with per-instance light linking through a UsdImagingGL.Engine, from python
+
+see #2853
+
+The scenario of test_2853.1, with the HdArnoldRendererPlugin render delegate driven by a headless UsdImagingGL.Engine
+as a viewport does, see testsuite/common/interactive_engine_test.py. Three native instances of a grey sphere are each
+linked with UsdLux to a different light: red on the left, green in the center, blue on the right, so the instancer gets
+per-instance light groups. An arnold light group (primvars:arnold:use_light_group / primvars:arnold:light_group) is
+added to the prototype, taking precedence over the per-instance links, and edited. The UsdLux collections are edited,
+which the arnold light group ignores, and its primvars are removed, so the per-instance links apply again. An arnold
+shadow group is then added to the prototype and removed, the per-instance light links still applying. The stage is
+re-rendered after each edit. Each render is checked in test.py, and the render of step 2 (the arnold light group with
+the green light) is compared against the reference image.
+
+author: cyril.pichard
+
+PARAMS: {'script': '"{}" test.py'.format(usd_python)}
