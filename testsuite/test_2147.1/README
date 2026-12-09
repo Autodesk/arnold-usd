@@ -1,0 +1,10 @@
+The USD writer authors the usd procedural filename as an asset
+
+A usd procedural node of an ass file is resaved as usda, its filename must be
+authored as an asset attribute arnold:filename of the ArnoldUsd prim.
+
+See #2147
+
+author: sebastien.ortega
+
+PARAMS: {}

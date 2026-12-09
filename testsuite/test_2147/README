@@ -1,0 +1,11 @@
+ArnoldUsd filename authored as an asset or as a string
+
+An ArnoldUsd prim with an asset-typed arnold:filename, relative to its layer
+(a green sphere on the right), and a legacy ArnoldUsd prim with a string-typed
+arnold:filename (a red cube on the left).
+
+See #2147
+
+author: sebastien.ortega
+
+PARAMS: { 'scene':'test.usda'}

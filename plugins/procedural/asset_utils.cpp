@@ -706,8 +706,8 @@ inline void CollectPrimDependencies(const SdfPrimSpecHandle& prim, DependencyDat
                 });
         }
 
-        // NOTE filename in ArnoldUsd is a string type not an asset type
-        // therefore it needs special care
+        // NOTE filename in ArnoldUsd is an asset type, but older files author it
+        // as a string type, therefore it needs special care
         if (attrName == "arnold:filename" && prim->GetTypeName().GetString() == "ArnoldUsd")
         {
             CollectAttrDependencies<std::string>(attr, data.layer,

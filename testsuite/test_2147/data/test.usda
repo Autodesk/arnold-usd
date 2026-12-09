@@ -1,0 +1,42 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    # Legacy file: the filename is authored as a string, relative to the
+    # working directory
+    def ArnoldUsd "string_proc"
+    {
+        string arnold:filename = "cube.usda"
+        double3 xformOp:translate = (-1.5, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # The ArnoldUsd prim is in a layer of the assets folder, its asset
+    # filename must be resolved relative to that layer
+    def "asset_proc" (
+        prepend references = @assets/proc.usda@
+    )
+    {
+        double3 xformOp:translate = (1.5, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "light"
+    {
+        float inputs:intensity = 1
+    }
+
+    def Camera "camera"
+    {
+        float2 clippingRange = (0.1, 1000)
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 27
+        double3 xformOp:translate = (0, 0, 8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
