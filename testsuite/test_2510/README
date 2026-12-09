@@ -1,0 +1,5 @@
+Shaders only linked by name through string primvars are kept on AiSceneWrite
+
+see #2510
+
+author: sebastien ortega

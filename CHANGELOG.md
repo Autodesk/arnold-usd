@@ -6,6 +6,7 @@
 ### Bug fixes
 
 - [usd#2880](https://github.com/Autodesk/arnold-usd/issues/2880) - Only reset a mesh's disp_map when it still holds a displacement to avoid slowdowns
+- [usd#2510](https://github.com/Autodesk/arnold-usd/issues/2510) - Keep shaders referenced by name through string primvars in the ArnoldUnassignedShaders node graph when writing to USD
 
 ## [7.5.4.1] 2026-11-10
 
