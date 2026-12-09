@@ -146,12 +146,6 @@ private:
     GfMatrix4d _viewMtx; ///< View matrix of the camera.
     GfMatrix4d _projMtx; ///< Projection matrix of the camera.
 
-    /// Scratch buffer of zero bytes used to clear HdArnoldRenderBuffers between
-    /// render iterations. Kept as a per-instance member so it grows monotonically
-    /// without being shared across HdArnoldRenderPass instances (which would
-    /// be the case for a function-local static).
-    std::vector<uint8_t> _zeroData;
-
     CameraUtilFraming _framing;
     SdfPath _conformedCameraId; ///< The scene camera conformed to the host framing, see HdArnoldCamera::SetHostConform.
 

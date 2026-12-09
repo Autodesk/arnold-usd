@@ -857,24 +857,15 @@ void HdArnoldRenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassSt
                         (!GfIsClose(windowNDC[3], _windowNDC[3], AI_EPSILON));
 
     auto clearBuffers = [&](HdArnoldRenderBufferStorage& storage, bool allocate, int w, int h) {
-        // Use a per-instance scratch vector instead of a function-local static.
-        // A static vector would be shared across all HdArnoldRenderPass instances
-        // in the process, which makes the resize() call a data race when multiple
-        // render passes drive their own viewports.
-        if (!useFraming) {
-            _zeroData.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
-        }
         for (auto& buffer : storage) {
             HdArnoldRenderBuffer *renderBuffer = buffer.second.buffer;
             if (renderBuffer != nullptr && !renderBuffer->IsEmpty()) {
-                if (useFraming) {
-                    // The buffers belong to the host, never resize them, clear them at their own size.
-                    w = static_cast<int>(renderBuffer->GetWidth());
-                    h = static_cast<int>(renderBuffer->GetHeight());
-                    _zeroData.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
-                } else if (allocate && (renderBuffer->GetWidth() != w || renderBuffer->GetHeight() != h))
+                // In framing mode the buffers belong to the host, never resize them.
+                if (!useFraming && allocate && (renderBuffer->GetWidth() != w || renderBuffer->GetHeight() != h))
                     renderBuffer->Allocate(GfVec3i(w, h, 0), renderBuffer->GetFormat(), renderBuffer->IsMultiSampled());
-                renderBuffer->WriteBucket(0, 0, w, h, HdFormatUNorm8Vec4, _zeroData.data());
+                // The pixels Arnold doesn't render, and the components the AOV doesn't write, keep the clear value
+                // of the binding.
+                renderBuffer->Clear(buffer.second.clearValue);
             }
         }
     };
@@ -1200,6 +1191,7 @@ void HdArnoldRenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassSt
             // while they are being used.
             buffer.buffer = dynamic_cast<HdArnoldRenderBuffer*>(binding.renderBuffer);
             buffer.settings = binding.aovSettings;
+            buffer.clearValue = binding.clearValue;
             buffer.filter = _CreateFilter(_renderDelegate, binding.aovSettings, ++filterIndex);
             const auto* filterName = buffer.filter != nullptr ? AiNodeGetName(buffer.filter) : boxName;
             // Different possible filter for P and ID AOVs.
@@ -1237,10 +1229,10 @@ void HdArnoldRenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassSt
             }
             if (_acceleratedViewport && !isBeauty && !isGpuBacked) {
                 // Every other AOV is skipped. It gets no Arnold output, so there is nothing to read back, and
-                // zeroing it keeps the host from reading what the last non-accelerated render left behind.
+                // clearing it keeps the host from reading what the last non-accelerated render left behind.
                 if (buffer.buffer != nullptr) {
                     buffer.buffer->SetAovName(TfToken());
-                    buffer.buffer->Clear();
+                    buffer.buffer->Clear(binding.clearValue);
                 }
                 continue;
             }
@@ -1801,6 +1793,7 @@ bool HdArnoldRenderPass::_RenderBuffersChanged(const HdRenderPassAovBindingVecto
         // The buffer pointer is part of the comparison: hydra can hand us a new buffer under an
         // unchanged name and settings, and the one we stored is freed memory by then.
         if (it == _renderBuffers.end() || it->second.settings != binding.aovSettings ||
+            it->second.clearValue != binding.clearValue ||
             it->second.buffer != dynamic_cast<HdArnoldRenderBuffer*>(binding.renderBuffer)) {
             return true;
         }

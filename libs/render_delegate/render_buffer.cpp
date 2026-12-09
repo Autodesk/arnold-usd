@@ -24,7 +24,18 @@
 #include <pxr/imaging/hgiGL/texture.h>
 #endif
 #include <pxr/base/gf/half.h>
+#include <pxr/base/gf/vec2d.h>
+#include <pxr/base/gf/vec2f.h>
+#include <pxr/base/gf/vec2h.h>
+#include <pxr/base/gf/vec2i.h>
+#include <pxr/base/gf/vec3d.h>
+#include <pxr/base/gf/vec3f.h>
+#include <pxr/base/gf/vec3h.h>
 #include <pxr/base/gf/vec3i.h>
+#include <pxr/base/gf/vec4d.h>
+#include <pxr/base/gf/vec4f.h>
+#include <pxr/base/gf/vec4h.h>
+#include <pxr/base/gf/vec4i.h>
 
 #include <ai.h>
 
@@ -207,6 +218,67 @@ WriteBucketFunctionMap writeBucketFunctions{
     {{HdFormatInt32, HdFormatFloat16}, _WriteBucket<HdFormatInt32, HdFormatFloat16>},
     {{HdFormatInt32, HdFormatFloat32}, _WriteBucket<HdFormatInt32, HdFormatFloat32>},
 };
+
+template <typename T>
+inline bool _GetVecComponents(const VtValue& value, double* components)
+{
+    if (!value.IsHolding<T>()) {
+        return false;
+    }
+    const auto& vec = value.UncheckedGet<T>();
+    for (size_t c = 0; c < T::dimension; c += 1) {
+        components[c] = static_cast<double>(vec[c]);
+    }
+    return true;
+}
+
+// Reads the components of an AOV binding's clear value, the ones it doesn't provide are left alone.
+bool _GetClearValueComponents(const VtValue& value, double* components)
+{
+    if (value.IsHolding<float>()) {
+        components[0] = value.UncheckedGet<float>();
+        return true;
+    } else if (value.IsHolding<double>()) {
+        components[0] = value.UncheckedGet<double>();
+        return true;
+    } else if (value.IsHolding<int>()) {
+        components[0] = value.UncheckedGet<int>();
+        return true;
+    } else if (value.IsHolding<GfHalf>()) {
+        components[0] = value.UncheckedGet<GfHalf>();
+        return true;
+    }
+    return _GetVecComponents<GfVec4f>(value, components) || _GetVecComponents<GfVec3f>(value, components) ||
+           _GetVecComponents<GfVec2f>(value, components) || _GetVecComponents<GfVec4d>(value, components) ||
+           _GetVecComponents<GfVec3d>(value, components) || _GetVecComponents<GfVec2d>(value, components) ||
+           _GetVecComponents<GfVec4i>(value, components) || _GetVecComponents<GfVec3i>(value, components) ||
+           _GetVecComponents<GfVec2i>(value, components) || _GetVecComponents<GfVec4h>(value, components) ||
+           _GetVecComponents<GfVec3h>(value, components) || _GetVecComponents<GfVec2h>(value, components);
+}
+
+// Writes the component of a clear value in the component format of a buffer.
+void _WriteClearComponent(HdFormat componentFormat, double value, uint8_t* pixel, size_t component)
+{
+    switch (componentFormat) {
+        case HdFormatUNorm8:
+            pixel[component] = _ConvertType<uint8_t>(static_cast<float>(value));
+            break;
+        case HdFormatSNorm8:
+            reinterpret_cast<int8_t*>(pixel)[component] = _ConvertType<int8_t>(static_cast<float>(value));
+            break;
+        case HdFormatFloat16:
+            reinterpret_cast<GfHalf*>(pixel)[component] = GfHalf(static_cast<float>(value));
+            break;
+        case HdFormatFloat32:
+            reinterpret_cast<float*>(pixel)[component] = static_cast<float>(value);
+            break;
+        case HdFormatInt32:
+            reinterpret_cast<int32_t*>(pixel)[component] = static_cast<int32_t>(value);
+            break;
+        default:
+            break;
+    }
+}
 
 } // namespace
 
@@ -622,10 +694,35 @@ void HdArnoldRenderBuffer::SetRegionSize(unsigned int width, unsigned int height
 }
 #endif
 
-void HdArnoldRenderBuffer::Clear()
+void HdArnoldRenderBuffer::Clear(const VtValue& clearValue)
 {
+    // Like WriteBucket(), leave alone the buffers that Arnold's direct outputs fill.
+    if (_hgi != nullptr)
+        return;
+#if defined(SUPPORT_ACCELERATED_VIEWPORT) && defined(DIRECT_OUTPUTS_CPU_BUFFER)
+    if (_directOutput)
+        return;
+#endif
     std::lock_guard<std::mutex> guard(_mutex);
-    std::fill(_buffer.begin(), _buffer.end(), uint8_t{0});
+    double components[4] = {0.0, 0.0, 0.0, 0.0};
+    if (!_GetClearValueComponents(clearValue, components)) {
+        std::fill(_buffer.begin(), _buffer.end(), uint8_t{0});
+        return;
+    }
+    const auto pixelSize = HdDataSizeOfFormat(_format);
+    if (_buffer.empty() || pixelSize == 0 || pixelSize > 16) {
+        return;
+    }
+    // A single pixel holding the clear value in the format of the buffer, which is then repeated.
+    alignas(16) uint8_t pixel[16];
+    const auto componentCount = std::min(HdGetComponentCount(_format), size_t{4});
+    const auto componentFormat = HdGetComponentFormat(_format);
+    for (size_t c = 0; c < componentCount; c += 1) {
+        _WriteClearComponent(componentFormat, components[c], pixel, c);
+    }
+    for (size_t offset = 0; offset + pixelSize <= _buffer.size(); offset += pixelSize) {
+        memcpy(_buffer.data() + offset, pixel, pixelSize);
+    }
 }
 
 void* HdArnoldRenderBuffer::Map()

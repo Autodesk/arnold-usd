@@ -122,6 +122,7 @@ public:
         AtNode* filter = nullptr;               ///< Arnold filter.
         AtNode* writer = nullptr;               ///< Arnold AOV write node for primvar AOVs.
         AtNode* reader = nullptr;               ///< Arnold user data reader for primvar AOVs.
+        VtValue clearValue;                     ///< Clear value of the AOV binding.
 
         /// Default constructor.
         BufferDefinition() = default;
@@ -174,12 +175,18 @@ public:
     void SetRegionSize(unsigned int width, unsigned int height);
 #endif
 
-    /// Zeroes the CPU buffer, leaving its allocation alone.
+    /// Fills the CPU buffer with a clear value, leaving its allocation alone.
     ///
     /// An AOV that Arnold stops writing keeps whatever the last render left in it, which the host keeps reading:
-    /// stale ids in the primId AOV pick the wrong prims.
+    /// stale ids in the primId AOV pick the wrong prims. The pixels Arnold doesn't render, and the components an
+    /// AOV with fewer components than the buffer doesn't write (like the alpha of an RGB AOV in a 4 component
+    /// buffer), keep the clear value. Like WriteBucket(), this does nothing to the buffers that Arnold's direct
+    /// outputs fill for the accelerated viewport.
+    ///
+    /// @param clearValue Clear value of the AOV binding: a float, double or int, or a GfVec2/3/4 of floats,
+    ///  doubles or ints. The components it doesn't provide are zero, an empty or unsupported value zeroes the buffer.
     HDARNOLD_API
-    void Clear();
+    void Clear(const VtValue& clearValue = VtValue());
 
 private:
     /// Deallocates the data stored in the buffer.

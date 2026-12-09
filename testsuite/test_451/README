@@ -1,0 +1,17 @@
+The render buffers must be cleared to the clearValue of their AOV binding
+
+The render delegate cleared every render buffer to 0 and ignored the clearValue of the AOV bindings. The pixels Arnold
+doesn't render, and the components an AOV doesn't write (like the alpha of an RGB or VECTOR AOV in a 4 component
+buffer), must keep the clear value instead, as hosts like usdview expect: they clear the color with the clear color,
+the depth to 1 and the ids to -1.
+
+The test builds an HdArnoldRenderDelegate directly, like test_2851, and renders an empty scene through a host framing
+whose data window is a part of the render buffers. It checks the color, depth, primId and N (VECTOR AOV in a 4
+component buffer) buffers: the pixels outside of the data window hold the clear value, the ones inside what Arnold
+rendered, and the 4th component of N keeps the clear value.
+
+See #451
+
+author: sebastien ortega
+
+PARAMS: {'program_env': 'render_delegate'}
