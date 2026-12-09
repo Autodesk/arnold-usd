@@ -207,7 +207,8 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
     // an ArnoldNodeGraph primitive to point at them.
     // The same applies to the shaders that nothing points at, which would otherwise be lost
     // when the file is read back (#2510). Shaders that are linked from another written node
-    // will be loaded through it, so they don't need to be listed.
+    // will be loaded through it, so they don't need to be listed. Operators and imagers are
+    // only listed if they're required, they're used through the options and the drivers.
     std::string unassignedShadersStr = GetMtlScope() + std::string("/ArnoldUnassignedShaders");
     SdfPath unassignedShadersPath(unassignedShadersStr);
     UsdPrim unassignedShaders;
@@ -222,7 +223,8 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
     };
 
     if (_mask & shadersMask) {
-        std::vector<AtNode *> unassignedShadersList;
+        // List of the written shaders, with their usd prim name
+        std::vector<std::pair<AtNode *, std::string>> unassignedShadersList;
         iter = AiUniverseGetNodeIterator(_universe, shadersMask & _mask);
         while (!AiNodeIteratorFinished(iter)) {
             AtNode *node = AiNodeIteratorGetNext(iter);
@@ -232,15 +234,17 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
                 continue;
 
             WritePrimitive(node);
-            unassignedShadersList.push_back(node);
+            unassignedShadersList.emplace_back(node, UsdArnoldPrimWriter::GetArnoldNodeName(node, *this));
         }
         AiNodeIteratorDestroy(iter);
 
         // Now that all shaders were written, we know which ones are linked from other nodes
-        for (AtNode *node : unassignedShadersList) {
-            std::string targetName = UsdArnoldPrimWriter::GetArnoldNodeName(node, *this);
+        for (const auto &unassignedShader : unassignedShadersList) {
+            AtNode *node = unassignedShader.first;
+            const std::string &targetName = unassignedShader.second;
             if (_requiredShaders.find(node) != _requiredShaders.end() ||
-                    (_linkedNodes.find(node) == _linkedNodes.end() && !isInternalShader(node) &&
+                    (AiNodeEntryGetType(AiNodeGetNodeEntry(node)) == AI_NODE_SHADER &&
+                     _linkedNodes.find(node) == _linkedNodes.end() && !isInternalShader(node) &&
                      _stage->GetPrimAtPath(SdfPath(targetName)))) {
                 unassignedShaders = _stage->GetPrimAtPath(unassignedShadersPath);
                 // The prim might already exist without a type, if shaders were written
