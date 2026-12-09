@@ -259,6 +259,8 @@ private:
     std::vector<float> _nearestFrames; // based on the _authoredFrames list, we store the 1 or 2 nearest frames
     std::string _defaultPrim;          // usd files have a defaultPrim that can be used for file references
     std::unordered_set<AtNode*> _requiredShaders;
+    std::unordered_set<const AtNode*> _linkedNodes; // nodes that were written as a dependency of another node
+    int _writeDepth = 0;               // number of nested WritePrimitive calls
     bool _appendFile = false;
     std::string _upAxis;
     float _metersPerUnit;

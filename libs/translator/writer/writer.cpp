@@ -83,6 +83,8 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
     _exportedNodes.clear();
     _exportedShaders.clear();
     _requiredShaders.clear();
+    _linkedNodes.clear();
+    _writeDepth = 0;
     // _authoredFrames / _nearestFrames were only refreshed inside the
     // "specific time" branch below, so a second Write() with a default time
     // (after one with a real frame) would keep the previous run's lists.
@@ -203,12 +205,24 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
     // Some of these shaders might have been marked as being "required" because other nodes
     // are pointing at them (operators, etc...). For these shaders to show up in hydra, we need 
     // an ArnoldNodeGraph primitive to point at them.
+    // The same applies to the shaders that nothing points at, which would otherwise be lost
+    // when the file is read back (#2510). Shaders that are linked from another written node
+    // will be loaded through it, so they don't need to be listed.
     std::string unassignedShadersStr = GetMtlScope() + std::string("/ArnoldUnassignedShaders");
     SdfPath unassignedShadersPath(unassignedShadersStr);
     UsdPrim unassignedShaders;
     int unassignedShadersIndex = 1;
+    // Default shaders created internally by the hydra render delegate and by the usd reader.
+    // They're created again when the file is read, so they shouldn't be listed in the node graph
+    auto isInternalShader = [](const AtNode *node) {
+        static const std::string s_defaultShaderPrefix("_default_arnold_shader");
+        const std::string name(AiNodeGetName(node));
+        return name == "_fallbackShader" || name == "_fallbackShader_userDataReader" ||
+            name == "_fallbackVolume" || name.compare(0, s_defaultShaderPrefix.length(), s_defaultShaderPrefix) == 0;
+    };
 
     if (_mask & shadersMask) {
+        std::vector<AtNode *> unassignedShadersList;
         iter = AiUniverseGetNodeIterator(_universe, shadersMask & _mask);
         while (!AiNodeIteratorFinished(iter)) {
             AtNode *node = AiNodeIteratorGetNext(iter);
@@ -218,10 +232,20 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
                 continue;
 
             WritePrimitive(node);
+            unassignedShadersList.push_back(node);
+        }
+        AiNodeIteratorDestroy(iter);
 
-            if (_requiredShaders.find(node) != _requiredShaders.end()) {
+        // Now that all shaders were written, we know which ones are linked from other nodes
+        for (AtNode *node : unassignedShadersList) {
+            std::string targetName = UsdArnoldPrimWriter::GetArnoldNodeName(node, *this);
+            if (_requiredShaders.find(node) != _requiredShaders.end() ||
+                    (_linkedNodes.find(node) == _linkedNodes.end() && !isInternalShader(node) &&
+                     _stage->GetPrimAtPath(SdfPath(targetName)))) {
                 unassignedShaders = _stage->GetPrimAtPath(unassignedShadersPath);
-                if (!unassignedShaders) {
+                // The prim might already exist without a type, if shaders were written
+                // under its path (hydra names the node graph shaders after it)
+                if (!unassignedShaders || unassignedShaders.GetTypeName() != str::t_ArnoldNodeGraph) {
                     unassignedShaders = _stage->DefinePrim(unassignedShadersPath, str::t_ArnoldNodeGraph);
                     // Author the local path under primvars:arnold:name so the
                     // prim can still be resolved when this file is referenced
@@ -237,16 +261,12 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
                 UsdAttribute nodeGraphAttr = unassignedShaders.CreateAttribute(outputGraphAttr, 
                     SdfValueTypeNames->Token, false);
 
-                std::string targetName = UsdArnoldPrimWriter::GetArnoldNodeName(node, *this);
                 SdfPath targetOutput(targetName + std::string(".outputs:out"));
                 // Connect the node graph terminal to the target shader
                 nodeGraphAttr.AddConnection(targetOutput); 
 
             }
-            
         }
-        AiNodeIteratorDestroy(iter);
-            
     }
     
     _universe = nullptr;
@@ -293,6 +313,11 @@ void UsdArnoldWriter::WritePrimitive(const AtNode *node)
     if (!_scope.empty())
         nodeName = _scope + nodeName;
 
+    // Remember the nodes that are written as a dependency of another node,
+    // even if they were already exported before
+    if (_writeDepth > 0)
+        _linkedNodes.insert(node);
+
     // Check if this arnold node has already been exported, and early out if it was.
     // Note that we're storing the name of the arnold node, which might be slightly
     // different from the USD prim name, since UsdArnoldPrimWriter::GetArnoldNodeName
@@ -307,8 +332,11 @@ void UsdArnoldWriter::WritePrimitive(const AtNode *node)
 
     std::string objType = AiNodeEntryGetName(AiNodeGetNodeEntry(node));
     UsdArnoldPrimWriter *primWriter = _registry->GetPrimWriter(objType);
-    if (primWriter)
+    if (primWriter) {
+        _writeDepth++;
         primWriter->WriteNode(node, *this);
+        _writeDepth--;
+    }
 }
 
 void UsdArnoldWriter::SetRegistry(UsdArnoldWriterRegistry *registry) { _registry = registry; }

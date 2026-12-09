@@ -1,0 +1,33 @@
+#usda 1.0
+
+def Xform "World"
+{
+    def Mesh "mesh"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
+    }
+}
+
+def Scope "mtl"
+{
+    def ArnoldNodeGraph "ArnoldUnassignedShaders"
+    {
+        token outputs:arnold:i1.connect = </mtl/unrefShader.outputs:out>
+    }
+
+    def Shader "unrefShader"
+    {
+        uniform token info:id = "arnold:standard_surface"
+        color3f inputs:base_color.connect = </mtl/unrefTexture.outputs:out>
+        token outputs:out
+    }
+
+    def Shader "unrefTexture"
+    {
+        uniform token info:id = "arnold:flat"
+        color3f inputs:color = (0, 1, 0)
+        token outputs:out
+    }
+}

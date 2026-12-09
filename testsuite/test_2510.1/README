@@ -1,0 +1,5 @@
+Shaders of an ArnoldUnassignedShaders node graph that nothing references are kept when resaving with AiSceneWrite
+
+see #2510
+
+author: sebastien ortega
