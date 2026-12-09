@@ -1,0 +1,17 @@
+Support uint index values in primvars
+
+Indexed primvars whose indices are authored as uint[] (as with Alembic files
+converted to USD) must be indexed like int[] indices, with Hydra 1 and Hydra 2.
+The top mesh has a faceVarying color primvar with uint[] indices (one color per
+face: red, green, blue, yellow). It isn't displayColor, which UsdImaging itself
+replaces by a constant fallback with Hydra 1 when its indices aren't int[]. The bottom mesh has faceVarying st with uint[]
+indices shared by both faces, shown with a utility shader in uv mode (the full
+uv gradient on each face).
+
+The usd pass (legacy reader) is skipped, it doesn't support uint indices.
+
+See #2368
+
+author: sebastien.ortega
+
+PARAMS: {'scene':'test.usda', 'kick_params':'-c /camera'}

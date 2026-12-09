@@ -1,0 +1,86 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Camera "camera"
+{
+    float focalLength = 50
+    float horizontalAperture = 41.4214
+    float verticalAperture = 41.4214
+    double3 xformOp:translate = (0, 0, 6)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+# A color primvar with faceVarying uint[] indices, read by a flat shader.
+# Each face gets a single color: red, green, blue, yellow.
+def Mesh "colors" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </mtl/color>
+    int[] faceVertexCounts = [4, 4, 4, 4]
+    int[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4, 3, 4, 7, 6, 4, 5, 8, 7]
+    point3f[] points = [(-2, 0, 0), (-1, 0, 0), (0, 0, 0), (-2, 1, 0), (-1, 1, 0), (0, 1, 0), (-2, 2, 0), (-1, 2, 0), (0, 2, 0)]
+    color3f[] primvars:faceColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0)] (
+        interpolation = "faceVarying"
+    )
+    uint[] primvars:faceColor:indices = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]
+    double3 xformOp:translate = (0.5, -1, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+# st with faceVarying uint[] indices, displayed by a utility shader in uv mode.
+# Both faces share the same 4 uvs, so each one shows the full 0-1 uv gradient.
+def Mesh "uvs" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [4, 4]
+    int[] faceVertexIndices = [0, 1, 2, 3, 1, 4, 5, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0), (2, 1, 0)]
+    texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+        interpolation = "faceVarying"
+    )
+    uint[] primvars:st:indices = [0, 1, 2, 3, 0, 1, 2, 3]
+    rel material:binding = </mtl/uv>
+    double3 xformOp:translate = (-0.5, -2, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Scope "mtl"
+{
+    def Material "color"
+    {
+        token outputs:arnold:surface.connect = </mtl/color/flat.outputs:out>
+
+        def Shader "flat"
+        {
+            uniform token info:id = "arnold:flat"
+            color3f inputs:color.connect = </mtl/color/user_data.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "user_data"
+        {
+            uniform token info:id = "arnold:user_data_rgb"
+            string inputs:attribute = "faceColor"
+            color3f inputs:default = (0, 0, 0)
+            color3f outputs:out
+        }
+    }
+
+    def Material "uv"
+    {
+        token outputs:arnold:surface.connect = </mtl/uv/utility.outputs:out>
+
+        def Shader "utility"
+        {
+            uniform token info:id = "arnold:utility"
+            custom string inputs:color_mode = "uv"
+            custom string inputs:shade_mode = "flat"
+            token outputs:out
+        }
+    }
+}

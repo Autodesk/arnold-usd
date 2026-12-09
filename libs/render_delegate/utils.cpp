@@ -40,11 +40,16 @@
 #include <pxr/base/gf/vec4d.h>
 #include <pxr/base/gf/vec4h.h>
 
+#include <pxr/base/tf/errorMark.h>
 #include <pxr/base/tf/stringUtils.h>
 
 #include <pxr/usd/sdf/assetPath.h>
 
 #include "pxr/imaging/hd/extComputationUtils.h"
+#include <pxr/imaging/hd/dataSource.h>
+#ifdef ENABLE_SCENE_INDEX // Hydra2
+#include <pxr/imaging/hd/primvarsSchema.h>
+#endif // ENABLE_SCENE_INDEX // Hydra2
 
 #include "render_delegate.h"
 
@@ -672,10 +677,64 @@ bool HdArnoldGetComputedPrimvars(
     return changed;
 }
 
+namespace {
+
+// GetIndexedPrimvar only returns indices authored as int[]. Indices authored as uint[] (e.g. Alembic
+// files converted to USD) are dropped, so we fetch them directly and convert them.
+bool _GetUIntPrimvarIndices(
+    HdSceneDelegate* delegate, const SdfPath& id, const TfToken& name, HdContainerDataSourceHandle& primDataSource,
+    bool& primDataSourceFetched, VtIntArray& indices)
+{
+    VtValue value;
+    bool askDelegate = true;
+#ifdef ENABLE_SCENE_INDEX // Hydra2
+    if (!primDataSourceFetched) {
+        primDataSourceFetched = true;
+        if (HdSceneIndexBaseRefPtr sceneIndex = delegate->GetRenderIndex().GetTerminalSceneIndex()) {
+            primDataSource = sceneIndex->GetPrim(id).dataSource;
+        }
+    }
+    if (primDataSource) {
+        // With Hydra 2, the indices data source holds the authored uint array. Without an indices
+        // data source, the primvar isn't indexed.
+        askDelegate = false;
+        HdContainerDataSourceHandle primvar =
+            HdPrimvarsSchema::GetFromParent(primDataSource).GetPrimvar(name).GetContainer();
+        if (primvar) {
+            if (HdSampledDataSourceHandle ds = HdSampledDataSource::Cast(primvar->Get(HdPrimvarSchemaTokens->indices))) {
+                value = ds->GetValue(0.0f);
+                askDelegate = !value.IsHolding<VtUIntArray>();
+            }
+        }
+    }
+#else
+    TF_UNUSED(primDataSource);
+    TF_UNUSED(primDataSourceFetched);
+#endif // ENABLE_SCENE_INDEX // Hydra2
+    // With Hydra 1, the emulated indices data source comes from GetIndexedPrimvar and is empty, but the
+    // usd imaging delegate returns the raw indices attribute. It first looks it up as a primvar, which
+    // posts coding errors for the reserved "indices" name, so we discard them.
+    if (askDelegate) {
+        TfErrorMark errorMark;
+        value = delegate->Get(id, TfToken(TfStringPrintf("primvars:%s:indices", name.GetText())));
+        errorMark.Clear();
+    }
+    if (!value.IsHolding<VtUIntArray>()) {
+        return false;
+    }
+    const VtUIntArray& uintIndices = value.UncheckedGet<VtUIntArray>();
+    indices.assign(uintIndices.begin(), uintIndices.end());
+    return true;
+}
+
+} // namespace
+
 void HdArnoldGetPrimvars(
     HdSceneDelegate* delegate, const SdfPath& id, HdDirtyBits dirtyBits, 
     HdArnoldPrimvarMap& primvars, const std::vector<HdInterpolation>* interpolations)
 {
+    HdContainerDataSourceHandle primDataSource;
+    bool primDataSourceFetched = false;
     for (auto interpolation : (interpolations == nullptr ? primvarInterpolations : *interpolations)) {
         const auto primvarDescs = delegate->GetPrimvarDescriptors(id, interpolation);
         for (const auto& primvarDesc : primvarDescs) {
@@ -687,6 +746,10 @@ void HdArnoldGetPrimvars(
     
             VtIntArray valueIndices;
             const auto value = delegate->GetIndexedPrimvar(id, primvarDesc.name, &valueIndices);
+            if (valueIndices.empty() && !value.IsEmpty() && primvarDesc.interpolation != HdInterpolationConstant) {
+                _GetUIntPrimvarIndices(
+                    delegate, id, primvarDesc.name, primDataSource, primDataSourceFetched, valueIndices);
+            }
             HdArnoldInsertPrimvar(
                 primvars, primvarDesc.name, primvarDesc.role, primvarDesc.interpolation, value, valueIndices);
         }
