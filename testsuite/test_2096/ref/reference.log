@@ -1,0 +1,214 @@
+Executing kick test.usda -dw -r 160 120 -bs 16 -sm lambert -sl -o testrender.tif -set driver_tiff.dither false -nocrashpopup -dp -v 6
+00:00:00    74MB         | log started Wed Dec  9 09:11:11 2026
+00:00:00    74MB         | Arnold 7.5.5.0 [3c8aca67] windows x86_64 icx-2026.2.0 oiio-3.0.0 osl-1.16.0 vdb-11.0.0 adlsdk-10.0.1.66 clmhub-3.4.0.4 rlm-17.0.1 optix-8.0.0 2026/11/04 19:09:00
+00:00:00    76MB         | running on ADSKEM00ZH29, pid=30676
+00:00:00    76MB         |  1 x Intel(R) Xeon(R) w7-2495X (24 cores, 48 logical) with 64995MB
+00:00:00    76MB         |  NVIDIA driver version 596.59
+00:00:00    76MB         |  GPU 0: NVIDIA T1000 8GB @ 1395MHz (compute 7.5) with 8191MB (5735MB available) (NVLink:0)
+00:00:00    76MB         |  Windows 10 (version 10.0, build 26200)
+00:00:00    76MB         |  soft limit for open files changed from 512 to 2048
+00:00:00    76MB         |  
+00:00:00    76MB         | Installing system handler with mask 255
+00:00:00   128MB         | loading plugins from D:\arnold\arnold-usd\.claude\worktrees\agent-a7ac535d5f3f72c60\build\windows_x86_64\msvc_opt\usd-0.26.5_arnold-7.5.5.0\plugins\procedural ...
+00:00:00   137MB         |  usd_proc.dll: usd uses Arnold 7.5.5.0
+00:00:00   137MB         | loading plugins from D:\arnold\arnold-usd\.claude\worktrees\agent-a7ac535d5f3f72c60\build\windows_x86_64\msvc_opt\usd-0.26.5_arnold-7.5.5.0\testsuite\usd_proc_guard ...
+00:00:00   137MB         |  skipping already loaded plugin: D:\arnold\arnold-usd\.claude\worktrees\agent-a7ac535d5f3f72c60\build\windows_x86_64\msvc_opt\usd-0.26.5_arnold-7.5.5.0\testsuite\usd_proc_guard\usd_proc.dll ...
+00:00:00   137MB         | loaded 1 plugins from 1 lib(s) in 0:00.05
+00:00:00   137MB         | loading plugins from D:\arnold\sdk\latest\bin\..\plugins ...
+00:00:00   137MB         |  skipping already loaded plugin: D:\arnold\sdk\latest\bin\..\plugins\usd_proc.dll ...
+00:00:00   137MB         | no plugins loaded
+00:00:00   138MB         |  
+00:00:00   138MB         | releasing resources
+00:00:00   128MB         |  unloading 1 plugin
+00:00:00   128MB         |   closing usd_proc.dll ...
+00:00:00   122MB         |  unloading plugins done
+00:00:00   122MB         | Arnold shutdown
+00:00:00   106MB         | Installing system handler with mask 0
+00:00:00   144MB         | [kick] command: kick test.usda -dw -r 160 120 -bs 16 -sm lambert -sl -o testrender.tif -set driver_tiff.dither false -nocrashpopup -dp -v 6
+00:00:00   144MB         | loading plugins from . ...
+00:00:00   144MB         | no plugins loaded
+00:00:00   144MB         | ARNOLD_ADP_DISABLE envar passed in -- ADP is disabled for this session
+00:00:01   187MB         | [kick] applying 2 attr value overrides
+00:00:01   187MB         | 
+00:00:01   187MB WARNING | rendering with watermarks because the skip_license_check option was enabled
+00:00:01   187MB         | 
+00:00:01   188MB         | [color_manager] using color manager ai_default_color_manager_ocio of type "color_manager_ocio"
+00:00:01   189MB         | [color_manager_ocio] ai_default_color_manager_ocio : using builtin OCIO configuration file D:\arnold\sdk\latest\bin\../ocio/configs/arnold/config.ocio
+00:00:01   190MB         | [color_manager] rendering color space is "ACEScg"
+00:00:01   245MB         |  
+00:00:01   245MB         | there are 1 light and 4 objects:
+00:00:01   245MB         |       1 render_output
+00:00:01   245MB         |       1 persp_camera
+00:00:01   245MB         |       1 distant_light
+00:00:01   245MB         |       2 utility
+00:00:01   245MB         |       1 standard_surface
+00:00:01   245MB         |       1 user_data_rgb
+00:00:01   245MB         |       1 driver_tiff
+00:00:01   245MB         |       2 box_filter
+00:00:01   245MB         |       1 gaussian_filter
+00:00:01   245MB         |       2 closest_filter
+00:00:01   245MB         |       2 polymesh
+00:00:01   245MB         |       2 list_aggregate
+00:00:01   245MB         |       1 instancer
+00:00:01   245MB         |       2 color_manager_ocio
+00:00:01   245MB         |  
+00:00:01   245MB         | rendering image at 160 x 120, 3 AA samples
+00:00:01   245MB         |   AA samples max    <disabled>
+00:00:01   245MB         |   AA sample clamp   <disabled>
+00:00:01   245MB         |   diffuse           samples  2 / depth  1
+00:00:01   245MB         |   specular          samples  2 / depth  1
+00:00:01   245MB         |   transmission      samples  2 / depth  8
+00:00:01   245MB         |   volume indirect   <disabled by depth>
+00:00:01   245MB         |   total                          depth 10
+00:00:01   245MB         |   bssrdf            samples  2
+00:00:01   245MB         |   light             <using per light samples>
+00:00:01   245MB         |   transparency      depth 10
+00:00:01   245MB         | full scene initialize (16 nodes)
+00:00:01   245MB         |  [instancer] /UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer_prototype_/UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer/UsdNiPrototype/cube_instancer: processing per instance parameter 'instance_inherit_xform'
+00:00:01   245MB         |  [instancer] /UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer_prototype_/UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer/UsdNiPrototype/cube_instancer: processing per instance parameter 'instance_motion_start'
+00:00:01   246MB         |  [instancer] /UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer_prototype_/UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer/UsdNiPrototype/cube_instancer: processing per instance parameter 'instance_motion_end'
+00:00:01   246MB         |  [instancer] /UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer_prototype_/UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer/UsdNiPrototype/cube_instancer: processing per instance parameter 'instance_subdiv_iterations'
+00:00:01   246MB         |  [instancer] /UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer_prototype_/UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer/UsdNiPrototype/cube_instancer: creating 2 instances
+00:00:01   246MB         |  [instancer] /UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer_prototype_/UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer/UsdNiPrototype/cube_instancer: 2 instance(s) -> created 1 ginstance node(s) (1 native group(s) covering 2 instance(s), 0 individual ginstance(s))
+00:00:01   247MB         |  [proc] /UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer_prototype_/UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer/UsdNiPrototype/cube_instancer: loaded 1 nodes (1 objects, 0 shaders)
+00:00:01   248MB         |  creating root object list ...
+00:00:01   248MB         | full scene initialize done in 0:00.00 (multithreaded)
+00:00:01   248MB         | fast scene update (17 of 18 nodes)
+00:00:01   249MB         |  /key: distant_light using 1 sample, 2 volume samples
+00:00:01   263MB         |  [color_manager_ocio] ai_default_color_manager_ocio : using builtin OCIO configuration file D:\arnold\sdk\latest\bin\../ocio/configs/arnold/config.ocio
+00:00:01   263MB         |  procedural instancing optimization done in 0:00.00 (1 object promoted)
+00:00:01   263MB         |  scene bounds: (-2.37451887 -0.683012724 -0.841506362) -> (2.37451887 0.683012724 0.841506362)
+00:00:01   263MB         | fast scene update done in 0:00.00 (multithreaded)
+00:00:01   264MB         | [light_sampler] Group 0: Total number of lights 1, sampled lights 0, fixed lights 1
+00:00:01   264MB         | [light_sampler] Group 0: Took 0.006000 ms to build the tree
+00:00:01   264MB         | [aov] parsing 1 drivers ...
+00:00:01   264MB         | [aov] parsing 1 render_outputs for driver: kick_driver
+00:00:01   264MB         | [aov] registered driver: "kick_driver" (driver_tiff)
+00:00:01   264MB         | [aov]  * "RGBA" of type RGBA filtered by "kick_filter" (gaussian_filter)
+00:00:01   264MB         | [aov] done preparing 2 AOVs for 1 output to 1 driver (0 deep AOVs)
+00:00:01   267MB         | starting 48 bucket workers of size 16x16 ...
+00:00:01   277MB         |  [accel] list_aggregate bvh4 done - 0:00.00 (wall time) - 3 prims, 1 key
+00:00:01   283MB         |  [subdiv] /UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer/UsdNiPrototype/cube: regular subdivision done - 3 iterations: 6 faces => 384 quads - 0:00.00
+00:00:01   283MB         |  [subdiv] /World/plain/cube: regular subdivision done - 3 iterations: 6 faces => 384 quads - 0:00.00
+00:00:01   283MB         |    1% done - 10 rays/pixel
+00:00:01   285MB         |    5% done - 11 rays/pixel
+00:00:01   287MB         |   10% done - 13 rays/pixel
+00:00:01   289MB         |   15% done - 14 rays/pixel
+00:00:01   290MB         |   20% done - 19 rays/pixel
+00:00:01   288MB         |   25% done - 13 rays/pixel
+00:00:01   284MB         |   30% done - 10 rays/pixel
+00:00:01   286MB         |  [accel] polymesh bvh4 done - 0:00.00 (wall time) - 384 prims, 1 key
+00:00:01   287MB         |  [accel] polymesh bvh4 done - 0:00.00 (wall time) - 384 prims, 1 key
+00:00:01   289MB         |   35% done - 11 rays/pixel
+00:00:01   290MB         |   40% done - 11 rays/pixel
+00:00:01   292MB         |   45% done - 5 rays/pixel
+00:00:01   294MB         |   50% done - 31 rays/pixel
+00:00:01   294MB         |   55% done - 7 rays/pixel
+00:00:01   295MB         |   60% done - 14 rays/pixel
+00:00:01   296MB         |   65% done - 10 rays/pixel
+00:00:01   296MB         |   70% done - 7 rays/pixel
+00:00:01   297MB         |   75% done - 1 rays/pixel
+00:00:01   297MB         |   80% done - 6 rays/pixel
+00:00:01   299MB         |   85% done - 17 rays/pixel
+00:00:01   301MB         |   90% done - 46 rays/pixel
+00:00:01   301MB         |   95% done - 17 rays/pixel
+00:00:43   302MB         |  100% done - 24 rays/pixel
+00:01:19   302MB         | render done in 1:17.671
+00:01:19   302MB         | [driver_tiff] writing file `testrender.tif'
+00:01:19   303MB         | render done
+00:01:19   303MB         |  
+00:01:19   303MB         | -----------------------------------------------------------------------------------
+00:01:19   303MB         | frame time                   1:19.12    machine utilization (0.56%) 
+00:01:19   303MB         |  scene creation time         0:01.35 
+00:01:19   303MB         |   scene setup                0:00.99 
+00:01:19   303MB         |   scene load                 0:00.36 
+00:01:19   303MB         |  render setup                0:00.04 
+00:01:19   303MB         |  node init                   0:00.01 
+00:01:19   303MB         |  driver init/close           0:00.03 
+00:01:19   303MB         |  rendering                   1:17.67 
+00:01:19   303MB         |   pixel rendering            1:17.66 
+00:01:19   303MB         | -----------------------------------------------------------------------------------
+00:01:19   303MB         | top frame self-times by category 
+00:01:19   303MB         |  RenderBucket                                                       0:41.20 (97.88%) 
+00:01:19   303MB         |  Sample loop                                                        0:00.74 ( 1.76%) 
+00:01:19   303MB         |  AiMalloc                                                           0:00.10 ( 0.26%) 
+00:01:19   303MB         |  ADP                                                                0:00.02 ( 0.05%) 
+00:01:19   303MB         |  AiSceneLoad                                                        0:00.00 ( 0.01%) 
+00:01:19   303MB         |  hydra_proc:read_stage                                              0:00.00 ( 0.00%) 
+00:01:19   303MB         | -----------------------------------------------------------------------------------
+00:01:19   303MB         | top frame self-times by node 
+00:01:19   303MB         |  RenderBucket                                                       0:41.20 (97.88%) 
+00:01:19   303MB         |  Sample loop                                                        0:00.74 ( 1.76%) 
+00:01:19   303MB         |  AiMalloc                                                           0:00.10 ( 0.26%) 
+00:01:19   303MB         |  ADP                                                                0:00.02 ( 0.05%) 
+00:01:19   303MB         |  AiSceneLoad                                                        0:00.00 ( 0.01%) 
+00:01:19   303MB         |  standard_surface:_fallbackShader                                   0:00.00 ( 0.01%) 
+00:01:19   303MB         | -----------------------------------------------------------------------------------
+00:01:19   303MB         | peak CPU memory used      303.86MB 
+00:01:19   303MB         |  at startup                70.05MB 
+00:01:19   303MB         |  AOV samples                0.46MB 
+00:01:19   303MB         |  output buffers             0.25MB 
+00:01:19   303MB         |  framebuffers               0.31MB 
+00:01:19   303MB         |  node overhead              0.01MB 
+00:01:19   303MB         |  instance overhead          0.00MB 
+00:01:19   303MB         |  message passing            0.09MB 
+00:01:19   303MB         |  memory pools              40.39MB 
+00:01:19   303MB         |  geometry                   0.02MB 
+00:01:19   303MB         |   top level                 0.00MB 
+00:01:19   303MB         |    vertices                 0.01MB 
+00:01:19   303MB         |    vertex indices           0.00MB 
+00:01:19   303MB         |    packed normals           0.00MB 
+00:01:19   303MB         |    normal indices           0.00MB 
+00:01:19   303MB         |    uniform indices          0.00MB 
+00:01:19   303MB         |    userdata                 0.00MB 
+00:01:19   303MB         |   subdivs                   0.02MB 
+00:01:19   303MB         |  accel structs              0.04MB 
+00:01:19   303MB         |  strings                   24.50MB 
+00:01:19   303MB         |  profiler                   0.01MB 
+00:01:19   303MB         |  backtrace handler         36.82MB 
+00:01:19   303MB         |  unaccounted              130.92MB 
+00:01:19   303MB         | -----------------------------------------------------------------------------------
+00:01:19   303MB         | ray counts                       ( /pixel, /sample) (% total) (avg. hits) (max hits)
+00:01:19   303MB         |  camera                   192800 (  10.04,    1.00) ( 71.06%) (     0.04) (       1)
+00:01:19   303MB         |  shadow                     8744 (   0.46,    0.05) (  3.22%) (     0.00) (       0)
+00:01:19   303MB         |  diffuse_reflect           35340 (   1.84,    0.18) ( 13.02%) (     0.02) (       1)
+00:01:19   303MB         |  specular_reflect          34451 (   1.79,    0.18) ( 12.70%) (     0.03) (       1)
+00:01:19   303MB         |  total                    271335 (  14.13,    1.41) (100.00%) (     0.04) (       1)
+00:01:19   303MB         | by ray depth:              0     1     2
+00:01:19   303MB         |  total                   73.9% 25.8%  0.3% 
+00:01:19   304MB         | -----------------------------------------------------------------------------------
+00:01:19   304MB         | shader calls                     (  /pixel,  /sample) (% total)
+00:01:19   304MB         |  primary                   20676 (    1.08,     0.11) (100.00%)
+00:01:19   304MB         |  total                     20676 (    1.08,     0.11) (100.00%)
+00:01:19   304MB         | by ray depth:              0     1     2
+00:01:19   304MB         |  total                   83.7% 15.8%  0.5% 
+00:01:19   304MB         | -----------------------------------------------------------------------------------
+00:01:19   304MB         | geometry                         (% hit ) (instances) (  init mem,  final mem)
+00:01:19   304MB         |  top level                     1 (100.0%) (        0) (      0.00,       0.00)
+00:01:19   304MB         |  procs                         1 (  0.0%) (        0) (      0.00,       0.00)
+00:01:19   304MB         |  subdivs                       2 (100.0%) (        1) (      0.00,       0.02)
+00:01:19   304MB         | -----------------------------------------------------------------------------------
+00:01:19   304MB         | geometric elements               (      min) (       avg.) (      max)
+00:01:19   304MB         |  objects (top level)           2 (        2) (        2.0) (        2)
+00:01:19   304MB         |  objects (procs)               1 (        1) (        1.0) (        1)
+00:01:19   304MB         |  subdiv patches               12 (        6) (        6.0) (        6)
+00:01:19   304MB         | -----------------------------------------------------------------------------------
+00:01:19   304MB         | triangle tessellation            (      min) (       avg.) (      max) (/ element) (% total)
+00:01:19   304MB         |  subdivs                    1536 (      768) (      768.0) (      768) (   128.00) (100.00%)
+00:01:19   304MB         |   iterations 3+             1536 (      768) (      768.0) (      768) (   128.00) (100.00%)
+00:01:19   304MB         |  unique triangles           1536 
+00:01:19   304MB         |  largest polymeshes by triangle count 
+00:01:19   304MB         |        768 tris -- /UsdNiPropagatedPrototypes/Primvars7023ef49c5fdbc14/__Prototype_1/UsdNiInstancer/UsdNiPrototype/cube
+00:01:19   304MB         |        768 tris -- /World/plain/cube
+00:01:19   304MB         | -----------------------------------------------------------------------------------
+00:01:19   304MB         | acceleration structures:         (% total)
+00:01:19   304MB         |  bvh                           3 (100.00%)
+00:01:19   304MB         |  total                         3 (100.00%)
+00:01:19   304MB         | -----------------------------------------------------------------------------------
+00:01:19   304MB         | number of warnings, warning type:
+00:01:19   304MB         |     1:  rendering with watermarks because the skip_license_check option was enabled
+00:01:19   304MB         | -----------------------------------------------------------------------------------
+00:01:19   303MB         |  
+00:01:19   303MB         | releasing resources
+00:01:19   221MB         |   
+00:01:19   221MB         |  releasing resources

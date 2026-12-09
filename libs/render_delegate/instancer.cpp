@@ -402,6 +402,76 @@ std::vector<VtArray<TfToken>> HdArnoldInstancer::ComputeInstanceCategories(const
     return result;
 }
 
+void HdArnoldInstancer::ComputePrototypeParameterPrimvars(
+    const SdfPath& prototypeId, const AtNodeEntry* prototypeEntry, HdArnoldPrimvarMap& primvars)
+{
+    primvars.clear();
+    if (prototypeEntry == nullptr)
+        return;
+    const AtNodeEntry* ginstanceEntry = AiNodeEntryLookUp(str::ginstance);
+    SdfPath childId = prototypeId;
+    HdArnoldInstancer* current = this;
+    while (current) {
+        const SdfPath& currentId = current->GetId();
+        const VtIntArray instanceIndices = GetDelegate()->GetInstanceIndices(currentId, childId);
+        if (instanceIndices.empty())
+            break;
+        {
+            std::lock_guard<std::mutex> lock(current->_mutex);
+            for (const auto& primvar : current->_primvars) {
+                // Visited from the leaf instancer to the root, the child instancers take precedence
+                if (primvars.count(primvar.first) != 0)
+                    continue;
+                const std::string& name = primvar.first.GetString();
+                if (!TfStringStartsWith(name, str::t_arnold_prefix.GetString()))
+                    continue;
+                const AtString paramName(name.c_str() + str::t_arnold_prefix.size());
+                // The parameters of the ginstance are set per instance on the instancers (see SetPrimvars)
+                if (AiNodeEntryLookUpParameter(prototypeEntry, paramName) == nullptr ||
+                    AiNodeEntryLookUpParameter(ginstanceEntry, paramName) != nullptr)
+                    continue;
+                const auto& desc = primvar.second;
+                // The value of each instance, as a single element array
+                VtValue value;
+                bool sameValue = true;
+                for (const int index : instanceIndices) {
+                    VtValue instanceValue;
+                    if (!FlattenIndexedValue(desc.value, VtIntArray{index}, instanceValue))
+                        instanceValue = desc.value;
+                    if (value.IsEmpty()) {
+                        value = instanceValue;
+                    } else if (instanceValue != value) {
+                        sameValue = false;
+                        break;
+                    }
+                }
+                if (!sameValue) {
+                    AiMsgWarning(
+                        "%s: the instances of %s have different values of primvars:%s, which can't be set per "
+                        "instance, it is ignored",
+                        prototypeId.GetText(), currentId.GetText(), name.c_str());
+                    // Don't let a parent instancer set it instead
+                    primvars.emplace(primvar.first, HdArnoldPrimvar(VtValue(), {}, desc.role, HdInterpolationConstant));
+                    continue;
+                }
+                HdArnoldInsertPrimvar(primvars, primvar.first, desc.role, HdInterpolationConstant, value, {});
+            }
+        }
+        const SdfPath& parentId = current->GetParentId();
+        if (parentId.IsEmpty())
+            break;
+        childId = currentId;
+        current = dynamic_cast<HdArnoldInstancer*>(GetDelegate()->GetRenderIndex().GetInstancer(parentId));
+    }
+    // Drop the primvars without a value shared by all the instances
+    for (auto it = primvars.begin(); it != primvars.end();) {
+        if (it->second.value.IsEmpty())
+            it = primvars.erase(it);
+        else
+            ++it;
+    }
+}
+
 void HdArnoldInstancer::ApplyInstancerVisibilityToArnoldNode(AtNode *node)
 {
     const SdfPath& instancerId = GetId();

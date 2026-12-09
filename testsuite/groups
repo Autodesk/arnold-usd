@@ -67,7 +67,8 @@ hydra2_only: test_2549
 # exists in the render delegate (the 'usd' pass also ignores the visibility
 # primvars of point-instancer prototypes). The instances of mesh lights authored with primvars:arnold:light
 # (test_2193) are only supported by the render delegate, the legacy usd reader doesn't instance their light.
-pass_usd: test_13221 test_13221.1 test_13221.2 test_13221.3 test_2731 test_2731.1 test_2731.2 test_18101.2 test_2193 test_2193.1 test_2193.2 test_2193.3 interactive_engine test_2871 test_2871.1 test_2871.2
+# The subdivision inherited by native instances (test_2096) is only fixed in the render delegate.
+pass_usd: test_13221 test_13221.1 test_13221.2 test_13221.3 test_2731 test_2731.1 test_2731.2 test_18101.2 test_2193 test_2193.1 test_2193.2 test_2193.3 interactive_engine test_2871 test_2871.1 test_2871.2 test_2096 test_2096.1
 
 
 # UsdLux light:filters (test_2799) needs the 'filters' light entry published by the scene index.

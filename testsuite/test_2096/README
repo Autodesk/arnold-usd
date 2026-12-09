@@ -1,0 +1,12 @@
+Subdivision iterations inherited by native instances
+
+see #2096
+
+primvars:arnold:subdiv_iterations is authored on /World, the ancestor of a non-instanced cube and of two instanceable
+prims inheriting the same subdivision cube. The instances must be subdivided like the non-instanced cube, which is the
+reference of what they must render: the inherited primvar is given to the instancer, while the instances can't override
+the subdivision of their prototype mesh, so it is set on the prototype polymesh.
+
+author: sebastien ortega
+
+PARAMS: {'scene': 'test.usda'}

@@ -100,6 +100,9 @@ protected:
     VtArray<std::string> _nodeGraphLightFilters; ///< Names of the mesh light filters coming from its node graph.
     bool _hasLightFilters = false;    ///< Whether filters were set on the mesh light.
     HdArnoldPrimvarMap _primvars;     ///< Precomputed list of primvars.
+    /// Arnold primvars of the instances setting polymesh parameters, see
+    /// HdArnoldInstancer::ComputePrototypeParameterPrimvars.
+    HdArnoldPrimvarMap _instancerPrimvars;
     HdArnoldSubsets _subsets;         ///< Material ids from subsets.
     VtValue _vertexCountsVtValue;      ///< Vertex nsides. We need to keep it alive for left handed geometries.
     bool _isLeftHanded = false;       ///< Whether the geometry is left handed or not.

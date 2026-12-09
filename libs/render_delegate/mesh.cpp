@@ -254,6 +254,42 @@ void HdArnoldMesh::Sync(
         // the velocity primvar might not be present in our list #1994
         HdArnoldGetPrimvars(sceneDelegate, id, *dirtyBits, _primvars, nullptr, &removedPrimvars);
     }
+    // The arnold primvars of the instances that set polymesh parameters, which an instance can't override
+    // (e.g. primvars:arnold:subdiv_iterations inherited from an ancestor of native instances, #2096). They
+    // are applied to the polymesh, shared by all the instances, below its own primvars.
+    if (dirtyPrimvars || HdChangeTracker::IsInstancerDirty(*dirtyBits, id) ||
+        HdChangeTracker::IsInstanceIndexDirty(*dirtyBits, id)) {
+        HdArnoldPrimvarMap instancerPrimvars;
+        // The instancer id is only set by _UpdateInstancer, which SyncShape calls later with the actual
+        // dirty bits. The instancers must be synced before their primvars are read.
+        HdDirtyBits instancerDirtyBits = *dirtyBits;
+        _UpdateInstancer(sceneDelegate, &instancerDirtyBits);
+        const SdfPath& instancerId = GetInstancerId();
+        if (!instancerId.IsEmpty()) {
+            HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), instancerId);
+            if (auto* instancer =
+                    dynamic_cast<HdArnoldInstancer*>(sceneDelegate->GetRenderIndex().GetInstancer(instancerId)))
+                instancer->ComputePrototypeParameterPrimvars(id, AiNodeEntryLookUp(str::polymesh), instancerPrimvars);
+        }
+        auto samePrimvar = [&](const HdArnoldPrimvarMap::value_type& primvar) {
+            auto it = _instancerPrimvars.find(primvar.first);
+            return it != _instancerPrimvars.end() && it->second.role == primvar.second.role &&
+                   it->second.value == primvar.second.value;
+        };
+        if (instancerPrimvars.size() != _instancerPrimvars.size() ||
+            !std::all_of(instancerPrimvars.begin(), instancerPrimvars.end(), samePrimvar)) {
+            // The ones that don't apply anymore are removed, unless the mesh has its own
+            for (const auto& primvar : _instancerPrimvars) {
+                if (instancerPrimvars.count(primvar.first) == 0 && _primvars.count(primvar.first) == 0)
+                    removedPrimvars.push_back(primvar.first);
+            }
+            _instancerPrimvars = std::move(instancerPrimvars);
+            // All the primvars are applied again with the new ones
+            for (auto& primvar : _primvars)
+                primvar.second.dirtied = true;
+            dirtyPrimvars = true;
+        }
+    }
     // The arnold light group primvars change the light linking, which is applied again after the primvars (#2835).
     // Only check them on DirtyPrimvar, so that deforming meshes don't apply the light linking on every frame.
     bool dirtyLightGroups = false;
@@ -287,6 +323,15 @@ void HdArnoldMesh::Sync(
             hash = TfHash::Combine(
                 topology.ComputeHash(), GetSubdivTags(sceneDelegate).ComputeHash(),
                 GetDisplayStyle(sceneDelegate).refineLevel);
+            // The primvars of the instances setting polymesh parameters, combined commutatively
+            size_t instancerPrimvarsHash = 0;
+            for (const auto& primvar : _instancerPrimvars) {
+                if (!primvar.second.value.CanHash())
+                    return false;
+                instancerPrimvarsHash +=
+                    TfHash::Combine(primvar.first, primvar.second.role, primvar.second.value.GetHash());
+            }
+            hash = TfHash::Combine(hash, instancerPrimvarsHash);
             return true;
         });
     node = GetArnoldNode();
@@ -709,6 +754,15 @@ void HdArnoldMesh::Sync(
                         &_vertexCountSum);
                 }
             }
+        }
+        // The primvars of the instances setting polymesh parameters, unless the mesh has its own (#2096)
+        for (const auto& primvar : _instancerPrimvars) {
+            if (_primvars.count(primvar.first) != 0 ||
+                (meshLight && !HdArnoldGetMeshLightParameter(primvar.first).IsEmpty()))
+                continue;
+            HdArnoldSetConstantPrimvar(
+                node, primvar.first, primvar.second.role, primvar.second.value, &_visibilityFlags, &_sidednessFlags,
+                &_autobumpVisibilityFlags, _renderDelegate);
         }
 
         // Set the filters of the mesh light : the ones of its node graph (primvars:arnold:light:shaders), stored

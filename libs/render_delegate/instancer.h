@@ -139,6 +139,21 @@ public:
     HDARNOLD_API
     std::vector<VtArray<TfToken>> ComputeInstanceCategories(const SdfPath& prototypeId);
 
+    /// Gathers the arnold primvars of the instances of a prototype (primvars:arnold:xyz) that set a
+    /// parameter of the prototype node which an Arnold ginstance doesn't have, so that the instances
+    /// can't override it (e.g. subdiv_iterations, inherited from an ancestor of native instances, #2096).
+    ///
+    /// The prototype node is shared by all the instances, so a primvar is only returned when all the
+    /// instances have the same value. The primvars of this instancer take precedence over the ones of
+    /// its parent instancers.
+    ///
+    /// @param prototypeId ID of the instanced shape.
+    /// @param prototypeEntry Node entry of the Arnold node of the instanced shape.
+    /// @param primvars Output constant primvars, with the value shared by all the instances.
+    HDARNOLD_API
+    void ComputePrototypeParameterPrimvars(
+        const SdfPath& prototypeId, const AtNodeEntry* prototypeEntry, HdArnoldPrimvarMap& primvars);
+
 protected:
     /// Syncs the primvars for the instancer.
     ///

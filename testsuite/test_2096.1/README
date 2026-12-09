@@ -1,0 +1,18 @@
+Interactive edits of the subdivision iterations inherited by native instances
+
+see #2096
+
+primvars:arnold:subdiv_iterations is authored on /World/group, the ancestor of a non-instanced cube and of two
+instanceable prims inheriting the same subdivision cube. The prototype mesh gets its own primvar, which takes
+precedence, and loses it, then the inherited primvar is removed, authored again and changed. The instances must always
+be subdivided like the non-instanced cube.
+A mesh whose subdiv_iterations went to 0 has its subdiv_type set to none, which isn't set back when the iterations
+are set again (also for non-instanced meshes): the steps that subdivide the cubes again are reported as a known issue.
+The scenario runs with the "usd" procedural reading the stage through its cache_id in an interactive render session,
+and with the HdArnoldRendererPlugin render delegate driven like a Hydra host, see
+testsuite/common/interactive_usd_test.h. Each render is checked in test.cpp, and the initial procedural render is
+compared against the reference image. The legacy usd reader is skipped in the 'usd' pass (see the testsuite groups).
+
+author: sebastien ortega
+
+PARAMS: {'program_env': 'interactive_usd'}
