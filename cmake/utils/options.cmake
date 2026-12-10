@@ -60,6 +60,9 @@ option(BUILD_TURNTABLE "Build the turntable tool" OFF)
 # The python module the interactive render delegate tests read the AOVs back with (libs/test_support). Needs a
 # shared USD with python support, and is installed under PREFIX_TESTSUITE_PYTHON.
 option(BUILD_TESTSUITE_READBACK "Build the readback python module of the interactive render delegate tests" OFF)
+# With a static USD, the procedural only finds the USD plugins installed next to it, e.g. the Autodesk asset resolver
+# of USD_LOCATION/plugin/usd, which the tests reading or writing USD files need.
+option(INSTALL_USD_PLUGIN_RESOURCES "With a static USD, also install the content of USD_LOCATION/plugin/usd with the procedural" OFF)
 
 # Configurations:
 option(ENABLE_HYDRA_IN_USD_PROCEDURAL "Enable hydra in the procedural" ON)
@@ -117,7 +120,12 @@ set(PREFIX_SCHEMA "schema" CACHE STRING "Directory to install the schemas under.
 set(PREFIX_BIN "bin" CACHE STRING "Directory to install the binaries under.")
 set(PREFIX_DOCS "docs" CACHE STRING "Directory to install the documentation under.")
 set(PREFIX_TESTSUITE_PYTHON "testsuite/python" CACHE STRING "Directory to install the python modules of the tests under.")
-set(TESTSUITE_PATTERNS "testsuite" CACHE STRING "Tests run by the testsuite target, as abuild targets: test names, patterns or groups (e.g. testsuite:interactive_engine), separated by semicolons.")
+# The options of the testsuite target. They're defaults: an environment variable of the same name overrides each one
+# when the target is built, without reconfiguring, e.g. TESTSUITE_PATTERNS="test_1234 test_1235" to run two tests. See
+# tools/run_testsuite.py, which also reads TESTSUITE_UPDATE_REFERENCE and TESTSUITE_PASSES from the environment.
+set(TESTSUITE_PATTERNS "testsuite" CACHE STRING "Tests run by the testsuite target, as abuild targets: test names, globs or groups (e.g. testsuite:interactive_engine), separated by spaces or semicolons.")
+# 8 rather than the number of cores, as each test renders: more makes the timings and the failures unreliable
+set(TESTSUITE_WORKERS "8" CACHE STRING "Number of tests run in parallel by the testsuite target.")
 # Reports and limits of the testsuite target, given to abuild only when set (the SCons variables TESTSUITE_OUTPUT,
 # JUNIT_TESTSUITE_NAME, REPORT_ONLY_FAILED_TESTS and TIMELIMIT), e.g. for a CI writing a JUnit report.
 set(TESTSUITE_OUTPUT "" CACHE PATH "Folder the testsuite target writes the test results and reports to (abuild's default when empty).")
