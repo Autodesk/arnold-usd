@@ -133,6 +133,13 @@ public:
     HDARNOLD_API
     static HdArnoldNodeGraph* GetNodeGraph(HdRenderIndex* renderIndex, const SdfPath& id, const HdArnoldRenderDelegate* renderDelegate);
 
+    /// Returns the dependency target dirtied by every sync of a node graph, for the prims that read the values of
+    /// its nodes. The prims that only use its terminals depend on the node graph path itself, dirtied when they change.
+    ///
+    /// @param id  Path of the node graph primitive
+    HDARNOLD_API
+    static SdfPath GetParametersDependency(const SdfPath& id);
+
     HDARNOLD_API
     static HdArnoldNodeGraph* GetNodeGraph(HdRenderIndex &renderIndex, const SdfPath& id, const HdArnoldRenderDelegate* renderDelegate);
     

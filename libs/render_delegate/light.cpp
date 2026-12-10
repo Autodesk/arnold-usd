@@ -34,6 +34,7 @@
 #include "instancer.h"
 #include <pxr/base/trace/trace.h>
 
+#include <pxr/imaging/hd/tokens.h>
 #include <pxr/usd/usdLux/tokens.h>
 #include <pxr/usd/usdLux/blackbody.h>
 
@@ -564,6 +565,23 @@ private:
     bool _supportsTexture = false;     ///< Value indicating texture support.
     bool _hasNodeGraphs = false;
     std::vector<AtNode*> _instancers;        ///< Pointer to the Arnold instancer and its parent instancers if any.
+    /// Parameters of a mesh light that its mesh uses for the materialSyncMode (see HdArnoldMesh::_ApplyMaterialSyncMode)
+    struct MeshLightState {
+        AtRGB color = AI_RGB_BLACK;
+        float intensity = 0.f;
+        float exposure = 0.f;
+        bool normalize = false;
+        AtNode* colorLink = nullptr; ///< Shader of the light on its color, other than the glow tint of its mesh.
+        TfToken materialSyncMode;
+        bool operator==(const MeshLightState& other) const
+        {
+            return color.r == other.color.r && color.g == other.color.g && color.b == other.color.b &&
+                   intensity == other.intensity && exposure == other.exposure && normalize == other.normalize &&
+                   colorLink == other.colorLink && materialSyncMode == other.materialSyncMode;
+        }
+    };
+    MeshLightState _meshLightState;    ///< State of the mesh light at its last sync.
+    bool _hasMeshLightState = false;   ///< Whether _meshLightState was set.
 };
 
 HdArnoldGenericLight::HdArnoldGenericLight(
@@ -653,6 +671,14 @@ void HdArnoldGenericLight::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* r
         // graph (color, filters). The subsequent value writes and shader/texture
         // links below depend on starting from a disconnected state, and Arnold's
         // AiNodeSetRGB/SetArray do not implicitly remove existing links.
+        // The mesh of a mesh light can link its color to a glow tint (materialSyncMode). The reset removes
+        // that link, it is set again below.
+        AtNode* glowTint = nullptr;
+        if (AiNodeIs(_light, str::mesh_light)) {
+            AtNode* colorLink = AiNodeGetLink(_light, str::color.c_str());
+            if (colorLink && TfStringEndsWith(AiNodeGetName(colorLink), HdArnoldLight::MaterialSyncGlowTintSuffix))
+                glowTint = colorLink;
+        }
         AiNodeResetParameter(_light, str::color);
         AiNodeResetParameter(_light, str::filters);
 
@@ -805,6 +831,31 @@ void HdArnoldGenericLight::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* r
             }
         }
 
+        if (AiNodeIs(_light, str::mesh_light)) {
+            MeshLightState state;
+            state.color = AiNodeGetRGB(_light, str::color);
+            state.intensity = AiNodeGetFlt(_light, str::intensity);
+            state.exposure = AiNodeGetFlt(_light, str::exposure);
+            state.normalize = AiNodeGetBool(_light, str::normalize);
+            state.colorLink = AiNodeGetLink(_light, str::color.c_str());
+            const VtValue modeValue = sceneDelegate->GetLightParamValue(id, HdTokens->materialSyncMode);
+            if (modeValue.IsHolding<TfToken>())
+                state.materialSyncMode = modeValue.UncheckedGet<TfToken>();
+            // Link the glow tint again, with the new color, unless the light now has a shader on its color: its
+            // mesh will then link the shader to the glow tint
+            if (glowTint && state.colorLink == nullptr) {
+                AiNodeUnlink(glowTint, str::input2.c_str());
+                AiNodeSetRGB(glowTint, str::input2, state.color.r, state.color.g, state.color.b);
+                AiNodeLink(glowTint, str::color.c_str(), _light);
+            }
+            // The mesh applies its materialSyncMode with these parameters, it must be synced again when they
+            // change. It isn't done on every sync, as syncing the mesh can dirty this light again.
+            if (!_hasMeshLightState || !(state == _meshLightState)) {
+                _meshLightState = state;
+                _hasMeshLightState = true;
+                _delegate->DirtyDependency(id);
+            }
+        }
 
         HdArnoldRenderDelegate::PathSetWithDirtyBits pathSet;
         if (!lightShaderPath.IsEmpty())

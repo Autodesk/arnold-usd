@@ -1,0 +1,79 @@
+Executing D:\arnold\mtoa\external\arnold-usd\testsuite_results\test_18326.1\test
+00:00:00    99MB         | log started Thu Nov 26 17:40:42 2026
+00:00:00    99MB         | Arnold 7.5.5.0 [3c8aca67] windows x86_64 icx-2026.2.0 oiio-3.0.0 osl-1.16.0 vdb-11.0.0 adlsdk-10.0.1.66 clmhub-3.4.0.4 rlm-17.0.1 optix-8.0.0 2026/11/04 19:09:00
+00:00:00   101MB         | running on ADSKEM00ZH29, pid=51332
+00:00:00   101MB         |  1 x Intel(R) Xeon(R) w7-2495X (24 cores, 48 logical) with 64995MB
+00:00:00   101MB         |  NVIDIA driver version 596.59
+00:00:00   101MB         |  GPU 0: NVIDIA T1000 8GB @ 1395MHz (compute 7.5) with 8191MB (5237MB available) (NVLink:0)
+00:00:00   101MB         |  Windows 10 (version 10.0, build 26200)
+00:00:00   101MB         |  soft limit for open files changed from 512 to 2048
+00:00:00   101MB         |  
+00:00:00   101MB         | Installing system handler with mask 255
+00:00:00   190MB         | loading plugins from D:\arnold\mtoa\external\arnold-usd\build\windows_x86_64\msvc_opt\usd-0.26.5_arnold-7.5.5.0\testsuite\usd_proc_guard ...
+00:00:00   190MB         | no plugins loaded
+00:00:00   190MB         | loading plugins from D:\arnold\sdk\latest\bin\..\plugins ...
+00:00:00   190MB         |  skipping already loaded plugin: D:\arnold\sdk\latest\bin\..\plugins\usd_proc.dll ...
+00:00:00   190MB         | no plugins loaded
+        | [interactive_usd_test] running the scenario with the procedural with the legacy reader
+        | [interactive_usd_test] procedural with the legacy reader, step 0: independent: the cube shows its red material, the light is green
+
+        RLM DEBUG for all products
+
+        In license file: C:\arnold\license\arnold_04d9c8c1a45e_20270325.lic: 
+        Product: arnold, ISV: solidangle, Uncounted
+
+        1 product instances found
+
+        | [interactive_usd_test] procedural with the legacy reader, step 1: noMaterialResponse: the cube shows the green light, which is the only light on the wall
+        | [interactive_usd_test] procedural with the legacy reader, step 2: materialGlowTintsLight: the cube shows its red material, the light is green tinted by red, black
+        | [interactive_usd_test] procedural with the legacy reader, step 3: yellow emission: the light is green tinted by yellow, green
+WARNING | [interactive_usd_test] procedural with the legacy reader, step 3 (yellow emission: the light is green tinted by yellow, green): a green light, got (0, 0, 0), known issue: the legacy reader doesn't read the mesh light again when its material changes
+        | [interactive_usd_test] procedural with the legacy reader, step 4: blue light: tinted by yellow, it is black
+        | [interactive_usd_test] procedural with the legacy reader, step 5: independent again: the light is blue
+        | [interactive_usd_test] procedural with the legacy reader, step 6: noMaterialResponse and a higher intensity: the cube shows the blue light, the only light on the wall
+        |  
+        | releasing resources
+        |  [interactive_usd_test] running the scenario with the render delegate with hydra 1
+        |  [interactive_usd_test] render delegate with hydra 1, step 0: independent: the cube shows its red material, the light is green
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+        | [interactive_usd_test] render delegate with hydra 1, step 1: noMaterialResponse: the cube shows the green light, which is the only light on the wall
+WARNING | [interactive_usd_test] render delegate with hydra 1, step 1 (noMaterialResponse: the cube shows the green light, which is the only light on the wall): expected green at (0.50, 0.50), got (1.0000, 0.0000, 0.0000, 1.0000); only a green light, got (0.0526544, 0.271036, 0), known issue: with Hydra 1, editing only light:materialSyncMode doesn't update the mesh light
+        | [interactive_usd_test] render delegate with hydra 1, step 2: materialGlowTintsLight: the cube shows its red material, the light is green tinted by red, black
+WARNING | [interactive_usd_test] render delegate with hydra 1, step 2 (materialGlowTintsLight: the cube shows its red material, the light is green tinted by red, black): a black light, got (0.0526544, 0.271036, 0), known issue: with Hydra 1, editing only light:materialSyncMode doesn't update the mesh light
+        | [interactive_usd_test] render delegate with hydra 1, step 3: yellow emission: the light is green tinted by yellow, green
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+        | [interactive_usd_test] render delegate with hydra 1, step 4: blue light: tinted by yellow, it is black
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+        | [interactive_usd_test] render delegate with hydra 1, step 5: independent again: the light is blue
+WARNING | [interactive_usd_test] render delegate with hydra 1, step 5 (independent again: the light is blue): a blue light, got (0.0526544, 0.0526544, 0), known issue: with Hydra 1, editing only light:materialSyncMode doesn't update the mesh light
+        | [interactive_usd_test] render delegate with hydra 1, step 6: noMaterialResponse and a higher intensity: the cube shows the blue light, the only light on the wall
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+Coding Error: in _Get at line 2686 of D:\Jenkins\workspace\.kook\arnold-kook\usd\build\usd-26.05_windows-x86_64_static_vc-14.38_cxx17\pxr\usdImaging\usdImaging\delegate.cpp -- Failed verification: ' primInfo '
+        |  
+        | releasing resources
+        |   
+        |  releasing resources
+00:00:02   246MB         |   unloading 1 plugin
+00:00:02   246MB         |    closing usd_proc.dll ...
+00:00:02   246MB         |   unloading plugins done
+00:00:02   246MB         |  Arnold shutdown
+00:00:02   206MB         |  Installing system handler with mask 0

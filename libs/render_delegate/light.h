@@ -128,6 +128,10 @@ VtArray<std::string> GetLightFilterNames(const std::vector<AtNode*> &filters);
 /// like in the procedural. Nothing is done if the list is empty.
 void SetLightFilters(AtNode *light, const VtArray<std::string> &filterNames, HdArnoldRenderDelegate *renderDelegate);
 
+/// Suffix of the name of the node that a mesh links to the color of its MeshLightAPI light, to tint it with the
+/// emission of its material (light:materialSyncMode materialGlowTintsLight), see HdArnoldMesh::_ApplyMaterialSyncMode.
+constexpr const char* MaterialSyncGlowTintSuffix = "/materialSyncMode/glow_tint";
+
 } // namespace HdArnoldLight
 
 PXR_NAMESPACE_CLOSE_SCOPE

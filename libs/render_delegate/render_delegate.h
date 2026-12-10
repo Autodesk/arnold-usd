@@ -890,6 +890,8 @@ public:
     void UpdateCoordSysCameraProjections();
 
     void EnableNodesDestruction(bool b) {_enableNodesDestruction = b;}
+    /// Returns false when the nodes belong to Arnold, and must be left as they are (see DestroyArnoldNode).
+    bool IsNodesDestructionEnabled() const { return _enableNodesDestruction; }
     
     // Return true if the render delegate supports shape instancing
     bool SupportShapeInstancing () const {return _supportShapeInstancing;}
