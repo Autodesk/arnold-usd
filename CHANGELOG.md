@@ -6,6 +6,7 @@
 ### Bug fixes
 
 - [usd#2880](https://github.com/Autodesk/arnold-usd/issues/2880) - Only reset a mesh's disp_map when it still holds a displacement to avoid slowdowns
+- [usd#2883](https://github.com/Autodesk/arnold-usd/issues/2883) - Fix vdb volumes randomly rendering empty ("Grid type Tree_float_5_4_3 is not registered") in scenes with several volumes
 
 ## [7.5.4.1] 2026-11-10
 
