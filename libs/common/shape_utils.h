@@ -27,6 +27,9 @@
 
 #include <pxr/base/arch/export.h>
 
+#include <string>
+#include <unordered_map>
+
 #include "common_utils.h"
 
 #include <vector>
@@ -242,6 +245,21 @@ TfToken ArnoldUsdComputeGaussianSplatColorSpace(const UsdPrim& prim);
 /// @param colorSpace USD color space name, empty or "unknown" when none is authored.
 ARCH_HIDDEN
 void ArnoldUsdSetGaussianSplatColorSpace(AtNode* node, const TfToken& colorSpace);
+
+#if ARNOLD_VERSION_NUM >= 70504
+/// Returns the type of each channel of a volume file, one of AI_VOLUME_CHANNEL_TYPE_*, keyed by channel name.
+///
+/// AiVolumeFileGetChannels and AiVolumeFileGetChannelTypes are not thread-safe: when OpenVDB isn't initialized
+/// yet, each call initializes it and uninitializes it before returning. Concurrent calls, or a call running while
+/// the first volume node is created, can then leave the OpenVDB registry empty for the rest of the session, and
+/// every volume fails to load (#2883). Before the first query, this function makes sure the volume plugin
+/// initialized OpenVDB for good, so that the queries never touch the registry and can run in parallel.
+///
+/// @param filename Path to the volume file.
+/// @return Channel types keyed by channel name, empty if the file can't be read.
+ARCH_HIDDEN
+std::unordered_map<std::string, int> ArnoldUsdGetVolumeFileChannelTypes(const std::string& filename);
+#endif
 
 
 /// Generates the idxs array for flattened USD values. When @p vertexCounts is not nullptr and not empty, the

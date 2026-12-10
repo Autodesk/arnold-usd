@@ -1,0 +1,295 @@
+#usda 1.0
+(
+    defaultPrim = "pPyramid1"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Mesh "pPyramid1" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+    kind = "component"
+)
+{
+    uniform bool doubleSided = 1
+    float3[] extent = [(-0.70710677, -0.35355338, -0.70710677), (0.70710677, 0.35355338, 0.70710677)]
+    int[] faceVertexCounts = [4, 3, 3, 3, 3]
+    int[] faceVertexIndices = [0, 3, 2, 1, 0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]
+    rel material:binding = </pPyramid1/mtl/initialShadingGroup>
+    point3f[] points = [(9.272585e-8, -0.35355338, -0.70710677), (-0.70710677, -0.35355338, -6.181724e-8), (-3.090862e-8, -0.35355338, 0.70710677), (0.70710677, -0.35355338, 0), (0, 0.35355338, 0)]
+    texCoord2f[] primvars:st = [(0.50000006, 0), (0.25, 0.24999999), (0.5, 0.5), (0.75, 0.25), (0.25, 0.5), (0.375, 0.5), (0.5, 0.5), (0.625, 0.5), (0.75, 0.5), (0.5, 1)] (
+        customData = {
+            dictionary Maya = {
+                token name = "map1"
+            }
+        }
+        interpolation = "faceVarying"
+    )
+    int[] primvars:st:indices = [0, 3, 2, 1, 4, 5, 9, 5, 6, 9, 6, 7, 9, 7, 8, 9]
+
+    def Scope "mtl"
+    {
+        def Material "initialShadingGroup"
+        {
+            string inputs:file1:varname = "st"
+            string inputs:file2:varname = "st"
+            token outputs:mtlx:surface.connect = </pPyramid1/mtl/initialShadingGroup/MayaNG_initialShadingGroup.outputs:surface>
+
+            def NodeGraph "MayaNG_initialShadingGroup"
+            {
+                string inputs:file1:varname.connect = </pPyramid1/mtl/initialShadingGroup.inputs:file1:varname>
+                string inputs:file2:varname.connect = </pPyramid1/mtl/initialShadingGroup.inputs:file2:varname>
+                token outputs:surface.connect = </pPyramid1/mtl/initialShadingGroup/MayaNG_initialShadingGroup/standard_surface1.outputs:out>
+
+                def Shader "standard_surface1"
+                {
+                    uniform token info:id = "ND_standard_surface_surfaceshader"
+                    color3f inputs:base_color.connect = </pPyramid1/mtl/initialShadingGroup/MayaNG_initialShadingGroup/file1.outputs:out>
+                    vector3f inputs:normal.connect = </pPyramid1/mtl/initialShadingGroup/MayaNG_initialShadingGroup/bump1.outputs:out>
+                    token outputs:out
+                }
+
+                def Shader "bump1"
+                {
+                    uniform token info:id = "ND_bump_vector3"
+                    float inputs:height.connect = </pPyramid1/mtl/initialShadingGroup/MayaNG_initialShadingGroup/file2.outputs:out>
+                    vector3f outputs:out
+                }
+
+                def Shader "file1"
+                {
+                    uniform token info:id = "ND_image_color3"
+                    asset inputs:file = @uvgrid.jpg@
+                    string inputs:filtertype = "cubic"
+                    float2 inputs:texcoord.connect = </pPyramid1/mtl/initialShadingGroup/MayaNG_initialShadingGroup/place2dTexture1.outputs:out>
+                    string inputs:uaddressmode = "periodic"
+                    string inputs:vaddressmode = "periodic"
+                    color3f outputs:out
+                }
+
+                def Shader "place2dTexture1"
+                {
+                    uniform token info:id = "ND_geompropvalue_vector2"
+                    string inputs:geomprop.connect = </pPyramid1/mtl/initialShadingGroup/MayaNG_initialShadingGroup.inputs:file1:varname>
+                    float2 outputs:out
+                }
+
+                def Shader "file2"
+                {
+                    uniform token info:id = "ND_image_float"
+                    asset inputs:file = @bump.jpg@
+                    string inputs:filtertype = "cubic"
+                    float2 inputs:texcoord.connect = </pPyramid1/mtl/initialShadingGroup/MayaNG_initialShadingGroup/place2dTexture2.outputs:out>
+                    string inputs:uaddressmode = "periodic"
+                    string inputs:vaddressmode = "periodic"
+                    float outputs:out
+                }
+
+                def Shader "place2dTexture2"
+                {
+                    uniform token info:id = "ND_geompropvalue_vector2"
+                    string inputs:geomprop.connect = </pPyramid1/mtl/initialShadingGroup/MayaNG_initialShadingGroup.inputs:file2:varname>
+                    float2 outputs:out
+                }
+            }
+        }
+
+        def Material "Standard_Surface1SG" (
+            prepend apiSchemas = ["ColorSpaceAPI", "MaterialXConfigAPI"]
+        )
+        {
+            uniform token colorSpace:name = "lin_ap1_scene"
+            string config:mtlx:version = "1.39"
+            string inputs:image1:varname = "st"
+            token outputs:mtlx:surface.connect = </pPyramid1/mtl/Standard_Surface1SG/Standard_Surface1.outputs:out>
+
+            def Shader "Standard_Surface1"
+            {
+                uniform token info:id = "ARNOLD_ND_standard_surface"
+                color3f inputs:base_color.connect = </pPyramid1/mtl/Standard_Surface1SG/image1.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "image1" (
+                prepend apiSchemas = ["NodeGraphNodeAPI"]
+            )
+            {
+                uniform token info:id = "ARNOLD_ND_image_color3"
+                asset inputs:filename = @base.jpg@ (
+                    colorSpace = "srgb_rec709_scene"
+                )
+                float2 inputs:texcoord.connect = </pPyramid1/mtl/Standard_Surface1SG/geompropvalue_image1.outputs:out>
+                color3f outputs:out
+                uniform float2 ui:nodegraph:node:pos = (-1.32222, 1.50746)
+            }
+
+            def Shader "geompropvalue_image1"
+            {
+                uniform token info:id = "ND_geompropvalue_vector2"
+                string inputs:geomprop.connect = </pPyramid1/mtl/Standard_Surface1SG.inputs:image1:varname>
+                float2 outputs:out
+            }
+        }
+
+        def Material "ArnoldBumpSG" (
+            prepend apiSchemas = ["MaterialXConfigAPI"]
+        )
+        {
+            string config:mtlx:version = "1.39"
+            token outputs:mtlx:surface.connect = </pPyramid1/mtl/ArnoldBumpSG/Standard_Surface3.outputs:out>
+
+            def Shader "Standard_Surface3"
+            {
+                uniform token info:id = "ARNOLD_ND_standard_surface"
+                vector3f inputs:normal.connect = </pPyramid1/mtl/ArnoldBumpSG/bump2d1.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "bump2d1"
+            {
+                uniform token info:id = "ARNOLD_ND_bump2d"
+                float inputs:bump_map.connect = </pPyramid1/mtl/ArnoldBumpSG/image3.outputs:out>
+                vector3f outputs:out
+            }
+
+            def Shader "image3"
+            {
+                uniform token info:id = "ARNOLD_ND_image"
+                asset inputs:filename = @arnold_bump.jpg@
+                color4f outputs:out
+            }
+        }
+
+        def Material "orphan" (
+            prepend apiSchemas = ["ColorSpaceAPI", "MaterialXConfigAPI"]
+        )
+        {
+            uniform token colorSpace:name = "lin_ap1_scene"
+            string config:mtlx:version = "1.39"
+            string inputs:image1:varname = "st"
+            token outputs:mtlx:surface.connect = </pPyramid1/mtl/orphan/Standard_Surface2.outputs:out>
+
+            def Shader "Standard_Surface2"
+            {
+                uniform token info:id = "ARNOLD_ND_standard_surface"
+                color3f inputs:base_color.connect = </pPyramid1/mtl/orphan/image2.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "image2" (
+                prepend apiSchemas = ["NodeGraphNodeAPI"]
+            )
+            {
+                uniform token info:id = "ARNOLD_ND_image_color3"
+                asset inputs:filename = @orphan.jpg@ (
+                    colorSpace = "srgb_rec709_scene"
+                )
+                float2 inputs:texcoord.connect = </pPyramid1/mtl/orphan/geompropvalue_image2.outputs:out>
+                color3f outputs:out
+                uniform float2 ui:nodegraph:node:pos = (-1.32222, 1.50746)
+            }
+
+            def Shader "geompropvalue_image2"
+            {
+                uniform token info:id = "ND_geompropvalue_vector2"
+                string inputs:geomprop.connect = </pPyramid1/mtl/orphan.inputs:image1:varname>
+                float2 outputs:out
+            }
+        }
+    }
+}
+
+def Xform "aiSkyDomeLight1" (
+    kind = "assembly"
+)
+{
+}
+
+def Mesh "pCube1" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+    kind = "component"
+)
+{
+    uniform bool doubleSided = 1
+    float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+    int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+    int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]
+    rel material:binding = </pPyramid1/mtl/Standard_Surface1SG>
+    point3f[] points = [(-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (-0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5)]
+    texCoord2f[] primvars:st = [(0.375, 0), (0.625, 0), (0.375, 0.25), (0.625, 0.25), (0.375, 0.5), (0.625, 0.5), (0.375, 0.75), (0.625, 0.75), (0.375, 1), (0.625, 1), (0.875, 0), (0.875, 0.25), (0.125, 0), (0.125, 0.25)] (
+        customData = {
+            dictionary Maya = {
+                token name = "map1"
+            }
+        }
+        interpolation = "faceVarying"
+    )
+    int[] primvars:st:indices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 9, 8, 1, 10, 11, 3, 12, 0, 2, 13]
+    double3 xformOp:translate = (0, 0, -2.7967608450215518)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def GeomSubset "back"
+    {
+        uniform token elementType = "face"
+        uniform token familyName = "componentTag"
+        int[] indices = [2]
+    }
+
+    def GeomSubset "bottom"
+    {
+        uniform token elementType = "face"
+        uniform token familyName = "componentTag"
+        int[] indices = [3]
+    }
+
+    def GeomSubset "front"
+    {
+        uniform token elementType = "face"
+        uniform token familyName = "componentTag"
+        int[] indices = [0]
+    }
+
+    def GeomSubset "left"
+    {
+        uniform token elementType = "face"
+        uniform token familyName = "componentTag"
+        int[] indices = [5]
+    }
+
+    def GeomSubset "right"
+    {
+        uniform token elementType = "face"
+        uniform token familyName = "componentTag"
+        int[] indices = [4]
+    }
+
+    def GeomSubset "top"
+    {
+        uniform token elementType = "face"
+        uniform token familyName = "componentTag"
+        int[] indices = [1]
+    }
+}
+
+def Xform "materialXStack1" (
+    kind = "assembly"
+)
+{
+}
+
+def Mesh "pPlane1" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+    kind = "component"
+)
+{
+    uniform bool doubleSided = 1
+    float3[] extent = [(-0.5, 0, -0.5), (0.5, 0, 0.5)]
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 3, 2]
+    rel material:binding = </pPyramid1/mtl/ArnoldBumpSG>
+    point3f[] points = [(-0.5, 0, 0.5), (0.5, 0, 0.5), (-0.5, 0, -0.5), (0.5, 0, -0.5)]
+    texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+        interpolation = "faceVarying"
+    )
+    double3 xformOp:translate = (0, 0, 2)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}

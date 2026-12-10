@@ -1,0 +1,94 @@
+#usda 1.0
+(
+    defaultPrim = "Mat"
+)
+
+def Sphere "sphere" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </Mat>
+}
+
+# the texture of the material depends on the selected variant
+def Material "Mat" (
+    variants = {
+        string look = "red"
+    }
+    prepend variantSets = "look"
+)
+{
+    token outputs:arnold:surface.connect = </Mat/surface.outputs:out>
+
+    def Shader "surface"
+    {
+        uniform token info:id = "arnold:standard_surface"
+        color3f inputs:base_color.connect = </Mat/tex.outputs:rgb>
+        color3f inputs:specular_color.connect = </Mat/tex_common.outputs:rgb>
+        color3f outputs:out
+    }
+
+    # not in a variant
+    def Shader "tex_common"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @common.png@
+        color3f outputs:rgb
+    }
+
+    variantSet "look" = {
+        "red" {
+            def Shader "tex"
+            {
+                uniform token info:id = "arnold:image"
+                asset inputs:filename = @red.png@
+                color3f outputs:rgb
+            }
+        }
+        "blue" {
+            def Shader "tex"
+            {
+                uniform token info:id = "arnold:image"
+                asset inputs:filename = @blue.png@
+                color3f outputs:rgb
+            }
+        }
+    }
+}
+
+# an orphan material that is not bound to any shape, with variants
+def Material "Orphan" (
+    variants = {
+        string look = "red"
+    }
+    prepend variantSets = "look"
+)
+{
+    token outputs:arnold:surface.connect = </Orphan/surface.outputs:out>
+
+    def Shader "surface"
+    {
+        uniform token info:id = "arnold:standard_surface"
+        color3f inputs:base_color.connect = </Orphan/tex.outputs:rgb>
+        color3f outputs:out
+    }
+
+    variantSet "look" = {
+        "red" {
+            def Shader "tex"
+            {
+                uniform token info:id = "arnold:image"
+                asset inputs:filename = @orphan_red.png@
+                color3f outputs:rgb
+            }
+        }
+        "blue" {
+            def Shader "tex"
+            {
+                uniform token info:id = "arnold:image"
+                asset inputs:filename = @orphan_blue.png@
+                color3f outputs:rgb
+            }
+        }
+    }
+}

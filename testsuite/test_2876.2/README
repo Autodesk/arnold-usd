@@ -1,0 +1,13 @@
+Translate the USD stage upAxis to the Arnold options, without a RenderSettings prim
+
+A Z up stage sets the up_axis user data of the Arnold options to "z", whether or not the stage has a RenderSettings
+prim. This is why the up axis isn't read in ReadRenderSettings. Here the stage has no RenderSettings prim, no camera
+and no light, so the resolution and the AA samples are passed to kick. The default camera and the default lights that
+Arnold creates must be oriented for a Z up scene, and the box, which is taller along Z than along X and Y, must be
+seen standing up. The image must match the one of test_2876.
+
+See #2876
+
+author: peter.horvath@autodesk.com
+
+PARAMS: {'scene': 'test.usda', 'kick_params': '-r 160 120 -as 4 -default_nodes camera,lights'}

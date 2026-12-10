@@ -187,7 +187,7 @@ void HdArnoldShape::_RebuildLightInstancer(
 
 void HdArnoldShape::Sync(
     HdRprim* rprim, HdDirtyBits dirtyBits, HdSceneDelegate* sceneDelegate, HdArnoldRenderParamInterrupt& param,
-    bool force)
+    bool force, bool lightGroupsDirty)
 {
     AiProfileBlock("hydra_proc:HdArnoldShape:Sync");
     TRACE_FUNCTION();
@@ -243,7 +243,7 @@ void HdArnoldShape::Sync(
     _instancedLightChanged = false;
     _SyncInstances(
         dirtyBits, _renderDelegate, sceneDelegate, param, id, rprim->GetInstancerId(),
-        force || instancedLightChanged, rprim->GetPrimId(), primOriginPath);
+        force || instancedLightChanged, rprim->GetPrimId(), primOriginPath, lightGroupsDirty);
     // Rebuild the light instances when the shape ones were rebuilt, when the light parameters
     // were set again (see RestoreInstancedLightIntensity), or when the shape transform changed.
     if (dirtyBits & HdChangeTracker::DirtyTransform)
@@ -370,7 +370,7 @@ void HdArnoldShape::_SetPrimId(int32_t primId)
 void HdArnoldShape::_SyncInstances(
     HdDirtyBits dirtyBits, HdArnoldRenderDelegate* renderDelegate, HdSceneDelegate* sceneDelegate,
     HdArnoldRenderParamInterrupt& param, const SdfPath& id, const SdfPath& instancerId, bool force,
-    int32_t primId, const SdfPath& cryptoObject)
+    int32_t primId, const SdfPath& cryptoObject, bool lightGroupsDirty)
 {
     if (_shape == nullptr)
         return;
@@ -389,7 +389,9 @@ void HdArnoldShape::_SyncInstances(
     const bool instancesChanged = HdChangeTracker::IsInstancerDirty(dirtyBits, id) ||
                                   HdChangeTracker::IsInstanceIndexDirty(dirtyBits, id) || force;
     const bool instancesDirty = instancesChanged || HdChangeTracker::IsPrimvarDirty(dirtyBits, id, HdTokens->points);
-    const bool categoriesDirty = (dirtyBits & HdChangeTracker::DirtyCategories) != 0;
+    // The arnold group primvars of the shape take precedence over the light linking of its categories (#2853), so
+    // their changes apply the light linking again, like a change of the categories.
+    const bool categoriesDirty = (dirtyBits & HdChangeTracker::DirtyCategories) != 0 || lightGroupsDirty;
     if (!instancesDirty && !categoriesDirty) {
         // Visibility still could have changed outside the shape.
         _UpdateInstanceVisibility(param);

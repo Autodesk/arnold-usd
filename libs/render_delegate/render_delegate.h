@@ -44,7 +44,11 @@
 #include <pxr/imaging/hd/renderDelegate.h>
 #include <pxr/imaging/hd/renderThread.h>
 #include <pxr/imaging/hd/resourceRegistry.h>
+#include <pxr/imaging/hd/version.h>
 #include <pxr/imaging/hgi/hgi.h>
+#if HD_API_VERSION >= 90
+#include <pxr/imaging/hd/renderDelegateInfo.h>
+#endif
 
 #include <tbb/concurrent_queue.h>
 #include <algorithm>
@@ -282,6 +286,19 @@ public:
     /// @return List of material render contexts.
     HDARNOLD_API
     TfTokenVector GetMaterialRenderContexts() const override;
+#if HD_API_VERSION >= 90
+    /// Returns the render delegate info matching what an HdArnoldRenderDelegate instance reports,
+    /// usable without creating one. HdArnoldRendererPlugin advertises it to the scene indices
+    /// created before the render delegate.
+    ///
+    /// Keep it in sync with the HdRenderDelegate overrides it mirrors: GetMaterialBindingPurpose,
+    /// GetMaterialRenderContexts, GetRenderSettingsNamespaces, IsPrimvarFilteringNeeded,
+    /// GetShaderSourceTypes and IsCoordSysSupported.
+    ///
+    /// @return The render delegate info.
+    HDARNOLD_API
+    static HdRenderDelegateInfo GetRenderDelegateInfo();
+#endif
     /// Suffixes Node names with the Render Delegate's paths.
     ///
     /// @param name Name of the Node.
@@ -367,7 +384,9 @@ public:
     ///
     /// Each instance gets the lights of the rprim categories combined with its own instance
     /// categories, through the instance_light_group / instance_shadow_group parameters. The
-    /// parameters are removed if @p instanceCategories is empty or there is no light linking.
+    /// parameters are removed if @p instanceCategories is empty or there is no light linking,
+    /// and for a group enabled by the arnold primvars of the rprim (arnold:use_light_group or
+    /// arnold:use_shadow_group), which takes precedence over the UsdLux light linking.
     ///
     /// @param delegate scene delegate.
     /// @param instancerNode Pointer to the leaf Arnold instancer instancing the rprim.

@@ -1,0 +1,22 @@
+#usda 1.0
+(
+    defaultPrim = "M"
+)
+
+def Material "M"
+{
+    token outputs:arnold:surface.connect = </M/surface.outputs:out>
+
+    def Shader "tex"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @orphan_payload_tex.png@
+        color3f outputs:rgb
+    }
+    def Shader "surface"
+    {
+        uniform token info:id = "arnold:standard_surface"
+        color3f inputs:base_color.connect = </M/tex.outputs:rgb>
+        color3f outputs:out
+    }
+}

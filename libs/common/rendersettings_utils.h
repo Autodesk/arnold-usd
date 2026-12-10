@@ -31,8 +31,16 @@ struct ArnoldAOVTypes {
 
 ArnoldAOVTypes GetArnoldTypesFromFormatToken(const TfToken& type);
 
+/// Finds the path of the primitive holding the render settings / Arnold options, without modifying anything.
+/// The renderSettingsPrimPath stage metadata is used first, then "/options", then (if searchStage is true)
+/// the first RenderSettings primitive under "/Render" or, if there's no "/Render", the first
+/// RenderSettings / ArnoldOptions primitive in the stage. Returns an empty string if nothing was found.
+std::string FindRenderSettingsPath(UsdStageRefPtr stage, bool searchStage=true);
 void ChooseRenderSettings(UsdStageRefPtr stage, std::string &renderSettingsPath, TimeSettings &_time, UsdPrim *rootPrimPtr=nullptr);
 AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &context, ProceduralReader *reader, const TimeSettings &time, AtUniverse *universe, SdfPath& camera);
+// Sets the string user data "up_axis" on the options node if the stage up axis is Z. This is meant for the main scene
+// only, the callers must skip it when the stage is read by a procedural, as the options belong to the host scene.
+void ReadStageUpAxis(const UsdStageRefPtr &stage, AtUniverse *universe);
 void ComputeMotionRange(UsdStageRefPtr _stage, const UsdPrim &options,  TimeSettings &_time);
 void ComputeUsdLuxVersion(UsdStageRefPtr _stage, const UsdPrim &options,  TimeSettings &_time, const AtUniverse *universe);
 void SetArnoldDefaultOptions(AtUniverse *universe);

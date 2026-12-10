@@ -1,0 +1,11 @@
+Translate the USD stage upAxis to the Arnold options
+
+A Z up stage sets the up_axis user data of the Arnold options to "z", so the default camera and the default
+lights that Arnold creates when the scene has none are oriented for a Z up scene. The scene has no camera and
+no light, and a box that is taller along Z than along X and Y. It must be seen standing up, with Z vertical.
+
+See #2876
+
+author: peter.horvath@autodesk.com
+
+PARAMS: {'scene': 'test.usda', 'kick_params': '-default_nodes camera,lights'}
