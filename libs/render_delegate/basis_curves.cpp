@@ -80,6 +80,30 @@ VtValue Vec3fToVec2f(VtValue const &val) {
     return {};
 }
 
+namespace {
+
+// Set the orientations of oriented curves from their normals. The orientations must have the same number of
+// motion keys as the points, so the points must be set first #2342
+void _SetOrientationsFromNormals(
+    AtNode* node, HdSceneDelegate* sceneDelegate, const SdfPath& id, const GfVec2f& shutter,
+    ArnoldUsdCurvesData& curvesData, const VtValue& value)
+{
+    const AtArray* pointsArray = AiNodeGetArray(node, str::points);
+    const uint32_t numKeys = pointsArray ? AiArrayGetNumKeys(pointsArray) : 1;
+    if (numKeys <= 1) {
+        curvesData.SetOrientationFromValue(node, value);
+        return;
+    }
+    std::vector<VtVec3fArray> keys = HdArnoldSampleNormals(sceneDelegate, id, HdTokens->normals, shutter, numKeys);
+    if (keys.empty() && value.IsHolding<VtVec3fArray>()) {
+        // Static normals are replicated over the keys
+        keys.assign(numKeys, value.UncheckedGet<VtVec3fArray>());
+    }
+    curvesData.SetOrientationFromValues(node, keys);
+}
+
+} // namespace
+
 HdArnoldBasisCurves::HdArnoldBasisCurves(HdArnoldRenderDelegate* delegate, const SdfPath& id)
     : HdArnoldRprim<HdBasisCurves>(str::curves, delegate, id), _interpolation(HdTokens->linear)
 {
@@ -324,10 +348,12 @@ void HdArnoldBasisCurves::Sync(
                 if (primvar.first == HdTokens->points) {
                     HdArnoldSetPositionFromValue(node, str::points, value);
                 } else if (primvar.first == HdTokens->normals) {
-                    if (_interpolation == HdTokens->linear)
+                    if (_interpolation == HdTokens->linear) {
                         AiMsgWarning("%s : Orientations not supported on linear curves", AiNodeGetName(node));
-                    else
-                        curvesData.SetOrientationFromValue(node, value);
+                    } else {
+                        _SetOrientationsFromNormals(
+                            node, sceneDelegate, id, param()->GetShutterRange(), curvesData, value);
+                    }
                 } else {
                     if (!desc.valueIndices.empty()) {
                         // This vertex-interpolated primvar is also indexed. Since we might have to remap them 
@@ -358,6 +384,25 @@ void HdArnoldBasisCurves::Sync(
             }
         }
         UpdateVisibilityAndSidedness();
+    }
+
+    // When only the points change, the normals primvar isn't updated above, but the points can get a different
+    // number of motion keys (e.g. static points becoming time sampled). The orientations must then be set again
+    // with the new number of keys #2342
+    if (dirtyPoints && !dirtyPrimvars && !_IsDuplicate() && _interpolation != HdTokens->linear) {
+        const auto normalsIt = _primvars.find(HdTokens->normals);
+        const AtArray* orientations = AiNodeGetArray(node, str::orientations);
+        const AtArray* points = AiNodeGetArray(node, str::points);
+        if (normalsIt != _primvars.end() && orientations && points && AiArrayGetNumElements(orientations) > 0 &&
+            (normalsIt->second.interpolation == HdInterpolationVertex ||
+             normalsIt->second.interpolation == HdInterpolationVarying) &&
+            AiArrayGetNumKeys(orientations) != AiArrayGetNumKeys(points)) {
+            param.Interrupt();
+            const auto vstep = _interpolation == HdTokens->bezier ? 3 : 1;
+            ArnoldUsdCurvesData curvesData(4, vstep, _vertexCounts);
+            _SetOrientationsFromNormals(
+                node, sceneDelegate, id, param()->GetShutterRange(), curvesData, normalsIt->second.value);
+        }
     }
 
     if (dirtyPrimvars && _IsNonInstancedDuplicate()) {

@@ -590,26 +590,52 @@ void HdArnoldSetRadiusFromPrimvar(AtNode* node, const SdfPath& id, HdSceneDelega
     AiNodeSetArray(node, str::radius, arr);
 }
 
-void HdArnoldSetNormalsFromPrimvar(AtNode* node, const SdfPath& id, const TfToken& primvarName, const AtString& arnoldAttr, HdSceneDelegate* sceneDelegate, const HdArnoldRenderParam* param)
+std::vector<VtVec3fArray> HdArnoldSampleNormals(
+    HdSceneDelegate* sceneDelegate, const SdfPath& id, const TfToken& primvarName, const GfVec2f& shutter,
+    size_t numKeys)
 {
-    GfVec2f samplingInterval = param->GetShutterRange();
     HdArnoldSampledPrimvarType sample;
-    SamplePrimvar(sceneDelegate, id, primvarName, samplingInterval, &sample);
-    HdArnoldEnsureSamplesCount(samplingInterval, sample);
-    HdArnoldSampledType<VtArray<GfVec3f>> xf;
+    SamplePrimvar(sceneDelegate, id, primvarName, shutter, &sample);
+    HdArnoldEnsureSamplesCount(shutter, sample);
+    HdArnoldSampledType<VtVec3fArray> xf;
     HdArnoldUnboxSample(sample, xf);
     if (xf.count == 0) {
-        return;
+        return {};
+    }
+    if (numKeys == 0) {
+        numKeys = xf.count;
     }
     TfSmallVector<float, HD_ARNOLD_DEFAULT_PRIMVAR_SAMPLES> timeSamples;
-    GetShutterTimeSamples(samplingInterval, xf.count, timeSamples);
+    GetShutterTimeSamples(shutter, static_cast<int>(numKeys), timeSamples);
 
-    int timeIndex = GetReferenceTimeIndex(xf);
-    const auto& v0 = xf.values[timeIndex];
-    AtArray* arr = AiArrayAllocate(v0.size(), xf.count, AI_TYPE_VECTOR);
-    for (size_t i = 0; i < xf.count; ++i) {
-        const auto data = xf.Resample(timeSamples[i]);
-        AiArraySetKey(arr, i, data.data());
+    const size_t numValues = xf.values[GetReferenceTimeIndex(xf)].size();
+    std::vector<VtVec3fArray> keys;
+    keys.reserve(numKeys);
+    for (size_t i = 0; i < numKeys; ++i) {
+        VtVec3fArray normals = xf.Resample(timeSamples[i]);
+        // All the keys must have the same number of normals
+        if (normals.size() != numValues) {
+            return {};
+        }
+        // The interpolated normals must be normalized
+        for (auto& normal : normals) {
+            normal.Normalize();
+        }
+        keys.push_back(std::move(normals));
+    }
+    return keys;
+}
+
+void HdArnoldSetNormalsFromPrimvar(AtNode* node, const SdfPath& id, const TfToken& primvarName, const AtString& arnoldAttr, HdSceneDelegate* sceneDelegate, const HdArnoldRenderParam* param)
+{
+    const std::vector<VtVec3fArray> keys =
+        HdArnoldSampleNormals(sceneDelegate, id, primvarName, param->GetShutterRange());
+    if (keys.empty()) {
+        return;
+    }
+    AtArray* arr = AiArrayAllocate(keys[0].size(), keys.size(), AI_TYPE_VECTOR);
+    for (size_t i = 0; i < keys.size(); ++i) {
+        AiArraySetKey(arr, i, keys[i].data());
     }
     AiNodeSetArray(node, arnoldAttr, arr);
 }

@@ -202,6 +202,29 @@ void ArnoldUsdCurvesData::SetOrientationFromValue(AtNode* node, const VtValue& v
     }
 }
 
+// Set the Arnold curves orientation with one array of values per motion key.
+void ArnoldUsdCurvesData::SetOrientationFromValues(AtNode* node, const std::vector<VtVec3fArray>& values)
+{
+    if (values.empty())
+        return;
+
+    InitVertexCounts();
+
+    // Arnold requires the amount of orientation values to be the same as the amount of points, for each key
+    for (const auto& keyValues : values) {
+        if (keyValues.size() != (size_t)_numPoints) {
+            AiMsgWarning("%s : Found %zu curves normals, expected %d", AiNodeGetName(node), keyValues.size(), _numPoints);
+            return;
+        }
+    }
+    AtArray* arr = AiArrayAllocate(_numPoints, values.size(), AI_TYPE_VECTOR);
+    for (size_t i = 0; i < values.size(); ++i) {
+        AiArraySetKey(arr, i, values[i].data());
+    }
+    AiNodeSetArray(node, str::orientations, arr);
+    // If orientation is set on the arnold curves, then the mode needs to be "oriented"
+    AiNodeSetStr(node, str::mode, str::oriented);
+}
 
 bool ArnoldUsdIgnoreUsdParameter(const TfToken& name)
 {
