@@ -256,16 +256,19 @@ void HdArnoldMesh::Sync(
     }
     // The arnold light group primvars change the light linking, which is applied again after the primvars (#2835).
     // Only check them on DirtyPrimvar, so that deforming meshes don't apply the light linking on every frame.
+    // HdArnoldGetPrimvars flags all the primvars as dirtied, so the values are hashed to only apply the light linking
+    // again (and sync the instances of an instanced mesh) when a group primvar was added, removed or edited.
     bool dirtyLightGroups = false;
     if (*dirtyBits & HdChangeTracker::DirtyPrimvar) {
+        size_t lightGroupsHash = 0;
         for (const auto& groupPrimvar : {_tokens->arnoldUseLightGroup, _tokens->arnoldLightGroup,
                                          _tokens->arnoldUseShadowGroup, _tokens->arnoldShadowGroup}) {
-            if (_primvars.count(groupPrimvar) != 0 ||
-                std::find(removedPrimvars.begin(), removedPrimvars.end(), groupPrimvar) != removedPrimvars.end()) {
-                dirtyLightGroups = true;
-                break;
-            }
+            auto it = _primvars.find(groupPrimvar);
+            if (it != _primvars.end())
+                lightGroupsHash = TfHash::Combine(lightGroupsHash, groupPrimvar, it->second.value.GetHash());
         }
+        dirtyLightGroups = lightGroupsHash != _lightGroupsHash;
+        _lightGroupsHash = lightGroupsHash;
     }
 
     // Fetched at most once per Sync, for both the deduplication and the topology translation.
@@ -484,7 +487,13 @@ void HdArnoldMesh::Sync(
         } else {
             AiArrayUnmap(dispMapArray);
             AiArrayDestroy(dispMapArray);
-            AiNodeResetParameter(node, str::disp_map);
+            // Arnold drops a disp_map holding no displacement to null, and resetting it from
+            // there counts as a change that rebuilds the mesh, so only reset one that still
+            // holds a displacement.
+            const auto* currentDispMap = AiNodeGetArray(node, str::disp_map);
+            if (currentDispMap != nullptr && AiArrayGetNumElements(currentDispMap) > 0) {
+                AiNodeResetParameter(node, str::disp_map);
+            }
         }
         AiArrayUnmap(shaderArray);
         AiNodeSetArray(node, str::shader, shaderArray);
@@ -772,7 +781,8 @@ void HdArnoldMesh::Sync(
     // it would have no consumer - while holding AtNode pointers that dangle if the
     // coordinate system is removed without this rprim being re-synced.
 
-    SyncShape(*dirtyBits, sceneDelegate, param, transformDirtied);
+    // The light linking of an instanced mesh is applied by its instances, ApplyLightLinking above skips it.
+    SyncShape(*dirtyBits, sceneDelegate, param, transformDirtied, dirtyLightGroups);
     
     *dirtyBits = HdChangeTracker::Clean;
 }

@@ -367,7 +367,9 @@ public:
     ///
     /// Each instance gets the lights of the rprim categories combined with its own instance
     /// categories, through the instance_light_group / instance_shadow_group parameters. The
-    /// parameters are removed if @p instanceCategories is empty or there is no light linking.
+    /// parameters are removed if @p instanceCategories is empty or there is no light linking,
+    /// and for a group enabled by the arnold primvars of the rprim (arnold:use_light_group or
+    /// arnold:use_shadow_group), which takes precedence over the UsdLux light linking.
     ///
     /// @param delegate scene delegate.
     /// @param instancerNode Pointer to the leaf Arnold instancer instancing the rprim.
@@ -590,6 +592,13 @@ public:
     /// @return Pointer to the shader_override shader, nullptr if no shader is set.
     HDARNOLD_API
     AtNode* GetShaderOverride(HdRenderIndex* renderIndex);
+
+    /// Get the operator node.
+    ///
+    /// @param renderIndex Pointer to the Hydra render index.
+    /// @return Pointer to the operator node, nullptr if no operator is set.
+    HDARNOLD_API
+    AtNode* GetOperator(HdRenderIndex* renderIndex);
 
     // Store the list of cryptomatte driver names, so that we can get the cryptomatte
     // metadatas in their attribute "custom_attributes"
@@ -1070,6 +1079,7 @@ private:
     SdfPath _imager;      ///< Path to the root imager node.
     SdfPath _subdiv_dicing_camera;  ///< Path to the subdiv dicing camera
     SdfPath _shader_override;  ///< Path to the shader_override material
+    SdfPath _operator;  ///< Path to the operator node graph
     AtUniverse* _universe = nullptr; ///< Universe used by the Render Delegate.
     AtRenderSession* _renderSession = nullptr; ///< Render session used by the Render Delegate.
     AtNode* _options = nullptr;          ///< Pointer to the Arnold Options Node.

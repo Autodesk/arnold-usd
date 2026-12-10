@@ -38,6 +38,9 @@ ArnoldAOVTypes GetArnoldTypesFromFormatToken(const TfToken& type);
 std::string FindRenderSettingsPath(UsdStageRefPtr stage, bool searchStage=true);
 void ChooseRenderSettings(UsdStageRefPtr stage, std::string &renderSettingsPath, TimeSettings &_time, UsdPrim *rootPrimPtr=nullptr);
 AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &context, ProceduralReader *reader, const TimeSettings &time, AtUniverse *universe, SdfPath& camera);
+// Sets the string user data "up_axis" on the options node if the stage up axis is Z. This is meant for the main scene
+// only, the callers must skip it when the stage is read by a procedural, as the options belong to the host scene.
+void ReadStageUpAxis(const UsdStageRefPtr &stage, AtUniverse *universe);
 void ComputeMotionRange(UsdStageRefPtr _stage, const UsdPrim &options,  TimeSettings &_time);
 void ComputeUsdLuxVersion(UsdStageRefPtr _stage, const UsdPrim &options,  TimeSettings &_time, const AtUniverse *universe);
 void SetArnoldDefaultOptions(AtUniverse *universe);
