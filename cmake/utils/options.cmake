@@ -57,6 +57,9 @@ option(BUILD_USDGENSCHEMA_ARNOLD "Build and use a custom usdgenschema" OFF)
 set(SCHEMA_GEN_TIMEOUT "300" CACHE STRING
     "Timeout in seconds for each schema-generation hython/python subprocess (a Houdini/Arnold license-server problem hangs rather than fails).")
 option(BUILD_TURNTABLE "Build the turntable tool" OFF)
+# The python module the interactive render delegate tests read the AOVs back with (libs/test_support). Needs a
+# shared USD with python support, and is installed under PREFIX_TESTSUITE_PYTHON.
+option(BUILD_TESTSUITE_READBACK "Build the readback python module of the interactive render delegate tests" OFF)
 
 # Configurations:
 option(ENABLE_HYDRA_IN_USD_PROCEDURAL "Enable hydra in the procedural" ON)
@@ -71,6 +74,10 @@ option(ENABLE_SCENE_INDEX_IN_BUNDLE "Add the scene index filters in the bundle" 
 # second copy would duplicate it and make the bundle something Arnold has to discover as
 # well as USD. ON preserves the existing behaviour.
 option(ENABLE_PROCEDURAL_IN_BUNDLE "Include the Arnold procedural in the bundle" ON)
+# The usdArnold schema library (the procedural compute extent functions) is built as a
+# separate library by default. When enabled, its code is linked in the bundle instead and the
+# schema plugInfo.json loads the bundle.
+option(ENABLE_SCHEMAS_IN_BUNDLE "Add the usdArnold schema library in the bundle" OFF)
 option(ENABLE_TRACING "Enable USD trace instrumentation (TRACE_FUNCTION/TRACE_SCOPE)." OFF)
 if (NOT ENABLE_TRACING)
     # Apply globally, matching SConstruct:386-387 which appends TRACE_ENABLE=0 to the
@@ -80,10 +87,18 @@ if (NOT ENABLE_TRACING)
     # compiled in where the SCons build has none.
     add_compile_definitions(TRACE_ENABLE=0)
 endif()
+# Matches ENABLE_SYMBOLS in the SConstruct, where opt is the mode with no debug info. Here
+# Release and MinSizeRel are the configurations without it.
+option(ENABLE_SYMBOLS "Keep what separate symbol files are made from after the build: debug info in Release and MinSizeRel, a build-id on Linux, the installed .pdb of each binary in MSVC Release and MinSizeRel builds, and the debug map of the procedural on macOS." OFF)
 option(MTOA_BUILD "Build MtoA-specific plugins (e.g. the ai<Name> primvar remap scene index)" OFF)
 if (MTOA_BUILD AND BUILD_BUNDLE)
     # The MtoA primvar remap SIP is useful only if the scene index ships in the bundle.
     set(ENABLE_SCENE_INDEX_IN_BUNDLE ON CACHE BOOL "Add the scene index filters in the bundle" FORCE)
+endif()
+
+option(HOUDINI_BUILD "Build Houdini-specific plugins (e.g. scene index filters). Enabled automatically when HOUDINI_LOCATION is set" OFF)
+if (HOUDINI_LOCATION)
+    set(HOUDINI_BUILD ON CACHE BOOL "Build Houdini-specific plugins" FORCE)
 endif()
 
 option(DIRECT_OUTPUTS_CPU_BUFFER "If true, the accelerated viewport is read back into CPU buffers through Map() instead of GL textures through GetResource(), for hosts that no longer display the latter" OFF)
@@ -101,6 +116,14 @@ set(PREFIX_HEADERS "include" CACHE STRING "Directory to install the headers unde
 set(PREFIX_SCHEMA "schema" CACHE STRING "Directory to install the schemas under.")
 set(PREFIX_BIN "bin" CACHE STRING "Directory to install the binaries under.")
 set(PREFIX_DOCS "docs" CACHE STRING "Directory to install the documentation under.")
+set(PREFIX_TESTSUITE_PYTHON "testsuite/python" CACHE STRING "Directory to install the python modules of the tests under.")
+set(TESTSUITE_PATTERNS "testsuite" CACHE STRING "Tests run by the testsuite target, as abuild targets: test names, patterns or groups (e.g. testsuite:interactive_engine), separated by semicolons.")
+# Reports and limits of the testsuite target, given to abuild only when set (the SCons variables TESTSUITE_OUTPUT,
+# JUNIT_TESTSUITE_NAME, REPORT_ONLY_FAILED_TESTS and TIMELIMIT), e.g. for a CI writing a JUnit report.
+set(TESTSUITE_OUTPUT "" CACHE PATH "Folder the testsuite target writes the test results and reports to (abuild's default when empty).")
+set(TESTSUITE_JUNIT_NAME "" CACHE STRING "Name of the JUnit report of the testsuite target (no JUnit name when empty).")
+option(TESTSUITE_REPORT_ONLY_FAILED "Keep only the results of the failed tests in the reports of the testsuite target" OFF)
+set(TESTSUITE_TIMELIMIT "" CACHE STRING "Time limit of each test of the testsuite target, in seconds (abuild's default when empty).")
 
 set(TEST_DIFF_HARDFAIL "0.0157" CACHE STRING "Hard failure of an image comparison test.")
 set(TEST_DIFF_FAIL "0.00001" CACHE STRING "Failure of an image comparison test.")

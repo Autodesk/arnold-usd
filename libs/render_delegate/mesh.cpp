@@ -44,6 +44,7 @@
 #include "instancer.h"
 #include "node_graph.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -55,6 +56,14 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (st)
     (uv)
     (catmark)
+    ((arnoldSubdivIterations, "arnold:subdiv_iterations"))
+    ((arnoldSubdivType, "arnold:subdiv_type"))
+    ((arnoldUseLightGroup, "arnold:use_light_group"))
+    ((arnoldLightGroup, "arnold:light_group"))
+    ((arnoldUseShadowGroup, "arnold:use_shadow_group"))
+    ((arnoldShadowGroup, "arnold:shadow_group"))
+    ((arnoldIntensity, "arnold:intensity"))
+    ((arnoldLightIntensity, "arnold:light:intensity"))
 );
 // clang-format on
 
@@ -238,10 +247,28 @@ void HdArnoldMesh::Sync(
     
     bool positionsChanged = false;
 
+    // The primvars that don't exist anymore, whose values must be removed from the polymesh
+    TfTokenVector removedPrimvars;
     if (dirtyPrimvars) {
         // This needs to be called before HdArnoldSetPositionFromPrimvar otherwise
         // the velocity primvar might not be present in our list #1994
-        HdArnoldGetPrimvars(sceneDelegate, id, *dirtyBits, _primvars);
+        HdArnoldGetPrimvars(sceneDelegate, id, *dirtyBits, _primvars, nullptr, &removedPrimvars);
+    }
+    // The arnold light group primvars change the light linking, which is applied again after the primvars (#2835).
+    // Only check them on DirtyPrimvar, so that deforming meshes don't apply the light linking on every frame.
+    // HdArnoldGetPrimvars flags all the primvars as dirtied, so the values are hashed to only apply the light linking
+    // again (and sync the instances of an instanced mesh) when a group primvar was added, removed or edited.
+    bool dirtyLightGroups = false;
+    if (*dirtyBits & HdChangeTracker::DirtyPrimvar) {
+        size_t lightGroupsHash = 0;
+        for (const auto& groupPrimvar : {_tokens->arnoldUseLightGroup, _tokens->arnoldLightGroup,
+                                         _tokens->arnoldUseShadowGroup, _tokens->arnoldShadowGroup}) {
+            auto it = _primvars.find(groupPrimvar);
+            if (it != _primvars.end())
+                lightGroupsHash = TfHash::Combine(lightGroupsHash, groupPrimvar, it->second.value.GetHash());
+        }
+        dirtyLightGroups = lightGroupsHash != _lightGroupsHash;
+        _lightGroupsHash = lightGroupsHash;
     }
 
     // Fetched at most once per Sync, for both the deduplication and the topology translation.
@@ -410,11 +437,6 @@ void HdArnoldMesh::Sync(
             node, subdivTags.GetCornerIndices(), subdivTags.GetCornerWeights(),
             subdivTags.GetCreaseIndices(), subdivTags.GetCreaseLengths(), subdivTags.GetCreaseWeights());
     }
-    if (*dirtyBits & (HdChangeTracker::DirtyCategories)) {
-        param.Interrupt();
-        _renderDelegate->ApplyLightLinking(sceneDelegate, node, id);
-    }
-
     auto materialsAssigned = false;
     auto assignMaterials = [&]() {
         // Materials have already been assigned.
@@ -452,7 +474,8 @@ void HdArnoldMesh::Sync(
         }
         setMaterial(sceneDelegate->GetMaterialId(id), numSubsets);
         // Keep track of the materials assigned to this mesh
-        GetRenderDelegate()->TrackDependencies(id, nodeGraphs);
+        _materialDependencies = std::move(nodeGraphs);
+        _TrackDependencies(id);
 
         // The displacement belongs to the geometry, shared by a duplicate.
         if (_IsDuplicate()) {
@@ -483,7 +506,49 @@ void HdArnoldMesh::Sync(
         param.Interrupt();
         const auto isVolume = _IsVolume();
         AtNode *meshLight = _GetMeshLight(sceneDelegate, id);
+        if (meshLight == nullptr) {
+            _nodeGraphLightFilters.clear();
+            _hasLightFilters = false;
+        }
         const VtIntArray *leftHandedVertexCounts = _isLeftHanded ? & _vertexCountsVtValue.UncheckedGet<VtIntArray>() : nullptr;
+        // These primvars set builtin parameters of the polymesh (see below)
+        static const HdArnoldBuiltinPrimvars builtinPrimvars = {
+            {HdTokens->normals, str::nlist}, {HdTokens->normals, str::nidxs},
+            {_tokens->st, str::uvlist}, {_tokens->st, str::uvidxs},
+            {_tokens->uv, str::uvlist}, {_tokens->uv, str::uvidxs}};
+        HdArnoldRemovePrimvars(node, removedPrimvars, builtinPrimvars);
+        if (meshLight) {
+            // A removed intensity primvar resets the light intensity. The intensity of an instanced
+            // mesh light is given back first, so that the next light instancer doesn't keep the
+            // removed value (see HdArnoldShape::RestoreInstancedLightIntensity). If the other
+            // spelling of the primvar is still authored, it is set again below.
+            for (const auto& intensityPrimvar : {_tokens->arnoldIntensity, _tokens->arnoldLightIntensity}) {
+                if (std::find(removedPrimvars.begin(), removedPrimvars.end(), intensityPrimvar) ==
+                    removedPrimvars.end())
+                    continue;
+                GetShape().RestoreInstancedLightIntensity();
+                AiNodeResetParameter(meshLight, str::intensity);
+                for (const auto& otherPrimvar : {_tokens->arnoldIntensity, _tokens->arnoldLightIntensity}) {
+                    auto it = _primvars.find(otherPrimvar);
+                    if (it != _primvars.end())
+                        it->second.dirtied = true;
+                }
+                break;
+            }
+        }
+        for (const auto& removedPrimvar : removedPrimvars) {
+            // Without these primvars, the subdivision comes back from the display style and the scheme
+            if (removedPrimvar == _tokens->arnoldSubdivIterations) {
+                const int refineLevel = GetDisplayStyle(sceneDelegate).refineLevel;
+                AiNodeSetByte(node, str::subdiv_iterations,
+                    static_cast<uint8_t>(refineLevel <= 0 ? 0 : int(std::log2(float(refineLevel)))));
+            } else if (removedPrimvar == _tokens->arnoldSubdivType) {
+                const TfToken scheme = getMeshTopology().GetScheme();
+                AiNodeSetStr(node, str::subdiv_type,
+                    (scheme == PxOsdOpenSubdivTokens->catmullClark || scheme == _tokens->catmark) ? str::catclark
+                                                                                              : str::none);
+            }
+        }
         for (auto& primvar : _primvars) {
             auto& desc = primvar.second;
             // If the positions have changed, then all non-constant primvars must be updated
@@ -503,29 +568,25 @@ void HdArnoldMesh::Sync(
                     if (primvar.first == str::t_arnold_light)
                         continue;
 
-                    std::string primvarStr = primvar.first.GetText();
-                    const static std::string s_lightPrefix = "arnold:light:";
-                    const static std::string s_arnoldPrefix = "arnold:";
-                    bool shouldSetOnLight = false;
-                    if (primvarStr.length() > s_lightPrefix.length() &&
-                        TfStringStartsWith(primvarStr, s_lightPrefix)) {
-                        // Normalize "arnold:light:attr" → "arnold:attr" so both prefixes
-                        // share the same dispatch below
-                        primvarStr.erase(7, 6);
-                        shouldSetOnLight = true;
-                    } else if (primvarStr.length() > s_arnoldPrefix.length() &&
-                               TfStringStartsWith(primvarStr, s_arnoldPrefix) &&
-                               primvarStr != "arnold:matrix") {
-
-                        const std::string paramName = primvarStr.substr(s_arnoldPrefix.length());
-                        shouldSetOnLight = AiNodeEntryLookUpParameter(
-                            AiNodeGetNodeEntry(_geometryLight), AtString(paramName.c_str())) != nullptr;
-                    }
-                    if (shouldSetOnLight) {
+                    // Normalize "arnold:light:attr" → "arnold:attr" so both prefixes
+                    // share the same dispatch below. The instance primvars follow the same
+                    // rule (see HdArnoldInstancer::PrimvarFilter).
+                    const TfToken lightParam = HdArnoldGetMeshLightParameter(primvar.first);
+                    if (!lightParam.IsEmpty()) {
+                        const std::string primvarStr = "arnold:" + lightParam.GetString();
                         if (primvarStr == "arnold:shaders") {
+                            // The filters of the node graph are kept, to be set below together with the
+                            // UsdLux light filters. This primvar isn't visited in the syncs where it doesn't change.
+                            std::vector<AtNode*> nodeGraphFilters;
                             HdArnoldLight::ComputeLightShaders(sceneDelegate, _renderDelegate, id,
-                                TfToken(("primvars:" + std::string(primvar.first.GetText())).c_str()), meshLight);
+                                TfToken(("primvars:" + std::string(primvar.first.GetText())).c_str()), meshLight,
+                                &nodeGraphFilters);
+                            _nodeGraphLightFilters = HdArnoldLight::GetLightFilterNames(nodeGraphFilters);
                         } else {
+                            // The intensity of an instanced mesh light is carried by its instancer,
+                            // which is rebuilt with the new one (see HdArnoldShape::SetInstancedLight).
+                            if (primvarStr == "arnold:intensity")
+                                GetShape().RestoreInstancedLightIntensity();
                             HdArnoldSetConstantPrimvar(
                                 _geometryLight, TfToken(primvarStr.c_str()), desc.role, desc.value,
                                 nullptr, nullptr, nullptr, _renderDelegate);
@@ -653,6 +714,30 @@ void HdArnoldMesh::Sync(
             }
         }
 
+        // Set the filters of the mesh light : the ones of its node graph (primvars:arnold:light:shaders), stored
+        // when that primvar was last updated, followed by the UsdLux light filters (light:filters).
+        SdfPathVector lightFilterPaths;
+        if (meshLight) {
+            VtArray<std::string> filterNames = _nodeGraphLightFilters;
+            for (const std::string &filterName : HdArnoldLight::GetLightFilterNames(
+                    HdArnoldLight::ComputeUsdLuxLightFilters(sceneDelegate, _renderDelegate, id, &lightFilterPaths))) {
+                filterNames.push_back(filterName);
+            }
+            if (!filterNames.empty()) {
+                HdArnoldLight::SetLightFilters(meshLight, filterNames, _renderDelegate);
+                _hasLightFilters = true;
+            } else if (_hasLightFilters) {
+                // All the filters were removed, they must not stay linked to the light
+                AiNodeResetParameter(meshLight, str::filters);
+                _hasLightFilters = false;
+            }
+        }
+        // Make sure the mesh is updated when one of its light filters changes
+        if (lightFilterPaths != _lightFilterPaths) {
+            _lightFilterPaths = std::move(lightFilterPaths);
+            _TrackDependencies(id);
+        }
+
         UpdateVisibilityAndSidedness();
         const auto autobumpVisibility = _autobumpVisibilityFlags.Compose();
         AiNodeSetByte(node, str::autobump_visibility, autobumpVisibility);
@@ -668,10 +753,17 @@ void HdArnoldMesh::Sync(
         }        
     }
 
-    if (dirtyPrimvars && _shape.IsInstanceNode()) {
-        _SyncInstanceNodePrimvars(_primvars, param, [](const TfToken&) { return false; });
+    if (dirtyPrimvars && _IsNonInstancedDuplicate()) {
+        _SyncDuplicateConstantPrimvars(_primvars, param, [](const TfToken&) { return false; });
     } else if (dirtyPrimvars && _IsDuplicate()) {
         _SyncInstancedDuplicateVisibility(_primvars, param);
+    }
+
+    // The light linking is applied after the primvars: the arnold light group primvars take precedence over the
+    // UsdLux light linking, which applies again when they are removed (#2835).
+    if ((*dirtyBits & HdChangeTracker::DirtyCategories) || dirtyLightGroups) {
+        param.Interrupt();
+        _renderDelegate->ApplyLightLinking(sceneDelegate, node, id);
     }
 
     // We are forcing reassigning materials if topology is dirty and the mesh has geom subsets,
@@ -689,9 +781,19 @@ void HdArnoldMesh::Sync(
     // it would have no consumer - while holding AtNode pointers that dangle if the
     // coordinate system is removed without this rprim being re-synced.
 
-    SyncShape(*dirtyBits, sceneDelegate, param, transformDirtied);
+    // The light linking of an instanced mesh is applied by its instances, ApplyLightLinking above skips it.
+    SyncShape(*dirtyBits, sceneDelegate, param, transformDirtied, dirtyLightGroups);
     
     *dirtyBits = HdChangeTracker::Clean;
+}
+
+void HdArnoldMesh::_TrackDependencies(const SdfPath& id)
+{
+    HdArnoldRenderDelegate::PathSetWithDirtyBits dependencies = _materialDependencies;
+    for (const SdfPath& filterPath : _lightFilterPaths) {
+        dependencies.insert({filterPath, HdChangeTracker::DirtyPrimvar});
+    }
+    GetRenderDelegate()->TrackDependencies(id, dependencies);
 }
 
 HdDirtyBits HdArnoldMesh::GetInitialDirtyBitsMask() const
@@ -717,9 +819,12 @@ AtNode *HdArnoldMesh::_GetMeshLight(HdSceneDelegate* sceneDelegate, const SdfPat
         }
         AiNodeSetPtr(_geometryLight, str::mesh, (void*)GetArnoldNode());
         _renderDelegate->RegisterMeshLight(_geometryLight);
+        // The light must be instanced with the mesh (#2193)
+        GetShape().SetInstancedLight(_geometryLight);
     } else if (_geometryLight) {
         // if a geometry light was previously set and it's not there anymore, 
         // we need to unregister and clear it now
+        GetShape().SetInstancedLight(nullptr);
         _renderDelegate->UnregisterMeshLight(_geometryLight);
         _renderDelegate->DestroyArnoldNode(_geometryLight);
         _geometryLight = nullptr;    

@@ -23,6 +23,12 @@
 #include <common_utils.h>
 #include "utils.h"
 
+#ifdef ENABLE_SCENE_INDEX // Hydra2
+#include <pxr/imaging/hd/primvarSchema.h>
+#include <pxr/imaging/hd/primvarsSchema.h>
+#include <pxr/imaging/hd/sceneIndex.h>
+#endif
+
 PXR_NAMESPACE_OPEN_SCOPE
 
 // clang-format off
@@ -32,6 +38,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
  ((uv_remap, "primvars:arnold:uv_remap"))
  ((ray_origin, "primvars:arnold:ray_origin"))
  ((ray_direction, "primvars:arnold:ray_direction"))
+ ((screen_window_min, "primvars:arnold:screen_window_min"))
+ ((screen_window_max, "primvars:arnold:screen_window_max"))
 
 );
 // clang-format on
@@ -48,8 +56,29 @@ HdArnoldCamera::~HdArnoldCamera() {
         _delegate->DestroyArnoldNode(_camera);
 }
 
+VtValue HdArnoldCamera::GetArnoldPrimvarValue(const TfToken& name, const VtValue& value) const
+{
+#ifdef ENABLE_SCENE_INDEX // Hydra2
+    if (value.IsEmpty() && _syncPrimDs) {
+        static const std::string primvarsPrefix("primvars:");
+        const std::string& nameStr = name.GetString();
+        if (TfStringStartsWith(nameStr, primvarsPrefix)) {
+            const TfToken primvarName(nameStr.substr(primvarsPrefix.size()));
+            if (const HdSampledDataSourceHandle valueDs = HdSampledDataSource::Cast(HdContainerDataSource::Get(
+                    _syncPrimDs, HdPrimvarsSchema::GetDefaultLocator().Append(primvarName).Append(
+                                     HdPrimvarSchemaTokens->primvarValue)))) {
+                return valueDs->GetValue(0.0f);
+            }
+        }
+    }
+#else
+    TF_UNUSED(name);
+#endif
+    return value;
+}
+
 AtNode * HdArnoldCamera::ReadCameraShader(HdSceneDelegate* sceneDelegate, HdRenderParam* renderParam, const TfToken &param, const TfToken &terminal, HdDirtyBits* dirtyBits) {
-    const auto shaderValue = sceneDelegate->GetCameraParamValue(GetId(), param);
+    const auto shaderValue = GetArnoldPrimvarValue(param, sceneDelegate->GetCameraParamValue(GetId(), param));
     const std::string shaderStr = shaderValue.IsHolding<std::string>() ? 
         shaderValue.Get<std::string>() : std::string();
     if (shaderStr.empty())
@@ -95,6 +124,8 @@ void HdArnoldCamera::SetClippingPlanes(HdSceneDelegate* sceneDelegate) {
 
 void HdArnoldCamera::SetCameraParams(HdSceneDelegate* sceneDelegate, const CameraParamMap &cameraParams) {
     const auto* nodeEntry = AiNodeGetNodeEntry(_camera);
+    // These are camera schema params, which every scene index producer provides there: unlike the arnold primvars
+    // below, they don't need GetArnoldPrimvarValue.
     for (const auto& paramDesc : cameraParams) {
         const auto paramValue = sceneDelegate->GetCameraParamValue(GetId(), std::get<0>(paramDesc));
         if (paramValue.IsEmpty()) {
@@ -117,7 +148,7 @@ void HdArnoldCamera::SetCameraParams(HdSceneDelegate* sceneDelegate, const Camer
             continue;
 
         TfToken attr(TfStringPrintf("primvars:arnold:%s", paramName.c_str()));
-        const auto paramValue = sceneDelegate->GetCameraParamValue(GetId(), attr);
+        const auto paramValue = GetArnoldPrimvarValue(attr, sceneDelegate->GetCameraParamValue(GetId(), attr));
         if (!paramValue.IsEmpty()) {
             HdArnoldSetParameter(_camera, param, paramValue, _delegate);
         }
@@ -223,15 +254,80 @@ void HdArnoldCamera::UpdatePerspectiveParams(HdSceneDelegate* sceneDelegate, HdR
     float verticalApertureOffset = getFloat(sceneDelegate->GetCameraParamValue(id, HdCameraTokens->verticalApertureOffset), 0.0f);
     const float horizontalAperture = getFloat(sceneDelegate->GetCameraParamValue(id, HdCameraTokens->horizontalAperture), 0.0f);
     const float verticalAperture = getFloat(sceneDelegate->GetCameraParamValue(id, HdCameraTokens->verticalAperture), 0.0f);
-    if ((horizontalApertureOffset != 0.f || verticalApertureOffset != 0.f) &&
-        horizontalAperture > AI_EPSILON && verticalAperture > AI_EPSILON) {
-        horizontalApertureOffset = 2.f*horizontalApertureOffset/horizontalAperture;
-        verticalApertureOffset = 2.f*verticalApertureOffset/verticalAperture;
-        AiNodeSetVec2(_camera, str::screen_window_min, -1+horizontalApertureOffset, -1+verticalApertureOffset);
-        AiNodeSetVec2(_camera, str::screen_window_max, 1+horizontalApertureOffset, 1+verticalApertureOffset);
+    // Like Karma, the screen window is rebuilt at every sync: the window authored with the arnold primvars if
+    // any, (-1, -1)/(1, 1) otherwise, moved by the aperture offset. Going back to a 0 offset resets it.
+    // Returns false for an authored value of another type, left as SetCameraParams applied it.
+    bool supportedWindow = true;
+    const auto getVec2 = [&](const TfToken& token, const GfVec2f& defaultValue) -> GfVec2f {
+        const VtValue value = GetArnoldPrimvarValue(token, sceneDelegate->GetCameraParamValue(id, token));
+        if (value.IsHolding<GfVec2f>()) {
+            return value.UncheckedGet<GfVec2f>();
+        } else if (value.IsHolding<GfVec2d>()) {
+            return GfVec2f(value.UncheckedGet<GfVec2d>());
+        }
+        supportedWindow = supportedWindow && value.IsEmpty();
+        return defaultValue;
+    };
+    // The window is written by Sync once the projection is known, see WriteScreenWindow.
+    _screenWindowMin = getVec2(_tokens->screen_window_min, GfVec2f(-1.f, -1.f));
+    _screenWindowMax = getVec2(_tokens->screen_window_max, GfVec2f(1.f, 1.f));
+    _writeScreenWindow = supportedWindow;
+    _apertureOffsetWindow = GfVec2f(0.f, 0.f);
+    if (horizontalAperture > AI_EPSILON && verticalAperture > AI_EPSILON) {
+        _apertureOffsetWindow = GfVec2f(
+            2.f * horizontalApertureOffset / horizontalAperture, 2.f * verticalApertureOffset / verticalAperture);
     }
 
     UpdateCameraShaders(sceneDelegate, renderParam, dirtyBits);
+}
+
+void HdArnoldCamera::WriteScreenWindow()
+{
+    if (!_writeScreenWindow || !AiNodeIs(_camera, str::persp_camera)) {
+        return;
+    }
+    GfVec2f windowMin = _screenWindowMin + _apertureOffsetWindow;
+    GfVec2f windowMax = _screenWindowMax + _apertureOffsetWindow;
+    if (_hostConform) {
+        // Same conform as CameraUtilFraming::ApplyToProjectionMatrix, it scales the window and its offset terms.
+        const GfMatrix4d conformed = CameraUtilConformedWindow(_projMatrix, _hostWindowPolicy, _hostDisplayAspect);
+        // At a depth of 1, the conformed window spans x = (ndc + P[2][0]) / P[0][0] for ndc in -1..1, same for y.
+        // The arnold fov comes from the unconformed P[0][0], and its screen window y unit is the x unit divided by
+        // the image aspect, which converts the conformed window to the screen window. This also takes the vertical
+        // aperture offset relative to the image, instead of the vertical aperture.
+        if (conformed[0][0] != 0.0 && conformed[1][1] != 0.0 && _hostDisplayAspect > 0.0) {
+            const double scaleX = _projMatrix[0][0] / conformed[0][0];
+            const double scaleY = _hostDisplayAspect * _projMatrix[0][0] / conformed[1][1];
+            const auto toScreen = [&](const GfVec2f& window) -> GfVec2f {
+                return GfVec2f(
+                    static_cast<float>((window[0] + conformed[2][0]) * scaleX),
+                    static_cast<float>((window[1] + conformed[2][1]) * scaleY));
+            };
+            windowMin = toScreen(_screenWindowMin);
+            windowMax = toScreen(_screenWindowMax);
+        }
+    }
+    AiNodeSetVec2(_camera, str::screen_window_min, windowMin[0], windowMin[1]);
+    AiNodeSetVec2(_camera, str::screen_window_max, windowMax[0], windowMax[1]);
+}
+
+void HdArnoldCamera::SetHostConform(
+    bool enabled, CameraUtilConformWindowPolicy windowPolicy, double displayAspect, HdArnoldRenderParam* renderParam)
+{
+    if (enabled == _hostConform &&
+        (!enabled || (windowPolicy == _hostWindowPolicy && GfIsClose(displayAspect, _hostDisplayAspect, 1e-6)))) {
+        return;
+    }
+    _hostConform = enabled;
+    _hostWindowPolicy = windowPolicy;
+    _hostDisplayAspect = displayAspect;
+    if (!_writeScreenWindow || !AiNodeIs(_camera, str::persp_camera)) {
+        return;
+    }
+    if (renderParam != nullptr) {
+        renderParam->Interrupt(true, false);
+    }
+    WriteScreenWindow();
 }
 
 void HdArnoldCamera::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* renderParam, HdDirtyBits* dirtyBits)
@@ -243,11 +339,18 @@ void HdArnoldCamera::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* renderP
     auto oldBits = *dirtyBits;
     HdCamera::Sync(sceneDelegate, renderParam, &oldBits);
 
+#ifdef ENABLE_SCENE_INDEX // Hydra2
+    // Read once for all the arnold primvars, see GetArnoldPrimvarValue.
+    if (HdSceneIndexBaseRefPtr sceneIndex = sceneDelegate->GetRenderIndex().GetTerminalSceneIndex())
+        _syncPrimDs = sceneIndex->GetPrim(GetId()).dataSource;
+#endif
+
     const auto projection = GetProjection();
     AtString cameraType = 
          (projection == HdCamera::Projection::Orthographic) ? str::ortho_camera : str::persp_camera;
 
-    VtValue cameraTypeVal = sceneDelegate->Get(GetId(), str::t_primvars_arnold_camera);
+    VtValue cameraTypeVal = GetArnoldPrimvarValue(
+        str::t_primvars_arnold_camera, sceneDelegate->Get(GetId(), str::t_primvars_arnold_camera));
     if (!cameraTypeVal.IsEmpty()) {     
         std::string cameraTypeStr = VtValueGetString(cameraTypeVal);
         if (!cameraTypeStr.empty())
@@ -282,6 +385,8 @@ void HdArnoldCamera::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* renderP
         _camera = newCamera;
     }
 
+    // The screen window depends on the projection and on the params, it's written once both are synced.
+    bool screenWindowDirty = false;
     // We can change between perspective and orthographic camera.
 #if PXR_VERSION >= 2203
     if (*dirtyBits & HdCamera::AllDirty) {
@@ -292,6 +397,8 @@ void HdArnoldCamera::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* renderP
         param->Interrupt();
         const auto& projMatrix = GetProjectionMatrix();
 #endif
+        _projMatrix = projMatrix;
+        screenWindowDirty = true;
         if (cameraType == str::persp_camera) {
             // TODO cyril: pixel aspect ratio is incorrect here, we should set the matrix instead of the fov ?
             const auto fov = static_cast<float>(GfRadiansToDegrees(atan(1.0 / projMatrix[0][0]) * 2.0));
@@ -324,6 +431,10 @@ void HdArnoldCamera::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* renderP
         } else {
             UpdateGenericParams(sceneDelegate, renderParam, dirtyBits);
         }
+        screenWindowDirty = true;
+    }
+    if (screenWindowDirty) {
+        WriteScreenWindow();
     }
     // The camera can be used as a projection camera in which case it needs to dirty its dependencies
     _delegate->DirtyDependency(GetId());
@@ -331,6 +442,9 @@ void HdArnoldCamera::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* renderP
     // TODO: should we split the dirtyclipplanes from the params ??
     // if (*dirtyBits & HdCamera::DirtyClipPlanes) {}
     *dirtyBits = HdChangeTracker::Clean;
+#ifdef ENABLE_SCENE_INDEX // Hydra2
+    _syncPrimDs = HdContainerDataSourceHandle();
+#endif
 }
 
 HdDirtyBits HdArnoldCamera::GetInitialDirtyBitsMask() const

@@ -57,17 +57,55 @@ public:
     ~HdArnoldInstancer() override = default;
     HDARNOLD_API
     void Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* renderParam, HdDirtyBits* dirtyBits) override;
+
+    /// Selects the instance primvars set on an Arnold instancer node (see SetPrimvars).
+    ///
+    /// The instances of a mesh with a mesh light are made by two Arnold instancers, one for the
+    /// mesh and one for the light (see HdArnoldShape::SetInstancedLight). The primvars setting
+    /// mesh light parameters (see HdArnoldGetMeshLightParameter) go to the light one.
+    enum class PrimvarFilter {
+        All,         ///< All the primvars.
+        NoMeshLight, ///< All the primvars but the ones setting mesh light parameters, and arnold:light.
+        MeshLight,   ///< Only the primvars setting mesh light parameters, named after the parameters.
+    };
+
     /// Calculates the matrices for all instances for a given shape, including sampling multiple times.
     ///
     /// @param prototypeId ID of the instanced shape.
     /// @param sampleArray Output struct to hold time sampled matrices.
+    /// @param filter Instance primvars to set on the instancers.
     HDARNOLD_API
-    void CreateArnoldInstancer(HdArnoldRenderDelegate* renderDelegate, 
-        const SdfPath& prototypeId, std::vector<AtNode *> &instancers);
+    void CreateArnoldInstancer(HdArnoldRenderDelegate* renderDelegate,
+        const SdfPath& prototypeId, std::vector<AtNode *> &instancers,
+        PrimvarFilter filter = PrimvarFilter::All);
+
+    /// Creates a single Arnold instancer node rendering all the instances of a prototype, through
+    /// this instancer and its parents, with their combined matrices instead of a chain of Arnold
+    /// instancers (see CreateArnoldInstancer). The prototype nodes are not set.
+    ///
+    /// It is used for the mesh lights (see HdArnoldShape::SetInstancedLight): the Arnold instancer
+    /// makes an instance of the mesh for each instance of a mesh light, but it doesn't render the
+    /// ones of a mesh light instanced by a chain of instancers.
+    ///
+    /// The instance primvars of this instancer and of its parents are expanded over all the
+    /// instances, the ones of the deeper instancers overriding the ones of their parents.
+    ///
+    /// @param prototypeId ID of the instanced prim.
+    /// @param name Name of the Arnold instancer node.
+    /// @param filter Instance primvars to set on the instancer.
+    /// @return The Arnold instancer node, or nullptr if there are no instances.
+    HDARNOLD_API
+    AtNode* CreateFlattenedArnoldInstancer(
+        HdArnoldRenderDelegate* renderDelegate, const SdfPath& prototypeId, const AtString& name,
+        PrimvarFilter filter = PrimvarFilter::All);
 
 
+    /// Instances the prototype node with its instance_matrix, and declares the instance primvars on it.
+    ///
+    /// @param instancePrimvars Output names of the instance primvars declared on the prototype node.
     HDARNOLD_API
-    bool ComputeShapeInstancesTransforms(HdArnoldRenderDelegate* renderDelegate, const SdfPath& prototypeId, AtNode *prototypeNode);
+    bool ComputeShapeInstancesTransforms(HdArnoldRenderDelegate* renderDelegate, const SdfPath& prototypeId,
+        AtNode *prototypeNode, std::vector<TfToken>& instancePrimvars);
 
     HDARNOLD_API
     void ApplyInstancerVisibilityToArnoldNode(AtNode *node);
@@ -82,8 +120,10 @@ public:
     /// @param totalInstanceCount Total number of instances.
     /// @param childInstanceCount Number of child instances (for nested instancers)
     /// @param parentInstanceCount Returns the number of parent instances (for nested instancers)
+    /// @param filter Instance primvars to set.
     HDARNOLD_API
-    void SetPrimvars(AtNode* node, const SdfPath& prototypeId, size_t totalInstanceCount, HdArnoldRenderDelegate* renderDelegate);
+    void SetPrimvars(AtNode* node, const SdfPath& prototypeId, size_t totalInstanceCount, HdArnoldRenderDelegate* renderDelegate,
+        PrimvarFilter filter = PrimvarFilter::All);
 
     /// Gathers the light-link categories of the instances of a prototype, from the instance
     /// categories of this instancer and of its parent instancers.
@@ -118,7 +158,7 @@ protected:
     void ResampleInstancePrimvars();
 
     void AddInstancePrimvarsWithIndices(HdArnoldRenderDelegate* renderDelegate, AtNode* prototypeNode,
-        const VtIntArray& expandedIndices);
+        const VtIntArray& expandedIndices, std::vector<TfToken>& instancePrimvars);
 
     HdArnoldRenderDelegate* _delegate = nullptr;
     std::mutex _mutex;                                ///< Mutex to safe-guard calls to _SyncPrimvars.
@@ -140,6 +180,16 @@ private:
     ///
     /// @return true if the instancer prim is visible.
     bool _IsInstancerVisible() const { return GetDelegate()->GetVisible(GetId()); }
+
+    /// Sets the instance primvars on an Arnold instancer node (see SetPrimvars).
+    ///
+    /// @param indices Index of the primvar value of each instance of the node.
+    void _SetPrimvars(AtNode* node, const VtIntArray& indices, PrimvarFilter filter, HdArnoldRenderDelegate* renderDelegate);
+
+    /// Sets the instance primvars of this instancer and of its parents on a flattened instancer
+    /// node (see CreateFlattenedArnoldInstancer).
+    void _SetFlattenedPrimvars(AtNode* node, const SdfPath& prototypeId, size_t totalInstanceCount,
+        PrimvarFilter filter, HdArnoldRenderDelegate* renderDelegate);
 
     void ComputeSampleMatrixArray(HdArnoldRenderDelegate* renderDelegate, const VtIntArray &instanceIndices, HdArnoldSampledMatrixArrayType &sampleArray);
     // Internal helper: returns combined matrices in double precision for recursive combination.

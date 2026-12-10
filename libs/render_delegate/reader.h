@@ -47,6 +47,9 @@ public:
                    const std::string &path) override; // read a specific UsdStage
     
     void SetFrame(float frame) override;
+    float GetFrame() const override { return _time.frame; }
+    // Frame updates are possible as long as the render index (and therefore the usd stage) is kept alive
+    bool SupportsFrameUpdates() const override { return _renderIndex != nullptr; }
     void SetMotionBlur(bool motionBlur, float motionStart = 0.f, float motionEnd = 0.f) override;
     void SetConvertPrimitives(bool b) override;
     void SetMask(int m) override;
@@ -62,11 +65,15 @@ public:
     void SetCameraForSampling(UsdStageRefPtr stage, const SdfPath &cameraPath);
 
 private:
+    /// Syncs again until the render delegate has no pending changes (light links, mesh lights,
+    /// dependencies, etc. changed by the previous sync), with a cap on the number of syncs.
+    void _SyncPendingChanges(HdArnoldRenderDelegate *arnoldRenderDelegate);
+
     std::string _renderSettings;
     unsigned int _id;
     HdArnoldRenderDelegate* GetArnoldRenderDelegate()const {return static_cast<HdArnoldRenderDelegate*>(_renderDelegate.Get());}
     TfToken _purpose;
-    HdRenderIndex* _renderIndex;
+    HdRenderIndex* _renderIndex = nullptr;
     UsdArnoldProcImagingDelegate* _imagingDelegate = nullptr;
     HdEngine _engine;
     HdPluginRenderDelegateUniqueHandle _renderDelegate;

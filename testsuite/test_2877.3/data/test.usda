@@ -1,0 +1,64 @@
+#usda 1.0
+(
+    defaultPrim = "sphere"
+)
+
+def Sphere "sphere" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </Mat>
+}
+
+# used by the sphere
+def Material "Mat"
+{
+    token outputs:arnold:surface.connect = </Mat/surface.outputs:out>
+
+    def Shader "tex"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @used.png@
+        color3f outputs:rgb
+    }
+    def Shader "surface"
+    {
+        uniform token info:id = "arnold:standard_surface"
+        color3f inputs:base_color.connect = </Mat/tex.outputs:rgb>
+        color3f outputs:out
+    }
+}
+
+# orphan prims with composition arcs. OrphanReference has a mesh with a used texture next to an unused
+# material, in the referenced layer. The stage composes the arcs
+# whether or not the materials are rendered, so the layers must be returned.
+def Xform "OrphanReference" (
+    references = @./orphan_reference.usda@
+)
+{
+}
+
+def Material "OrphanPayload" (
+    payload = @./orphan_payload.usda@</M>
+)
+{
+}
+
+# an orphan material with a texture, the texture is skipped
+def Material "OrphanTexture"
+{
+    token outputs:arnold:surface.connect = </OrphanTexture/surface.outputs:out>
+
+    def Shader "tex"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @orphan.png@
+        color3f outputs:rgb
+    }
+    def Shader "surface"
+    {
+        uniform token info:id = "arnold:standard_surface"
+        color3f inputs:base_color.connect = </OrphanTexture/tex.outputs:rgb>
+        color3f outputs:out
+    }
+}

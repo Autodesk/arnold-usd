@@ -1,5 +1,43 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Changelog
+ 
+## [7.5.5.0] (Unreleased)
+
+### Features
+
+- [usd#2839](https://github.com/Autodesk/arnold-usd/pull/2839) - Add turntable `--denoise`/`--no-denoise` option (on by default) adding an OIDN denoiser imager to the render settings
+- [usd#2779](https://github.com/Autodesk/arnold-usd/issues/2779) - Add turntable --show-dome option to make the dome light visible to the camera
+- [usd#2796](https://github.com/Autodesk/arnold-usd/issues/2796) - Update the usd procedural incrementally when the frame changes in interactive sessions, instead of reloading it
+- [usd#2799](https://github.com/Autodesk/arnold-usd/issues/2799) - Support UsdLux `light:filters` on lights and mesh lights in the hydra render delegate and the usd procedural
+- [usd#740](https://github.com/Autodesk/arnold-usd/issues/740) - Support the `arnold:global:operator` render setting in the hydra render delegate legacy render settings path, to assign an operator node graph to the options
+- [usd#2866](https://github.com/Autodesk/arnold-usd/issues/2866) - Support camera transform render settings
+- [usd#2877](https://github.com/Autodesk/arnold-usd/issues/2877) - Support ignore unused assets in the scene format plugin
+- [usd#2876](https://github.com/Autodesk/arnold-usd/issues/2876) - Translate the USD stage upAxis to the Arnold options
+
+### Bug fixes
+
+- [usd#2808](https://github.com/Autodesk/arnold-usd/issues/2808) - Fix turnable clipping plane computation for small objects. 
+- [usd#2793](https://github.com/Autodesk/arnold-usd/issues/2793) - Fix a crash in the ArnoldUsdBundle procedural when HdArnoldRendererPlugin cannot be found, and register the bundle plugInfo files automatically
+- [usd#2343](https://github.com/Autodesk/arnold-usd/issues/2343) - Fix a crash in the usd procedural with the Hydra reader when its render buffers are destroyed with the Arnold universe
+- [usd#2813](https://github.com/Autodesk/arnold-usd/issues/2813) - Fix curve widths not updating in the render delegate when only the widths change
+- [usd#2819](https://github.com/Autodesk/arnold-usd/issues/2819) - Fix the camera framing in the hydra render delegate when the host sends a display window that differs from its data window (film translate, pan/zoom, overscan, render region): the render buffers are no longer resized, and the camera aperture offset is reset when it goes back to 0. A screen window authored with `primvars:arnold:screen_window_min/max` is now moved by the aperture offset instead of being replaced by it. When the host sends a framing without a render settings resolution, scene cameras follow the host window policy (fit, crop...) like Storm, instead of always matching their horizontal aperture. With Hydra 2, editing only a `primvars:arnold:*` attribute of a camera now updates it
+- [usd#2822](https://github.com/Autodesk/arnold-usd/issues/2822) - Fix light link and mesh light edits applied one update late by the usd procedural with the Hydra reader, which could crash when a linked light is removed
+- [usd#2825](https://github.com/Autodesk/arnold-usd/issues/2825) - Fix removed normals staying applied to meshes in interactive renders
+- [usd#2827](https://github.com/Autodesk/arnold-usd/issues/2827) - Fix removed per-instance primvars and scales of a point instancer staying applied in interactive renders
+- [usd#2829](https://github.com/Autodesk/arnold-usd/issues/2829) - Fix removed primvars of meshes, curves and points staying applied in interactive renders
+- [usd#2840](https://github.com/Autodesk/arnold-usd/issues/2840) - Fix broken motion blur on prims deformed by HD_HairDeform
+- [usd#2845](https://github.com/Autodesk/arnold-usd/issues/2845) - Support the USD color space of gaussian splats 
+- [usd#2835](https://github.com/Autodesk/arnold-usd/issues/2835) - Fix the arnold light groups (`primvars:arnold:light_group`) of shapes being reset in the hydra render delegate when the scene has a mesh light. They now take precedence over the UsdLux light link collections in the render delegate and the usd procedural, and follow interactive edits. Lights of an arnold light or shadow group that don't resolve, e.g. deleted lights, are skipped instead of the whole group being ignored
+- [usd#2851](https://github.com/Autodesk/arnold-usd/pull/2851) - Fix the `arnold:filter` of a RenderVar being ignored by the render delegate for the color, depth and primId outputs of the RenderProducts rendered by husk. A filter authored on a `depth` or `primId` RenderVar is now used, so it must support the type of the output: `closest_filter` keeps the previous behavior, and most filters don't support the INT primId output (`farthest_filter` does)
+- [usd#2862](https://github.com/Autodesk/arnold-usd/pull/2862) - Fix the precedence of the color settings in the hydra render delegate, which now matches the usd procedural: `arnold:global:color_space_linear` and `arnold:global:color_space_narrow` authored on a render settings prim are no longer ignored with Hydra 2, and override `renderingColorSpace`. An OCIO config set by the scene (`arnold:color_manager:config`) is no longer replaced by the host OCIO config path (`ocioConfigPath`), whatever order the host sends them in
+- [usd#2860](https://github.com/Autodesk/arnold-usd/issues/2860) - Fix the `primvars:arnold:*` attributes of cameras being ignored by the render delegate with Hydra 2 when the scene index producer only provides them in the primvars container of the camera prim, as MayaHydra does (e.g. the camera exposure in Maya)
+- [usd#2863](https://github.com/Autodesk/arnold-usd/issues/2863) - Fix the motion blur of lights in the hydra render delegate: their transform is now sampled over the shutter interval like the other primitives, so a light moving with the camera is no longer blurred, and a moving light is blurred
+- [usd#2873](https://github.com/Autodesk/arnold-usd/pull/2873) - Fix the link of the usdArnold schema library with a shared, non-monolithic USD, which missed the USD `work` library, and from USD 24.11 the `boost` and `python` libraries. Stop the schema build when usdGenSchema fails
+- [usd#2882](https://github.com/Autodesk/arnold-usd/pull/2882) - Fix the install of the usdArnold schema library with SCons on Windows, which failed on its missing import library
+- [usd#2871](https://github.com/Autodesk/arnold-usd/pull/2871) - Fix the render pass `renderVisibility` collection hiding everything with native instances (OpenUSD#4122): the pass rules are no longer applied to the native instance prototypes, and are applied per instance on the instancer instead
+- [usd#2877](https://github.com/Autodesk/arnold-usd/issues/2877) - Fix the scene format plugin returning the assets of variants that a stronger layer deselects
+- [usd#2193](https://github.com/Autodesk/arnold-usd/issues/2193) - Fix the instances of mesh lights authored with `primvars:arnold:light` (as written by Solaris) in the hydra render delegate: only the mesh was instanced, its light was emitting once from the prototype. The instances of mesh lights authored with `primvars:arnold:light` or the MeshLightAPI are also supported in nested point instancers. The per-instance light primvars of the point instancers (e.g. `primvars:arnold:light:color` or `primvars:arnold:light:intensity`) override the light parameters of each instance. The per-instance primvars of the mesh, e.g. user data read by a shader linked to the light color, don't apply to the light emission yet
+- [usd#2853](https://github.com/Autodesk/arnold-usd/issues/2853) - Fix the arnold light groups (`primvars:arnold:light_group`) of instance prototypes being overridden by the per-instance UsdLux light linking of native instances in the hydra render delegate. Adding, editing or removing these primvars on a point instancer prototype now updates its light linking in interactive renders
 
 ## [7.5.4.3] (Unreleased)
 
@@ -8,6 +46,7 @@
 - [usd#2880](https://github.com/Autodesk/arnold-usd/issues/2880) - Only reset a mesh's disp_map when it still holds a displacement to avoid slowdowns
 - [usd#1875](https://github.com/Autodesk/arnold-usd/issues/1875) - Show error messages when the render settings set arnold:global:log:verbosity
 - [usd#2883](https://github.com/Autodesk/arnold-usd/issues/2883) - Fix vdb volumes randomly rendering empty ("Grid type Tree_float_5_4_3 is not registered") in scenes with several volumes
+- [usd#2368](https://github.com/Autodesk/arnold-usd/issues/2368) - Support primvar indices authored as uint[] in Hydra 1 and Hydra 2 (a displayColor with uint[] indices still renders black with Hydra 1, because of UsdImaging)
 
 ## [7.5.4.1] 2026-11-10
 
@@ -37,11 +76,14 @@
 - [usd#2758](https://github.com/Autodesk/arnold-usd/issues/2758) - Support shader imagers with interactive updates
 - [usd#2769](https://github.com/Autodesk/arnold-usd/issues/2769) - Add turnable option to select a particular render settings
 - [usd#2775](https://github.com/Autodesk/arnold-usd/issues/2777) - Add Houdini logger support
+- [usd#2786](https://github.com/Autodesk/arnold-usd/issues/2786) - Support user data on render settings primitives
+- [usd#2780](https://github.com/Autodesk/arnold-usd/issues/2780) - Add a turntable `--probes` option adding grey and chrome balls and a Macbeth chart in the top corners of the camera frame
 
 ### Bug fixes
 
 - [usd#2722](https://github.com/Autodesk/arnold-usd/issues/2722) - Fix MSVC Linking error in NormalsPruningDataSource scene index.
 - [usd#2728](https://github.com/Autodesk/arnold-usd/issues/2728) - Default USDIMAGINGGL_ENGINE_ENABLE_SCENE_INDEX to enabled when unset, matching USD 26.03+ behavior.
+- [usd#2717](https://github.com/Autodesk/arnold-usd/issues/2717) - Compute the extent of ArnoldProcedural / ArnoldUsd / ArnoldProceduralCustom prims loading .ass or USD files, so that the turntable tool and other USD clients get their bounding box
 - [usd#2770](https://github.com/Autodesk/arnold-usd/issues/2770) - Fix region rendering with the hydra2 render settings, and support the RenderProduct resolution, pixelAspectRatio and dataWindowNDC
 - [usd#2782](https://github.com/Autodesk/arnold-usd/issues/2782) - Avoid changing the options node when the frame changes
 - [usd#2781](https://github.com/Autodesk/arnold-usd/pull/2781) - Fix export of subdivisionScheme from MayaUSD

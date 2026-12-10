@@ -40,15 +40,25 @@
 #include <pxr/base/gf/vec4d.h>
 #include <pxr/base/gf/vec4h.h>
 
+#include <pxr/base/tf/errorMark.h>
 #include <pxr/base/tf/stringUtils.h>
 
 #include <pxr/usd/sdf/assetPath.h>
 
 #include "pxr/imaging/hd/extComputationUtils.h"
+#include <pxr/imaging/hd/dataSource.h>
+#ifdef ENABLE_SCENE_INDEX // Hydra2
+#include <pxr/imaging/hd/dataSourceLegacyPrim.h>
+#include <pxr/imaging/hd/dataSourceTypeDefs.h>
+#include <pxr/imaging/hd/primvarsSchema.h>
+#include <pxr/imaging/hd/sceneIndex.h>
+#endif // ENABLE_SCENE_INDEX // Hydra2
 
 #include "render_delegate.h"
 
+#include <algorithm>
 #include <type_traits>
+#include <unordered_set>
 #include <parameters_utils.h>
 #include <shape_utils.h>
 #include <iostream>
@@ -59,6 +69,8 @@ PXR_NAMESPACE_OPEN_SCOPE
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((arnoldMotionEnd, "arnold:motion_end"))
     ((arnoldMotionStart, "arnold:motion_start"))
+    ((arnoldMatrix, "arnold:matrix"))
+    ((arnoldName, "arnold:name"))
     ((arnoldVisibility, "arnold:visibility"))
     ((visibilityPrefix, "visibility:"))
     ((sidednessPrefix, "sidedness:"))
@@ -475,6 +487,21 @@ void HdArnoldSetInstancePrimvar(
 
 }
 
+TfToken HdArnoldGetMeshLightParameter(const TfToken& primvarName)
+{
+    static const std::string lightPrefix = "arnold:light:";
+    static const std::string arnoldPrefix = "arnold:";
+    const std::string& name = primvarName.GetString();
+    if (name.size() > lightPrefix.size() && TfStringStartsWith(name, lightPrefix))
+        return TfToken(name.substr(lightPrefix.size()));
+    if (name.size() > arnoldPrefix.size() && TfStringStartsWith(name, arnoldPrefix) && name != "arnold:matrix") {
+        const std::string paramName = name.substr(arnoldPrefix.size());
+        if (AiNodeEntryLookUpParameter(AiNodeEntryLookUp(str::mesh_light), AtString(paramName.c_str())) != nullptr)
+            return TfToken(paramName);
+    }
+    return TfToken();
+}
+
 size_t HdArnoldSetPositionFromPrimvar(
     AtNode* node, const SdfPath& id, HdSceneDelegate* sceneDelegate, const AtString& paramName,
     const HdArnoldRenderParam* param, int deformKeys, const HdArnoldPrimvarMap* primvars, HdArnoldSampledPrimvarType *pointsSample)
@@ -672,12 +699,87 @@ bool HdArnoldGetComputedPrimvars(
     return changed;
 }
 
+namespace {
+
+// GetIndexedPrimvar only returns indices authored as int[]. Indices authored as uint[] (e.g. Alembic
+// files converted to USD) are dropped, so we fetch them directly and convert them.
+bool _GetUIntPrimvarIndices(
+    HdSceneDelegate* delegate, const SdfPath& id, const TfToken& name, HdContainerDataSourceHandle& primDataSource,
+    bool& primDataSourceFetched, VtIntArray& indices)
+{
+    VtValue value;
+    // Delegate holding the raw indices attribute, used with Hydra 1.
+    HdSceneDelegate* rawDelegate = delegate;
+#ifdef ENABLE_SCENE_INDEX // Hydra2
+    if (!primDataSourceFetched) {
+        primDataSourceFetched = true;
+        if (HdSceneIndexBaseRefPtr sceneIndex = delegate->GetRenderIndex().GetTerminalSceneIndex()) {
+            primDataSource = sceneIndex->GetPrim(id).dataSource;
+        }
+    }
+    if (primDataSource) {
+        using SceneDelegateDataSource = HdTypedSampledDataSource<HdSceneDelegate*>;
+        if (SceneDelegateDataSource::Handle sceneDelegateDs =
+                SceneDelegateDataSource::Cast(primDataSource->Get(HdSceneIndexEmulationTokens->sceneDelegate))) {
+            // With Hydra 1, the prim is emulated from the usd imaging delegate. Its indices data source
+            // calls GetIndexedPrimvar again, reading the whole value only to return empty indices, so we
+            // ask the usd imaging delegate directly.
+            rawDelegate = sceneDelegateDs->GetTypedValue(0.0f);
+        } else {
+            // With Hydra 2, the indices data source holds the authored uint array. Without an indices
+            // data source, the primvar isn't indexed.
+            HdContainerDataSourceHandle primvar =
+                HdPrimvarsSchema::GetFromParent(primDataSource).GetPrimvar(name).GetContainer();
+            if (!primvar) {
+                return false;
+            }
+            HdSampledDataSourceHandle ds = HdSampledDataSource::Cast(primvar->Get(HdPrimvarSchemaTokens->indices));
+            if (!ds) {
+                return false;
+            }
+            value = ds->GetValue(0.0f);
+            rawDelegate = nullptr;
+        }
+    }
+#else
+    TF_UNUSED(primDataSource);
+    TF_UNUSED(primDataSourceFetched);
+#endif // ENABLE_SCENE_INDEX // Hydra2
+    // With Hydra 1, the usd imaging delegate returns the raw indices attribute. It first looks it up as a
+    // primvar, which posts coding errors for the reserved "indices" name, so we discard them.
+    if (rawDelegate) {
+        TfErrorMark errorMark;
+        value = rawDelegate->Get(id, TfToken(TfStringPrintf("primvars:%s:indices", name.GetText())));
+        errorMark.Clear();
+    }
+    if (!value.IsHolding<VtUIntArray>()) {
+        return false;
+    }
+    const VtUIntArray& uintIndices = value.UncheckedGet<VtUIntArray>();
+    indices.assign(uintIndices.begin(), uintIndices.end());
+    return true;
+}
+
+} // namespace
+
 void HdArnoldGetPrimvars(
     HdSceneDelegate* delegate, const SdfPath& id, HdDirtyBits dirtyBits, 
-    HdArnoldPrimvarMap& primvars, const std::vector<HdInterpolation>* interpolations)
+    HdArnoldPrimvarMap& primvars, const std::vector<HdInterpolation>* interpolations,
+    TfTokenVector* removedPrimvars)
 {
-    for (auto interpolation : (interpolations == nullptr ? primvarInterpolations : *interpolations)) {
+    const auto& queriedInterpolations = interpolations == nullptr ? primvarInterpolations : *interpolations;
+    // The names of the primvars that still exist, to find the removed ones
+    std::unordered_set<TfToken, TfToken::HashFunctor> existingPrimvars;
+    HdContainerDataSourceHandle primDataSource;
+    bool primDataSourceFetched = false;
+    for (auto interpolation : queriedInterpolations) {
         const auto primvarDescs = delegate->GetPrimvarDescriptors(id, interpolation);
+        if (removedPrimvars) {
+            for (const auto& primvarDesc : primvarDescs)
+                existingPrimvars.insert(primvarDesc.name);
+            for (const auto& computedDesc : delegate->GetExtComputationPrimvarDescriptors(id, interpolation))
+                existingPrimvars.insert(computedDesc.name);
+        }
         for (const auto& primvarDesc : primvarDescs) {
             // Point positions either come from computed primvars using a different function or have a dedicated
             // dirty bit.
@@ -687,10 +789,92 @@ void HdArnoldGetPrimvars(
     
             VtIntArray valueIndices;
             const auto value = delegate->GetIndexedPrimvar(id, primvarDesc.name, &valueIndices);
+            // The descriptor is flagged as indexed whatever the type of the authored indices, so this
+            // only falls back for indexed primvars whose indices couldn't be returned as int[].
+            if (primvarDesc.indexed && valueIndices.empty() && !value.IsEmpty() &&
+                primvarDesc.interpolation != HdInterpolationConstant) {
+                _GetUIntPrimvarIndices(
+                    delegate, id, primvarDesc.name, primDataSource, primDataSourceFetched, valueIndices);
+            }
             HdArnoldInsertPrimvar(
                 primvars, primvarDesc.name, primvarDesc.role, primvarDesc.interpolation, value, valueIndices);
         }
     }
+    if (removedPrimvars == nullptr)
+        return;
+    for (auto it = primvars.begin(); it != primvars.end();) {
+        const bool queried = std::find(queriedInterpolations.begin(), queriedInterpolations.end(),
+                                 it->second.interpolation) != queriedInterpolations.end();
+        // The points are set by the shapes through their own dirty bit
+        if (!queried || it->first == HdTokens->points || existingPrimvars.count(it->first) != 0) {
+            ++it;
+            continue;
+        }
+        removedPrimvars->push_back(it->first);
+        it = primvars.erase(it);
+    }
+}
+
+void HdArnoldRemovePrimvars(
+    AtNode* node, const TfTokenVector& removedPrimvars, const HdArnoldBuiltinPrimvars& builtinPrimvars)
+{
+    if (node == nullptr)
+        return;
+    const AtNodeEntry* nodeEntry = AiNodeGetNodeEntry(node);
+    for (const auto& name : removedPrimvars) {
+        // The delegate sets these parameters itself: the motion range from the shutter (see
+        // ConvertPrimvarToBuiltinParameter), the matrix from the transform, and the node name
+        if (name == _tokens->arnoldMotionStart || name == _tokens->arnoldMotionEnd || name == _tokens->arnoldMatrix ||
+            name == _tokens->arnoldName)
+            continue;
+        // The builtin parameters that the shape sets from this primvar
+        for (const auto& builtinPrimvar : builtinPrimvars) {
+            if (builtinPrimvar.first == name)
+                AiNodeResetParameter(node, builtinPrimvar.second);
+        }
+        // primvars:arnold:xyz set the builtin parameter xyz (see ConvertPrimvarToBuiltinParameter)
+        if (_TokenStartsWithToken(name, str::t_arnold_prefix)) {
+            const AtString paramName(name.GetText() + str::t_arnold_prefix.size());
+            if (AiNodeEntryLookUpParameter(nodeEntry, paramName) != nullptr) {
+                AiNodeResetParameter(node, paramName);
+                continue;
+            }
+        }
+        // Otherwise, they were declared as user data, with indices for the indexed ones. Resetting a user
+        // parameter removes it.
+        const AtString userParamName(name.GetText());
+        if (AiNodeLookUpUserParameter(node, userParamName) != nullptr)
+            AiNodeResetParameter(node, userParamName);
+        const AtString indicesName(TfStringPrintf("%sidxs", name.GetText()).c_str());
+        if (AiNodeLookUpUserParameter(node, indicesName) != nullptr)
+            AiNodeResetParameter(node, indicesName);
+    }
+}
+
+void HdArnoldSetGaussianSplatColorSpace(
+    AtNode* node, HdSceneDelegate* delegate, const SdfPath& id, const HdArnoldPrimvarMap& primvars)
+{
+    // The arnold primvar is set as any primvars:arnold:xyz and takes precedence over the USD color space
+    if (primvars.count(str::t_arnold_gs_input_color_space) != 0)
+        return;
+    TfToken colorSpace;
+#ifdef ENABLE_SCENE_INDEX
+    // The color space of the primvar holding the splat colors, the coefficients when they're authored. The
+    // usdImagingArnold plugin sets it on the coefficients, which UsdImaging leaves without a color space as they
+    // have no color role.
+    static const TfToken shCoeffs("radiance:sphericalHarmonicsCoefficients");
+    const TfToken& colorPrimvar = primvars.count(shCoeffs) != 0 ? shCoeffs : HdTokens->displayColor;
+    if (HdSceneIndexBaseRefPtr sceneIndex = delegate->GetRenderIndex().GetTerminalSceneIndex()) {
+        const HdSceneIndexPrim prim = sceneIndex->GetPrim(id);
+        if (HdTokenDataSourceHandle colorSpaceDs = HdTokenDataSource::Cast(HdContainerDataSource::Get(
+                prim.dataSource, HdPrimvarsSchema::GetDefaultLocator().Append(colorPrimvar).Append(str::t_colorSpace))))
+            colorSpace = colorSpaceDs->GetTypedValue(0.0f);
+    }
+#else
+    TF_UNUSED(delegate);
+    TF_UNUSED(id);
+#endif
+    ArnoldUsdSetGaussianSplatColorSpace(node, colorSpace);
 }
 
 AtArray* HdArnoldGetShidxs(const HdGeomSubsets& subsets, int numFaces, HdArnoldSubsets& arnoldSubsets)

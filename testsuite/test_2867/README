@@ -1,0 +1,5 @@
+Test that camera render stats are set from the render delegate (world_to_camera, world_to_screen, camera_near_far)
+
+author: tom.minor@autodesk.com
+
+PARAMS: {'script': '"{}" test.py'.format(usd_python)}

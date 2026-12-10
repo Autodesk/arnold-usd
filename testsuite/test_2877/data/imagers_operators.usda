@@ -1,0 +1,42 @@
+#usda 1.0
+(
+    defaultPrim = "materials"
+)
+
+# imagers and operators are authored as Shader prims with an arnold: shader id, inside node graphs
+# that the render settings refer to. Each has an asset.
+def Scope "materials"
+{
+    def ArnoldNodeGraph "imager"
+    {
+        token outputs:input.connect = </materials/imager/imager_overlay1.outputs:shader>
+
+        def Shader "imager_overlay1"
+        {
+            uniform token info:id = "arnold:imager_overlay"
+            asset inputs:font = @imager_font.ttf@
+            token outputs:shader
+        }
+    }
+
+    def ArnoldNodeGraph "operator"
+    {
+        token outputs:operator.connect = </materials/operator/materialx1.outputs:shader>
+
+        def Shader "materialx1"
+        {
+            uniform token info:id = "arnold:materialx"
+            asset inputs:filename = @operator_look.mtlx@
+            token outputs:shader
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        custom string arnold:global:imager = "/materials/imager"
+        custom string arnold:global:operator = "/materials/operator"
+    }
+}

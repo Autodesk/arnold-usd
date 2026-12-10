@@ -147,6 +147,24 @@ def ndr_plugin(env, sources):
         usd_libs += ['ndr',]
     return add_plugin_deps(env, sources, usd_libs, False)
 
+def schemas_library(env, sources):
+    usd_libs = [
+        'ar',
+        'arch',
+        'gf',
+        'plug',
+        'tf',
+        'vt',
+        'work', # UsdGeomBBoxCache's inline destructor
+        'sdf',
+        'usd',
+        'usdGeom',
+    ]
+    # USD headers reference pxr_boost::python from 24.11, when USD is built with python
+    if env['USD_VERSION_INT'] >= 2411 and env['USD_HAS_PYTHON_SUPPORT']:
+        usd_libs += ['boost','python',]
+    return add_plugin_deps(env, sources, usd_libs, False)
+
 def usd_imaging_plugin(env, sources):
     usd_libs = [
         'ar',

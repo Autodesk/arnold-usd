@@ -18,6 +18,8 @@ add_library(${BUNDLE_NAME} SHARED) # or usdbundle_proc
 set_target_properties(${BUNDLE_NAME} PROPERTIES PREFIX "")
 target_sources(${BUNDLE_NAME} PRIVATE
 	${CMAKE_CURRENT_LIST_DIR}/../render_delegate/renderer_plugin.cpp
+	# Keeps the bundle loaded once Arnold loaded it as a plugin, called by its node_loader (#2857)
+	${CMAKE_CURRENT_LIST_DIR}/pin_bundle.cpp
 )
 
 # The procedural half of the bundle. USD_PROCEDURAL_NAME, ARNOLD_HAS_SCENE_FORMAT_API and
@@ -30,9 +32,16 @@ if (ENABLE_PROCEDURAL_IN_BUNDLE)
 		${CMAKE_CURRENT_LIST_DIR}/../procedural/asset_utils.cpp
 	)
 	target_compile_definitions(${BUNDLE_NAME} PRIVATE USD_PROCEDURAL_NAME=${USD_PROCEDURAL_NAME})
+	# main.cpp registers the plugInfo files installed next to the bundle (#2793)
+	target_compile_definitions(${BUNDLE_NAME} PRIVATE ARNOLD_USD_BUNDLE)
+	# translator doesn't forward plug, which RegisterBundlePlugins() calls
+	target_link_libraries(${BUNDLE_NAME} PRIVATE plug)
 	if (${BUILD_PROC_SCENE_FORMAT})
 		target_compile_definitions(${BUNDLE_NAME} PRIVATE ARNOLD_HAS_SCENE_FORMAT_API)
 	endif()
+else()
+	# A node_loader that installs no node, so that Arnold doesn't unload the bundle right after loading it (#2857)
+	target_sources(${BUNDLE_NAME} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/bundle_loader.cpp)
 endif()
 
 
@@ -52,6 +61,10 @@ endif()
 
 if (MTOA_BUILD)
 	target_compile_definitions(${BUNDLE_NAME} PUBLIC MTOA_BUILD=1)
+endif()
+
+if (HOUDINI_BUILD)
+	target_compile_definitions(${BUNDLE_NAME} PUBLIC HOUDINI_BUILD=1)
 endif()
 
 target_link_libraries(${BUNDLE_NAME} PRIVATE translator common usdImaging ndrObjects usdImagingArnoldObjects sdr hd hf trace cameraUtil pxOsd)
@@ -81,9 +94,15 @@ endif()
   if (ENABLE_SCENE_INDEX_IN_BUNDLE)                                                                                                                                             
       target_link_libraries(${BUNDLE_NAME} PRIVATE sceneIndexArnoldObjects)                                                                                                     
   endif()
+# The usdArnold schema code (compute extent functions). The usdArnoldObjects target is defined
+# later in schemas/, target names are resolved at generation time.
+if (ENABLE_SCHEMAS_IN_BUNDLE)
+	target_link_libraries(${BUNDLE_NAME} PRIVATE usdArnoldObjects)
+endif()
 
 # Install the Bundle inside a new directory to avoid any collision with other installed plugins
 install(TARGETS ${BUNDLE_NAME} DESTINATION "${PREFIX_BUNDLE}")
+install_symbols(${BUNDLE_NAME} "${PREFIX_BUNDLE}")
 
 # Install procedural usd directory as well - we shouldn't need to install this directory
 #install(DIRECTORY "${USD_LIBRARY_DIR}/usd"
