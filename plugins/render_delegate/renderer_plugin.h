@@ -98,7 +98,16 @@ public:
         HdRendererCreateArgs const& rendererCreateArgs, std::string* reasonWhyNot = nullptr) const override;
 #endif
 
-#if HD_API_VERSION >= 90
+    // GetSceneIndexInputArgs was added in HD_API_VERSION 90 (USD 26.03) and renamed to GetSceneIndexCreateArgs
+    // in HD_API_VERSION 101 (USD 26.08).
+#if HD_API_VERSION >= 101
+    /// Returns the arguments applications should pass to the scene indices they create, following
+    /// HdSceneIndexCreateArgsSchema.
+    ///
+    /// @return Container data source describing motion blur support and the legacy render delegate info.
+    HDARNOLD_API
+    HdContainerDataSourceHandle GetSceneIndexCreateArgs() const override;
+#elif HD_API_VERSION >= 90
     /// Returns the arguments applications should pass to the scene indices they create, following
     /// HdSceneIndexInputArgsSchema.
     ///

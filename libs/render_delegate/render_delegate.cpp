@@ -1718,16 +1718,33 @@ void HdArnoldRenderDelegate::DestroyBprim(HdBprim* bPrim)
     delete bPrim;
 }
 
-TfToken HdArnoldRenderDelegate::GetStaticMaterialBindingPurpose() { return HdTokens->full; }
+namespace {
 
-TfTokenVector HdArnoldRenderDelegate::GetStaticMaterialRenderContexts()
+TfToken _MaterialBindingPurpose() { return HdTokens->full; }
+
+TfTokenVector _MaterialRenderContexts() { return {_tokens->arnold, str::t_mtlx}; }
+
+} // namespace
+
+TfToken HdArnoldRenderDelegate::GetMaterialBindingPurpose() const { return _MaterialBindingPurpose(); }
+
+TfTokenVector HdArnoldRenderDelegate::GetMaterialRenderContexts() const { return _MaterialRenderContexts(); }
+
+#if HD_API_VERSION >= 90
+HdRenderDelegateInfo HdArnoldRenderDelegate::GetRenderDelegateInfo()
 {
-    return {_tokens->arnold, str::t_mtlx};
+    HdRenderDelegateInfo info{};
+    info.materialBindingPurpose = _MaterialBindingPurpose();
+    info.materialRenderContexts = _MaterialRenderContexts();
+    // renderSettingsNamespaces, isPrimvarFilteringNeeded and shaderSourceTypes keep the HdRenderDelegate
+    // defaults (empty, false, empty), as HdArnoldRenderDelegate doesn't override those functions.
+    info.isPrimvarFilteringNeeded = false;
+    const TfTokenVector& sprimTypes = _SupportedSprimTypes();
+    info.isCoordSysSupported =
+        std::find(sprimTypes.begin(), sprimTypes.end(), HdPrimTypeTokens->coordSys) != sprimTypes.end();
+    return info;
 }
-
-TfToken HdArnoldRenderDelegate::GetMaterialBindingPurpose() const { return GetStaticMaterialBindingPurpose(); }
-
-TfTokenVector HdArnoldRenderDelegate::GetMaterialRenderContexts() const { return GetStaticMaterialRenderContexts(); }
+#endif
 
 AtString HdArnoldRenderDelegate::GetLocalNodeName(const AtString& name) const
 {

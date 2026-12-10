@@ -10,7 +10,7 @@
 - [usd#2796](https://github.com/Autodesk/arnold-usd/issues/2796) - Update the usd procedural incrementally when the frame changes in interactive sessions, instead of reloading it
 - [usd#2799](https://github.com/Autodesk/arnold-usd/issues/2799) - Support UsdLux `light:filters` on lights and mesh lights in the hydra render delegate and the usd procedural
 - [usd#2866](https://github.com/Autodesk/arnold-usd/issues/2866) - Support camera transform render settings
-- [usd#2906](https://github.com/Autodesk/arnold-usd/issues/2906) - Implement `HdRendererPlugin::GetSceneIndexInputArgs` in the Hydra renderer plugin
+- [usd#2906](https://github.com/Autodesk/arnold-usd/issues/2906) - Implement `HdRendererPlugin::GetSceneIndexInputArgs` (`GetSceneIndexCreateArgs` with USD 26.08 and later) in the Hydra renderer plugin. With the legacy `UsdImagingDelegate` adapted to scene indices, the `full` material binding purpose, the `arnold` and `mtlx` material networks and coordSys prims are now used as with the render delegate
 
 ### Bug fixes
 

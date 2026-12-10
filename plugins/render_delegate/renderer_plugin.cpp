@@ -32,10 +32,17 @@
 #include "renderer_plugin.h"
 
 #include <pxr/imaging/hd/rendererPluginRegistry.h>
+// HdRendererPlugin::GetSceneIndexInputArgs and HdSceneIndexInputArgsSchema were added in HD_API_VERSION 90
+// (USD 26.03), then renamed to GetSceneIndexCreateArgs and HdSceneIndexCreateArgsSchema in HD_API_VERSION 101
+// (USD 26.08). Both schemas have the same fields.
+#if HD_API_VERSION >= 101
+#include <pxr/imaging/hd/sceneIndexCreateArgsSchema.h>
+#elif HD_API_VERSION >= 90
+#include <pxr/imaging/hd/sceneIndexInputArgsSchema.h>
+#endif
 #if HD_API_VERSION >= 90
 #include <pxr/imaging/hd/renderDelegateInfo.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
-#include <pxr/imaging/hd/sceneIndexInputArgsSchema.h>
 #endif
 
 #include "render_delegate.h"
@@ -149,22 +156,32 @@ bool HdArnoldRendererPlugin::IsSupported(
 #endif
 
 #if HD_API_VERSION >= 90
-HdContainerDataSourceHandle HdArnoldRendererPlugin::GetSceneIndexInputArgs() const
-{
-    HdRenderDelegateInfo info;
-    info.materialBindingPurpose = HdArnoldRenderDelegate::GetStaticMaterialBindingPurpose();
-    info.materialRenderContexts = HdArnoldRenderDelegate::GetStaticMaterialRenderContexts();
-    // The other fields match the defaults of HdRenderDelegate, which HdArnoldRenderDelegate doesn't override.
-    info.isPrimvarFilteringNeeded = false;
-    info.isCoordSysSupported = true;
+namespace {
 
+#if HD_API_VERSION >= 101
+using _SceneIndexArgsSchema = HdSceneIndexCreateArgsSchema;
+#else
+using _SceneIndexArgsSchema = HdSceneIndexInputArgsSchema;
+#endif
+
+HdContainerDataSourceHandle _SceneIndexArgs()
+{
     const auto boolDataSource = [](bool value) { return HdRetainedTypedSampledDataSource<bool>::New(value); };
-    return HdSceneIndexInputArgsSchema::Builder()
+    return _SceneIndexArgsSchema::Builder()
         .SetMotionBlurSupport(boolDataSource(true))
         .SetCameraMotionBlurSupport(boolDataSource(true))
-        .SetLegacyRenderDelegateInfo(HdRetainedTypedSampledDataSource<HdRenderDelegateInfo>::New(info))
+        .SetLegacyRenderDelegateInfo(
+            HdRetainedTypedSampledDataSource<HdRenderDelegateInfo>::New(HdArnoldRenderDelegate::GetRenderDelegateInfo()))
         .Build();
 }
+
+} // namespace
+
+#if HD_API_VERSION >= 101
+HdContainerDataSourceHandle HdArnoldRendererPlugin::GetSceneIndexCreateArgs() const { return _SceneIndexArgs(); }
+#else
+HdContainerDataSourceHandle HdArnoldRendererPlugin::GetSceneIndexInputArgs() const { return _SceneIndexArgs(); }
 #endif
+#endif // HD_API_VERSION >= 90
 
 PXR_NAMESPACE_CLOSE_SCOPE

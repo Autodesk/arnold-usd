@@ -44,7 +44,11 @@
 #include <pxr/imaging/hd/renderDelegate.h>
 #include <pxr/imaging/hd/renderThread.h>
 #include <pxr/imaging/hd/resourceRegistry.h>
+#include <pxr/imaging/hd/version.h>
 #include <pxr/imaging/hgi/hgi.h>
+#if HD_API_VERSION >= 90
+#include <pxr/imaging/hd/renderDelegateInfo.h>
+#endif
 
 #include <tbb/concurrent_queue.h>
 #include <algorithm>
@@ -273,12 +277,6 @@ public:
     /// @return Name of the preferred material binding.
     HDARNOLD_API
     TfToken GetMaterialBindingPurpose() const override;
-    /// Static version of GetMaterialBindingPurpose, usable without a render delegate instance.
-    HDARNOLD_API
-    static TfToken GetStaticMaterialBindingPurpose();
-    /// Static version of GetMaterialRenderContexts, usable without a render delegate instance.
-    HDARNOLD_API
-    static TfTokenVector GetStaticMaterialRenderContexts();
     /// Returns a list, in decending order of preference, that can be used to
     /// select among multiple material network implementations. The default
     /// list contains an empty token.
@@ -288,6 +286,19 @@ public:
     /// @return List of material render contexts.
     HDARNOLD_API
     TfTokenVector GetMaterialRenderContexts() const override;
+#if HD_API_VERSION >= 90
+    /// Returns the render delegate info matching what an HdArnoldRenderDelegate instance reports,
+    /// usable without creating one. HdArnoldRendererPlugin advertises it to the scene indices
+    /// created before the render delegate.
+    ///
+    /// Keep it in sync with the HdRenderDelegate overrides it mirrors: GetMaterialBindingPurpose,
+    /// GetMaterialRenderContexts, GetRenderSettingsNamespaces, IsPrimvarFilteringNeeded,
+    /// GetShaderSourceTypes and IsCoordSysSupported.
+    ///
+    /// @return The render delegate info.
+    HDARNOLD_API
+    static HdRenderDelegateInfo GetRenderDelegateInfo();
+#endif
     /// Suffixes Node names with the Render Delegate's paths.
     ///
     /// @param name Name of the Node.
