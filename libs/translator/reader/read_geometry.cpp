@@ -2148,21 +2148,13 @@ AtNode* UsdArnoldReadVolume::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
     // Since Arnold 7.5.4.0, AiVolumeFileGetChannelTypes lets us know if a given vdb grid stores
     // OpenVDB points rather than a regular volume/SDF grid. Arnold volume nodes can't render
     // points grids, so those are routed to a dedicated points node instead (#2740). The query
-    // reopens and reparses the whole file, so its result is cached per filename.
+    // reopens and reparses the whole file, so its result is cached per filename. Prims are read
+    // in parallel, and the query isn't thread-safe, see ArnoldUsdGetVolumeFileChannelTypes (#2883).
     std::unordered_map<std::string, std::unordered_map<std::string, int>> channelTypesCache;
     auto getChannelType = [&channelTypesCache](const std::string &file, const std::string &grid) -> int {
         auto cacheIt = channelTypesCache.find(file);
         if (cacheIt == channelTypesCache.end()) {
-            std::unordered_map<std::string, int> types;
-            AtArray *channels = AiVolumeFileGetChannels(file.c_str());
-            AtArray *channelTypes = AiVolumeFileGetChannelTypes(file.c_str());
-            if (channels != nullptr && channelTypes != nullptr) {
-                const unsigned numChannels = AiArrayGetNumElements(channels);
-                for (unsigned i = 0; i < numChannels; ++i) {
-                    types[AiArrayGetStr(channels, i).c_str()] = AiArrayGetInt(channelTypes, i);
-                }
-            }
-            cacheIt = channelTypesCache.emplace(file, std::move(types)).first;
+            cacheIt = channelTypesCache.emplace(file, ArnoldUsdGetVolumeFileChannelTypes(file)).first;
         }
         auto typeIt = cacheIt->second.find(grid);
         return typeIt == cacheIt->second.end() ? AI_VOLUME_CHANNEL_TYPE_UNKNOWN : typeIt->second;
