@@ -209,6 +209,10 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
     int unassignedShadersIndex = 1;
 
     if (_mask & shadersMask) {
+        // Shaders written in this loop can also mark other shaders as required (e.g. through
+        // string user data or operator inputs), possibly after the target was already iterated.
+        // So we only author the node graph terminals once all the shaders have been written (#2510)
+        std::vector<AtNode *> writtenShaders;
         iter = AiUniverseGetNodeIterator(_universe, shadersMask & _mask);
         while (!AiNodeIteratorFinished(iter)) {
             AtNode *node = AiNodeIteratorGetNext(iter);
@@ -218,37 +222,38 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
                 continue;
 
             WritePrimitive(node);
-
-            if (_requiredShaders.find(node) != _requiredShaders.end()) {
-                unassignedShaders = _stage->GetPrimAtPath(unassignedShadersPath);
-                if (!unassignedShaders) {
-                    unassignedShaders = _stage->DefinePrim(unassignedShadersPath, str::t_ArnoldNodeGraph);
-                    // Author the local path under primvars:arnold:name so the
-                    // prim can still be resolved when this file is referenced
-                    // and the runtime path gets remapped under a different
-                    // namespace.
-                    unassignedShaders.CreateAttribute(str::t_primvars_arnold_name, SdfValueTypeNames->String, false)
-                        .Set(unassignedShadersStr);
-                }
-
-                std::string terminalName = TfStringPrintf("outputs:arnold:i%d", unassignedShadersIndex++);        
-                // Create the node graph terminal
-                TfToken outputGraphAttr(terminalName);
-                UsdAttribute nodeGraphAttr = unassignedShaders.CreateAttribute(outputGraphAttr, 
-                    SdfValueTypeNames->Token, false);
-
-                std::string targetName = UsdArnoldPrimWriter::GetArnoldNodeName(node, *this);
-                SdfPath targetOutput(targetName + std::string(".outputs:out"));
-                // Connect the node graph terminal to the target shader
-                nodeGraphAttr.AddConnection(targetOutput); 
-
-            }
-            
+            writtenShaders.push_back(node);
         }
         AiNodeIteratorDestroy(iter);
-            
+
+        for (AtNode *node : writtenShaders) {
+            if (_requiredShaders.find(node) == _requiredShaders.end())
+                continue;
+
+            unassignedShaders = _stage->GetPrimAtPath(unassignedShadersPath);
+            if (!unassignedShaders) {
+                unassignedShaders = _stage->DefinePrim(unassignedShadersPath, str::t_ArnoldNodeGraph);
+                // Author the local path under primvars:arnold:name so the
+                // prim can still be resolved when this file is referenced
+                // and the runtime path gets remapped under a different
+                // namespace.
+                unassignedShaders.CreateAttribute(str::t_primvars_arnold_name, SdfValueTypeNames->String, false)
+                    .Set(unassignedShadersStr);
+            }
+
+            std::string terminalName = TfStringPrintf("outputs:arnold:i%d", unassignedShadersIndex++);
+            // Create the node graph terminal
+            TfToken outputGraphAttr(terminalName);
+            UsdAttribute nodeGraphAttr = unassignedShaders.CreateAttribute(outputGraphAttr,
+                SdfValueTypeNames->Token, false);
+
+            std::string targetName = UsdArnoldPrimWriter::GetArnoldNodeName(node, *this);
+            SdfPath targetOutput(targetName + std::string(".outputs:out"));
+            // Connect the node graph terminal to the target shader
+            nodeGraphAttr.AddConnection(targetOutput);
+        }
     }
-    
+
     _universe = nullptr;
 
     // Set the defaultPrim in the current stage (#1063)

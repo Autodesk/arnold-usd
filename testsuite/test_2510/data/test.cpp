@@ -1,21 +1,40 @@
 #include <ai.h>
 
 #include <iostream>
+#include <vector>
 
 namespace {
 
-// The shaders are only referenced by name through string primvars of the mesh,
-// so they're only loaded because the ArnoldUnassignedShaders node graph points at them
-bool CheckScene(const char *step)
+bool CheckShaders(const char *step, const std::vector<const char *> &shaderNames)
 {
     bool success = true;
-    for (const char *shaderName : {"myRefShader", "myRefShaderList"}) {
+    for (const char *shaderName : shaderNames) {
         if (AiNodeLookUpByName(nullptr, AtString(shaderName)) == nullptr) {
             std::cerr << step << ": shader " << shaderName << " not found" << std::endl;
             success = false;
         }
     }
     return success;
+}
+
+// The shaders are only referenced by name through string primvars of the mesh,
+// so they're only loaded because the ArnoldUnassignedShaders node graph points at them
+const std::vector<const char *> s_sceneShaders = {"myRefShader", "myRefShaderList", "myRefShaderUniform"};
+
+// shaderB is only referenced by name through a string primvar of shaderA, which is
+// itself only referenced by a string primvar of the mesh. shaderB is created first,
+// so it is iterated before shaderA marks it as required when writing the shaders
+const std::vector<const char *> s_chainShaders = {"shaderA", "shaderB"};
+
+void CreateChainScene()
+{
+    AiNode(nullptr, AtString("flat"), AtString("shaderB"));
+    AtNode *shaderA = AiNode(nullptr, AtString("flat"), AtString("shaderA"));
+    AiNodeDeclare(shaderA, AtString("ref"), "constant STRING");
+    AiNodeSetStr(shaderA, AtString("ref"), AtString("shaderB"));
+    AtNode *mesh = AiNode(nullptr, AtString("polymesh"), AtString("mesh"));
+    AiNodeDeclare(mesh, AtString("ref"), "constant STRING");
+    AiNodeSetStr(mesh, AtString("ref"), AtString("shaderA"));
 }
 
 } // namespace
@@ -25,7 +44,7 @@ int main(int argc, char **argv)
     AiBegin();
     AiMsgSetConsoleFlags(nullptr, AI_LOG_ALL);
     AiSceneLoad(nullptr, "test.usda", nullptr);
-    bool success = CheckScene("test.usda");
+    bool success = CheckShaders("test.usda", s_sceneShaders);
     AiSceneWrite(nullptr, "scene.usda", nullptr);
     AiEnd();
 
@@ -33,7 +52,19 @@ int main(int argc, char **argv)
     AiBegin();
     AiMsgSetConsoleFlags(nullptr, AI_LOG_ALL);
     AiSceneLoad(nullptr, "scene.usda", nullptr);
-    success &= CheckScene("scene.usda");
+    success &= CheckShaders("scene.usda", s_sceneShaders);
+    AiEnd();
+
+    AiBegin();
+    AiMsgSetConsoleFlags(nullptr, AI_LOG_ALL);
+    CreateChainScene();
+    AiSceneWrite(nullptr, "chain.usda", nullptr);
+    AiEnd();
+
+    AiBegin();
+    AiMsgSetConsoleFlags(nullptr, AI_LOG_ALL);
+    AiSceneLoad(nullptr, "chain.usda", nullptr);
+    success &= CheckShaders("chain.usda", s_chainShaders);
     AiEnd();
 
     return success ? 0 : 1;

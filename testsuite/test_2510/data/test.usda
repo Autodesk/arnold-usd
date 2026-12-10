@@ -16,6 +16,9 @@ def Xform "World"
         string primvars:myLabel = "notAShader" (
             interpolation = "constant"
         )
+        string[] primvars:myFaceShader = ["myRefShaderUniform"] (
+            interpolation = "uniform"
+        )
     }
 }
 
@@ -25,6 +28,7 @@ def Scope "mtl"
     {
         token outputs:arnold:i1.connect = </mtl/myRefShader.outputs:out>
         token outputs:arnold:i2.connect = </mtl/myRefShaderList.outputs:out>
+        token outputs:arnold:i3.connect = </mtl/myRefShaderUniform.outputs:out>
     }
 
     def Shader "myRefShader"
@@ -40,6 +44,14 @@ def Scope "mtl"
         uniform token info:id = "arnold:flat"
         string inputs:name = "myRefShaderList"
         color3f inputs:color = (0, 1, 0)
+        token outputs:out
+    }
+
+    def Shader "myRefShaderUniform"
+    {
+        uniform token info:id = "arnold:flat"
+        string inputs:name = "myRefShaderUniform"
+        color3f inputs:color = (0, 0, 1)
         token outputs:out
     }
 }
