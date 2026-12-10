@@ -54,6 +54,8 @@ set_target_properties(usd_proc_guard PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/usd_proc_guard"
     # Not next to the plugin, where Arnold would look at them
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/usd_proc_guard_lib"
+    # Nor built by the Build Solution of Visual Studio, only by the testsuite target
+    EXCLUDE_FROM_DEFAULT_BUILD ON
     FOLDER testsuite)
 
 # ==============================================================================
@@ -75,20 +77,51 @@ set_target_properties(usd_proc_guard PROPERTIES
 # The programs are only built by the testsuite target, all of them whatever tests are run: after the first build,
 # running a test only rebuilds what changed.
 
+#
+# With a shared USD, a process can only have one copy of the render delegate: a second one registers the same USD types
+# and debug symbols again, and USD aborts with "multiple debug symbol definitions for 'HDARNOLD_RENDER_SETTINGS'".
+# Arnold loads the tested procedural in every test, which has a copy when it embeds hydra. So:
+#  - with the bundle, which has the procedural and the render delegate, the 'render_delegate' programs link the
+#    installed bundle, the one Arnold loads, and the 'interactive_usd' program loads it as the procedural and as the
+#    hdArnold USD plugin.
+#  - with a static USD, the procedural's USD and render delegate are private to it, and the 'interactive_usd' program
+#    embeds the procedural.
+#  - with a shared USD and the separate plugins, the procedural must be built without hydra
+#    (ENABLE_HYDRA_IN_USD_PROCEDURAL=OFF): hydra in the procedural needs the hdArnold plugin, which has another copy
+#    of the render delegate. Use the bundle to test hydra in the procedural with a shared USD.
 set(_testsuite_render_delegate_supported OFF)
-if (TARGET render_delegate AND (BUILD_RENDER_DELEGATE OR (BUILD_PROCEDURAL AND ENABLE_HYDRA_IN_USD_PROCEDURAL)))
-    set(_testsuite_render_delegate_supported ON)
-endif ()
 set(_testsuite_interactive_usd_supported OFF)
-if (BUILD_PROCEDURAL AND NOT _testsuite_universal)
-    if (BUILD_WITH_USD_STATIC)
-        # The static procedural only embeds the hydra plugins with ENABLE_HYDRA_IN_USD_PROCEDURAL
-        if (ENABLE_HYDRA_IN_USD_PROCEDURAL AND _testsuite_render_delegate_supported)
-            set(_testsuite_interactive_usd_supported ON)
-        endif ()
-    elseif (BUILD_RENDER_DELEGATE)
+set(_testsuite_two_render_delegates OFF)
+if (BUILD_BUNDLE)
+    set(_testsuite_render_delegate_supported ON)
+    if (ENABLE_PROCEDURAL_IN_BUNDLE)
         set(_testsuite_interactive_usd_supported ON)
     endif ()
+elseif (BUILD_WITH_USD_STATIC)
+    if (TARGET render_delegate AND (BUILD_RENDER_DELEGATE OR ENABLE_HYDRA_IN_USD_PROCEDURAL))
+        set(_testsuite_render_delegate_supported ON)
+    endif ()
+    # The static procedural only embeds the hydra plugins with ENABLE_HYDRA_IN_USD_PROCEDURAL
+    if (ENABLE_HYDRA_IN_USD_PROCEDURAL AND _testsuite_render_delegate_supported)
+        set(_testsuite_interactive_usd_supported ON)
+    endif ()
+elseif (ENABLE_HYDRA_IN_USD_PROCEDURAL)
+    set(_testsuite_two_render_delegates ON)
+    message(WARNING "The testsuite can't test hydra in the procedural with a shared USD and the separate plugins: "
+        "the procedural needs the render delegate plugin, and the two copies of the render delegate can't be loaded "
+        "together. The hydra passes, the interactive_engine tests and the test programs of the 'render_delegate' and "
+        "'interactive_usd' environments are skipped. Build the bundle (BUILD_BUNDLE), or the procedural without hydra "
+        "(ENABLE_HYDRA_IN_USD_PROCEDURAL=OFF), to run them.")
+elseif (BUILD_RENDER_DELEGATE)
+    set(_testsuite_render_delegate_supported ON)
+    set(_testsuite_interactive_usd_supported ON)
+endif ()
+if (_testsuite_universal)
+    set(_testsuite_interactive_usd_supported OFF)
+endif ()
+set(_testsuite_scene_index OFF)
+if (BUILD_SCENE_INDEX_PLUGIN OR (BUILD_BUNDLE AND ENABLE_SCENE_INDEX_IN_BUNDLE))
+    set(_testsuite_scene_index ON)
 endif ()
 
 # The USD libraries of the render delegate, with a shared USD. A static USD is linked whole by the translator library.
@@ -119,10 +152,29 @@ function(_testsuite_link_usd target)
     endif ()
 endfunction()
 
+# Links the render delegate of a program of the 'render_delegate' environment
+function(_testsuite_link_render_delegate target)
+    if (NOT BUILD_BUNDLE)
+        target_link_libraries(${target} PRIVATE render_delegate)
+        return()
+    endif ()
+    # The render delegate of the bundle, which exports its API. Built with the same definitions, as they change its
+    # classes, but without linking a copy of it.
+    target_include_directories(${target} PRIVATE "$<TARGET_PROPERTY:render_delegate,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_compile_definitions(${target} PRIVATE "$<TARGET_PROPERTY:render_delegate,INTERFACE_COMPILE_DEFINITIONS>")
+    target_link_libraries(${target} PRIVATE ArnoldUsdBundle)
+    # The program must load the installed bundle, the one Arnold loads from ARNOLD_PLUGIN_PATH, not the one of the
+    # build folder. On Windows, the runner puts its folder first in PATH.
+    set_target_properties(${target} PROPERTIES BUILD_RPATH "${_testsuite_proc_folder}")
+endfunction()
+
 function(_testsuite_program_properties target output_dir)
     target_include_directories(${target} PRIVATE "${ARNOLD_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/common")
     set_target_properties(${target} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${output_dir}"
+        # Only built by the testsuite target, not by ALL_BUILD (EXCLUDE_FROM_ALL) nor by the Build Solution of Visual
+        # Studio
+        EXCLUDE_FROM_DEFAULT_BUILD ON
         FOLDER testsuite)
 endfunction()
 
@@ -178,7 +230,7 @@ foreach (_cpp IN LISTS _testsuite_test_cpps)
         target_link_libraries(${_target} PRIVATE "${ARNOLD_LIBRARY}")
     elseif (_program_env STREQUAL "render_delegate" AND _testsuite_render_delegate_supported)
         add_executable(${_target} EXCLUDE_FROM_ALL "${_cpp}")
-        target_link_libraries(${_target} PRIVATE render_delegate)
+        _testsuite_link_render_delegate(${_target})
         _testsuite_link_usd(${_target})
     elseif (_program_env STREQUAL "interactive_usd" AND _testsuite_interactive_usd_supported)
         # Linked below in the program shared by these tests, as test_entry_<test>()
@@ -242,7 +294,7 @@ ${_main_tests}    };
         "${CMAKE_CURRENT_BINARY_DIR}/interactive_usd_main.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/common/interactive_usd_test.cpp"
         ${_testsuite_interactive_sources})
-    if (BUILD_SCENE_INDEX_PLUGIN)
+    if (_testsuite_scene_index)
         target_compile_definitions(${_target} PRIVATE ENABLE_SCENE_INDEX)
     endif ()
     if (BUILD_WITH_USD_STATIC)
@@ -265,8 +317,9 @@ ${_main_tests}    };
         endif ()
         target_link_libraries(${_target} PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,render_delegate>")
     else ()
-        # Shared: the program only links USD, and loads the installed procedural and render delegate
-        if (ENABLE_HYDRA_IN_USD_PROCEDURAL)
+        # Shared: the program only links USD, and loads the installed procedural and render delegate, or the bundle
+        # that has both
+        if (BUILD_BUNDLE)
             target_compile_definitions(${_target} PRIVATE INTERACTIVE_USD_PROCEDURAL_HYDRA)
         endif ()
     endif ()
@@ -283,10 +336,26 @@ endif ()
 # Configuration of tools/run_testsuite.py
 # ==============================================================================
 
-set(_testsuite_passes usd hydra)
-if (BUILD_SCENE_INDEX_PLUGIN)
-    list(APPEND _testsuite_passes hydra2)
+# The passes this configuration can't run, with why, for the summary of the runner
+set(_testsuite_passes usd)
+set(_testsuite_passes_not_run "")
+set(_testsuite_skip_groups "")
+if (_testsuite_two_render_delegates)
+    set(_testsuite_two_render_delegates_reason
+        "hydra in the procedural can't be tested with a shared USD and the separate plugins, build the bundle")
+    _testsuite_json_string(_json_reason "${_testsuite_two_render_delegates_reason}")
+    list(APPEND _testsuite_passes_not_run "\"hydra\": ${_json_reason}" "\"hydra2\": ${_json_reason}")
+    list(APPEND _testsuite_skip_groups "\"interactive_engine\": ${_json_reason}")
+else ()
+    list(APPEND _testsuite_passes hydra)
+    if (_testsuite_scene_index)
+        list(APPEND _testsuite_passes hydra2)
+    else ()
+        list(APPEND _testsuite_passes_not_run "\"hydra2\": \"no scene index plugin, see BUILD_SCENE_INDEX_PLUGIN\"")
+    endif ()
 endif ()
+list(JOIN _testsuite_passes_not_run ", " _testsuite_passes_not_run)
+list(JOIN _testsuite_skip_groups ", " _testsuite_skip_groups)
 set(_testsuite_output "${TESTSUITE_OUTPUT}")
 if (NOT _testsuite_output)
     set(_testsuite_output "${CMAKE_BINARY_DIR}/testsuite_results")
@@ -306,11 +375,20 @@ _testsuite_env_var(PREFIX_BIN "${CMAKE_INSTALL_PREFIX}/${PREFIX_BIN}")
 _testsuite_env_var(PREFIX_PROCEDURAL "${_testsuite_proc_folder}")
 # The procedural tested, loaded by Arnold from this folder, and the USD plugins of the schemas
 _testsuite_env_var(TESTSUITE_ARNOLD_PLUGIN_PATH "${_testsuite_proc_folder}")
-_testsuite_env_var(TESTSUITE_PXR_PLUGINPATH_NAME "${CMAKE_INSTALL_PREFIX}/${PREFIX_SCHEMA}" "${_testsuite_proc_folder}")
+# With a shared USD and the separate plugins, also the render delegate plugin, e.g. for the interactive_engine tests
+set(_testsuite_pxr_plugin_paths "${CMAKE_INSTALL_PREFIX}/${PREFIX_SCHEMA}" "${_testsuite_proc_folder}")
+if (NOT BUILD_WITH_USD_STATIC AND NOT BUILD_BUNDLE AND BUILD_RENDER_DELEGATE AND NOT _testsuite_two_render_delegates)
+    list(APPEND _testsuite_pxr_plugin_paths "${CMAKE_INSTALL_PREFIX}/${PREFIX_PLUGINS}")
+endif ()
+_testsuite_env_var(TESTSUITE_PXR_PLUGINPATH_NAME ${_testsuite_pxr_plugin_paths})
 _testsuite_env_var(USD_PROCEDURAL_PATH "${_testsuite_proc_folder}/$<TARGET_FILE_NAME:${_testsuite_proc_target}>")
 _testsuite_env_var(USD_PROCEDURAL_GUARD_PATH "$<TARGET_FILE_DIR:usd_proc_guard>")
 # The arnold USD plugins that the interactive USD tests register, with a shared USD
-_testsuite_env_var(PREFIX_TEST_RENDERDELEGATE "${CMAKE_INSTALL_PREFIX}/${PREFIX_PLUGINS}" "${CMAKE_INSTALL_PREFIX}/${PREFIX_SCHEMA}")
+if (BUILD_BUNDLE)
+    _testsuite_env_var(PREFIX_TEST_RENDERDELEGATE "${_testsuite_proc_folder}" "${CMAKE_INSTALL_PREFIX}/${PREFIX_SCHEMA}")
+else ()
+    _testsuite_env_var(PREFIX_TEST_RENDERDELEGATE "${CMAKE_INSTALL_PREFIX}/${PREFIX_PLUGINS}" "${CMAKE_INSTALL_PREFIX}/${PREFIX_SCHEMA}")
+endif ()
 if (TARGET interactive_engine_readback)
     _testsuite_env_var(INTERACTIVE_ENGINE_READBACK_PATH "${CMAKE_INSTALL_PREFIX}/${PREFIX_TESTSUITE_PYTHON}")
 endif ()
@@ -343,6 +421,8 @@ file(GENERATE OUTPUT "${_testsuite_config}" CONTENT "{
   \"arnold_path\": ${_json_arnold},
   \"output\": ${_json_output},
   \"passes\": ${_json_passes},
+  \"passes_not_run\": {${_testsuite_passes_not_run}},
+  \"skip_groups\": {${_testsuite_skip_groups}},
   \"usd_build_mode\": \"${_testsuite_usd_build_mode}\",
   \"usd_has_python\": ${_json_usd_has_python},
   \"usd_python\": ${_json_usd_python},
@@ -400,6 +480,24 @@ foreach (_tested_target ${_testsuite_proc_target} interactive_engine_readback us
         add_dependencies(testsuite ${_tested_target})
     endif ()
 endforeach ()
+
+# The install of the testsuite target installs every target, so it builds what the all target builds. This is done at
+# the end of the configure of the project, once all its targets are declared.
+function(_testsuite_depend_on_all directory)
+    get_property(_targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach (_target IN LISTS _targets)
+        get_target_property(_type ${_target} TYPE)
+        get_target_property(_excluded ${_target} EXCLUDE_FROM_ALL)
+        if (NOT _target STREQUAL "testsuite" AND NOT _type STREQUAL "INTERFACE_LIBRARY" AND NOT _excluded)
+            add_dependencies(testsuite ${_target})
+        endif ()
+    endforeach ()
+    get_property(_subdirectories DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    foreach (_subdirectory IN LISTS _subdirectories)
+        _testsuite_depend_on_all("${_subdirectory}")
+    endforeach ()
+endfunction()
+cmake_language(DEFER DIRECTORY "${PROJECT_SOURCE_DIR}" CALL _testsuite_depend_on_all "${PROJECT_SOURCE_DIR}")
 
 # The other commands of the runner, as the abuild targets of the same names: testlist lists the tests of
 # TESTSUITE_PATTERNS, testgroups the groups, testerrors the tests that failed in the results, and maketest creates the

@@ -289,7 +289,16 @@ With a POSIX shell:
 TESTSUITE_PATTERNS="test_1234 test_1235" cmake --build build --target testsuite
 ~~~
 
-The tests whose `data/test.cpp` is a program are built by the `testsuite` target, all of them, whatever tests run. The interactive USD tests (`program_env` `interactive_usd`) share a single program.
+The tests whose `data/test.cpp` is a program are built by the `testsuite` target, all of them, whatever tests run. The interactive USD tests (`program_env` `interactive_usd`) share a single program. The programs aren't built by the `all` target, nor by the Build Solution of Visual Studio.
+
+What runs depends on the configuration, as a process can only have one copy of the render delegate with a shared USD:
+
+- With a static USD, everything runs. The `interactive_usd` program needs hydra in the procedural (`ENABLE_HYDRA_IN_USD_PROCEDURAL`).
+- With the bundle (`BUILD_BUNDLE`), everything runs. The `render_delegate` test programs use the render delegate of the installed bundle, and the `interactive_usd` one needs the procedural in the bundle (`ENABLE_PROCEDURAL_IN_BUNDLE`).
+- With a shared USD and the separate plugins, the procedural must be built without hydra (`ENABLE_HYDRA_IN_USD_PROCEDURAL=OFF`) to run the `render_delegate` and `interactive_usd` programs and the `interactive_engine` tests. With hydra in the procedural, these and the hydra passes are skipped, as the procedural would need the render delegate plugin, which has another copy of the render delegate: build the bundle to test hydra in the procedural with a shared USD.
+- The `hydra2` pass needs the scene index plugin (`BUILD_SCENE_INDEX_PLUGIN`, or `ENABLE_SCENE_INDEX_IN_BUNDLE` with the bundle).
+
+At the end of a run, a warning lists the tests and passes that the configuration didn't run.
 
 The `testlist`, `testgroups` and `testerrors` targets list the tests of `TESTSUITE_PATTERNS`, the groups of tests, and the tests that didn't pass in the results folder. The `maketest` target creates the test named by the `TESTSUITE_TEST` environment variable (e.g. `test_2900`) from the templates of `testsuite/common`.
 

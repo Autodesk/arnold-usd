@@ -129,10 +129,33 @@ def load_testsuite(config, options, skip_groups=None):
     return Testsuite.load(config['source'], tools, passes, skip_groups, programs)
 
 
+def print_config_skips(testsuite, config, passes):
+    '''A summary of what this configuration doesn't run, after the results, so that a run that passes isn't mistaken
+    for one testing everything'''
+    lines = []
+    for reason, tests in getattr(testsuite, 'config_skips', []):
+        lines.append('  {} test(s) need {}: {}'.format(len(tests), reason, ' '.join(tests)))
+    for name, reason in sorted(config.get('passes_not_run', {}).items()):
+        if name not in passes:
+            lines.append("  the '{}' pass isn't run: {}".format(name, reason))
+    if not lines:
+        return
+    system.print_safe('WARNING: this configuration doesn\'t run all the selected tests, see testsuite/CMakeLists.txt:',
+        flush=True)
+    for line in lines:
+        system.print_safe(line, flush=True)
+
+
 def command_run(config, options, patterns):
     usd_python = config.get('usd_python') or ''
-    reason = interactive_engine_unsupported_reason(config, usd_python)
-    testsuite = load_testsuite(config, options, {'interactive_engine': reason} if reason else None)
+    # The groups that this configuration can't run, from testsuite/CMakeLists.txt, and the interactive_engine group
+    # when its python tests can't run
+    skip_groups = dict(config.get('skip_groups', {}))
+    if 'interactive_engine' not in skip_groups:
+        reason = interactive_engine_unsupported_reason(config, usd_python)
+        if reason:
+            skip_groups['interactive_engine'] = reason
+    testsuite = load_testsuite(config, options, skip_groups)
 
     target = os.path.abspath(options.get('output'))
     workers = int(options.get('workers', 1))
@@ -160,6 +183,7 @@ def command_run(config, options, patterns):
         clean=False)
     if not testsuite.tests_prepared:
         print('ERROR: No tests found matching "{}"'.format(' '.join(patterns)))
+        print_config_skips(testsuite, config, testsuite.passes)
         return 1
     # The tests can use the files of the common folder from the results folder (e.g. ../common)
     shutil.copytree(os.path.join(testsuite.source, 'common'), os.path.join(target, 'common'), dirs_exist_ok=True)
@@ -171,6 +195,7 @@ def command_run(config, options, patterns):
     if len(testsuite.tests_prepared) == 1:
         # As abuild, no report for a test run alone, whose output was shown
         test = testsuite.tests[testsuite.tests_prepared[0]]
+        print_config_skips(testsuite, config, testsuite.passes)
         return 0 if test.status in (Test.Status.OK, Test.Status.SKIPPED) else 1
     testsuite.report_json()
     junit_name = options.get('junit_name')
@@ -179,6 +204,7 @@ def command_run(config, options, patterns):
     testsuite.report_html(only_failed_tests=to_bool(options.get('report_only_failed', False)))
     system.print_safe(testsuite.report_text(), flush=True)
     system.print_safe('View testsuite results at: file://{}'.format(os.path.join(target, 'index.html')), flush=True)
+    print_config_skips(testsuite, config, testsuite.passes)
     return 1 if testsuite.failed(float(options.get('instability_threshold', 0.1)), verbose=True) else 0
 
 
