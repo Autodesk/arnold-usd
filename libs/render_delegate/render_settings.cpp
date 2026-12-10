@@ -52,6 +52,7 @@
 
 #include "render_delegate.h"
 #include "node_graph.h"
+#include "reader.h"
 #include "render_param.h"
 #include "utils.h"
 
@@ -235,6 +236,17 @@ void HdArnoldRenderSettings::_UpdateArnoldOptions(HdSceneDelegate* sceneDelegate
             }
             _MergeAovShaders(options, aovShaders);
 
+        } else if (nameStr == str::log_verbosity || nameStr == str::log_file) {
+            // The log settings aren't options parameters, the render delegate applies them.
+            // As in ReadRenderSettings, they're ignored when set in the kick command line
+            HydraArnoldReader* reader = _renderDelegate->GetReader();
+            const std::string commandLine = reader ? reader->GetCommandLine() : std::string();
+            if (nameStr == str::log_verbosity) {
+                if (commandLine.find(" -v ") == std::string::npos)
+                    _renderDelegate->SetRenderSetting(str::t_log_verbosity, VtValue(VtValueGetInt(value)));
+            } else if (commandLine.find(" -logfile ") == std::string::npos) {
+                _renderDelegate->SetRenderSetting(str::t_log_file, VtValue(VtValueGetString(value)));
+            }
         } else {
 
             // Convert VtValue to Arnold parameter
