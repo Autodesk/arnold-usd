@@ -1,0 +1,19 @@
+scene_get_assets keeps the composition arcs of the unused nodes with ignore_unused
+
+The assets of a scene are queried with AiSceneGetAssetIterator and the ignore_unused parameter. The usd scene format
+skips the assets of the attributes of the nodes that are not used, but the composition arcs (references and payloads) are
+always kept: the stage composes them whether or not the prim is rendered, so a farm that uploads only the returned
+assets would get unresolved layer errors when it opens the stage.
+
+The scene has a material bound to a sphere with a texture, and three orphan prims that are not bound to any shape:
+one with a texture, one with a payload of orphan_payload.usda that defines a material with a texture, and a prim that
+references orphan_reference.usda. That layer has an unused material with a texture, and a mesh bound to another material
+with a texture (layer_used.png), so a layer that is only reachable from an unused node still contains a used asset.
+
+Without ignore_unused all the assets are returned. With ignore_unused the textures of the orphan materials are skipped,
+including the ones of the unused materials of the referenced and payload layers, but orphan_reference.usda and
+orphan_payload.usda are still returned, and so is layer_used.png, the texture of the mesh of the referenced layer.
+
+author: peter.horvath@autodesk.com
+
+PARAMS: {}
