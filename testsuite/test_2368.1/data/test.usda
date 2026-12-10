@@ -14,8 +14,9 @@ def Camera "camera"
 }
 
 # A uniform color primvar with uint[] indices, read by a flat shader. The last
-# face is a hole, so the uniform values are filtered as well. The 3 remaining
-# faces are blue, red and green from left to right.
+# face is a hole, removed from the topology of this non-subdivided mesh, so the
+# uniform indices are filtered as well. The 3 remaining faces are blue, red
+# and green from left to right.
 def Mesh "uniform" (
     prepend apiSchemas = ["MaterialBindingAPI"]
 )
@@ -29,6 +30,7 @@ def Mesh "uniform" (
         interpolation = "uniform"
     )
     uint[] primvars:faceColor:indices = [2, 0, 1, 1]
+    uniform token subdivisionScheme = "none"
     double3 xformOp:translate = (0, 0.25, 0)
     uniform token[] xformOpOrder = ["xformOp:translate"]
 }
