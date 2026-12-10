@@ -746,7 +746,10 @@ void HdArnoldGetPrimvars(
     
             VtIntArray valueIndices;
             const auto value = delegate->GetIndexedPrimvar(id, primvarDesc.name, &valueIndices);
-            if (valueIndices.empty() && !value.IsEmpty() && primvarDesc.interpolation != HdInterpolationConstant) {
+            // The descriptor is flagged as indexed whatever the type of the authored indices, so this
+            // only falls back for indexed primvars whose indices couldn't be returned as int[].
+            if (primvarDesc.indexed && valueIndices.empty() && !value.IsEmpty() &&
+                primvarDesc.interpolation != HdInterpolationConstant) {
                 _GetUIntPrimvarIndices(
                     delegate, id, primvarDesc.name, primDataSource, primDataSourceFetched, valueIndices);
             }
