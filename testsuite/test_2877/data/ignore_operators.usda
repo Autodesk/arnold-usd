@@ -1,0 +1,12 @@
+#usda 1.0
+(
+    subLayers = [@./imagers_operators.usda@]
+)
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        bool arnold:ignore_operators = 1
+    }
+}
