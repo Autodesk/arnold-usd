@@ -90,6 +90,9 @@ void ArnoldUsdCheckForSdfPathVectorValue(const VtValue& value, F&& f)
 }
 
 ARCH_HIDDEN
+int ArnoldUsdGetLogFlagsFromVerbosity(int verbosity);
+
+ARCH_HIDDEN
 int ArnoldUsdGetLogVerbosityFromFlags(int flags);
 
 void ArnoldUsdApplyParentMatrix(AtNode *child, const AtNode *parent);

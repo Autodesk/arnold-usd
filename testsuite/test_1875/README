@@ -1,0 +1,11 @@
+Show errors when the render settings set arnold:global:log:verbosity
+
+The log verbosity read from the render settings was converted as if it was a
+set of log flags, so the error messages were dropped from the console and the
+log file.
+
+See #1875
+
+author: sebastien.ortega
+
+PARAMS: {}
