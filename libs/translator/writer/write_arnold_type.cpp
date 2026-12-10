@@ -17,12 +17,15 @@
 // limitations under the License.
 #include "write_arnold_type.h"
 
+#include <constant_strings.h>
+
 #include <ai.h>
 
 #include <pxr/usd/usdShade/material.h>
 #include <pxr/usd/usdShade/shader.h>
 #include <pxr/usd/usdGeom/boundable.h>
 
+#include <pxr/base/tf/pathUtils.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/matrix4f.h>
 
@@ -120,6 +123,19 @@ void UsdArnoldWriteArnoldType::Write(const AtNode *node, UsdArnoldWriter &writer
         }
     }
     _WriteArnoldParameters(node, writer, prim, "arnold");
+
+    // The usd procedural filename is authored as an asset (#2147). As for image filenames,
+    // we keep the Arnold way of handling relative paths, i.e. relative to the working directory
+    // and the search paths, rather than relative to the layer
+    static const AtString usdStr("usd");
+    if (AiNodeIs(node, usdStr)) {
+        const AtString filename = AiNodeGetStr(node, str::filename);
+        if (!filename.empty() && TfIsRelativePath(std::string(filename.c_str()))) {
+            UsdAttribute filenameAttr = prim.GetAttribute(str::t_arnold_filename);
+            if (filenameAttr)
+                filenameAttr.SetCustomDataByKey(str::t_arnold_relative_path, VtValue(true));
+        }
+    }
 }
 
 void UsdArnoldWriteGinstance::_ProcessInstanceAttribute(

@@ -1,0 +1,12 @@
+ArnoldUsd filename authored as an asset or as a string
+
+An ArnoldUsd prim with an asset-typed arnold:filename, relative to its layer
+(a green sphere on the right), and a legacy ArnoldUsd prim with a string-typed
+arnold:filename (a red cube on the left). Both types must be read. The type
+declared by the schema is checked in test_2147.1.
+
+See #2147
+
+author: sebastien.ortega
+
+PARAMS: {'scene':'scene.usda'}

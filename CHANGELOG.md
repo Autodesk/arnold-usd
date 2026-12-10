@@ -16,6 +16,7 @@
 
 ### Bug fixes
 
+- [usd#2147](https://github.com/Autodesk/arnold-usd/issues/2147) - The `arnold:filename` attribute of the ArnoldUsd schema is now an asset instead of a string, and the USD writer authors it as an asset. Files with a string `arnold:filename` are still supported. A relative filename written by the USD writer gets the `arnold_relative_path` custom data, as image filenames do, so that the usd procedural doesn't remap it relative to the layer when USD can't resolve it
 - [usd#2808](https://github.com/Autodesk/arnold-usd/issues/2808) - Fix turnable clipping plane computation for small objects. 
 - [usd#2793](https://github.com/Autodesk/arnold-usd/issues/2793) - Fix a crash in the ArnoldUsdBundle procedural when HdArnoldRendererPlugin cannot be found, and register the bundle plugInfo files automatically
 - [usd#2343](https://github.com/Autodesk/arnold-usd/issues/2343) - Fix a crash in the usd procedural with the Hydra reader when its render buffers are destroyed with the Arnold universe

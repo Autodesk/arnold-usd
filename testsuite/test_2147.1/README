@@ -1,0 +1,12 @@
+The ArnoldUsd schema and the USD writer use an asset for the usd procedural filename
+
+The ArnoldUsd class of the generated schema must declare arnold:filename as an
+asset. A usd procedural node of an ass file is resaved as usda, its filename must
+be authored as an asset attribute arnold:filename of the ArnoldUsd prim, with the
+arnold_relative_path custom data since the path is relative.
+
+See #2147
+
+author: sebastien.ortega
+
+PARAMS: {}
