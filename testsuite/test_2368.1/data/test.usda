@@ -1,0 +1,90 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Camera "camera"
+{
+    float focalLength = 50
+    float horizontalAperture = 41.4214
+    float verticalAperture = 41.4214
+    double3 xformOp:translate = (0, 0, 6)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+# A uniform color primvar with uint[] indices, read by a flat shader. The last
+# face is a hole, so the uniform values are filtered as well. The 3 remaining
+# faces are blue, red and green from left to right.
+def Mesh "uniform" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </mtl/color>
+    int[] faceVertexCounts = [4, 4, 4, 4]
+    int[] faceVertexIndices = [0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 8, 9, 7]
+    int[] holeIndices = [3]
+    point3f[] points = [(-1.5, 0, 0), (-0.5, 0, 0), (0.5, 0, 0), (1.5, 0, 0), (-1.5, 1, 0), (-0.5, 1, 0), (0.5, 1, 0), (1.5, 1, 0), (2.5, 0, 0), (2.5, 1, 0)]
+    color3f[] primvars:faceColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (
+        interpolation = "uniform"
+    )
+    uint[] primvars:faceColor:indices = [2, 0, 1, 1]
+    double3 xformOp:translate = (0, 0.25, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+# faceVarying normals with uint[] indices, displayed by a utility shader in
+# normal mode. The left face points to -x and the right face to +x, so each
+# face has a single, different color.
+def Mesh "normals" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </mtl/normal>
+    int[] faceVertexCounts = [4, 4]
+    int[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4]
+    point3f[] points = [(-1.5, 0, 0), (0, 0, 0), (1.5, 0, 0), (-1.5, 1, 0), (0, 1, 0), (1.5, 1, 0)]
+    normal3f[] primvars:normals = [(-0.6, 0, 0.8), (0.6, 0, 0.8)] (
+        interpolation = "faceVarying"
+    )
+    uint[] primvars:normals:indices = [0, 0, 0, 0, 1, 1, 1, 1]
+    uniform token subdivisionScheme = "none"
+    double3 xformOp:translate = (0, -1.25, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Scope "mtl"
+{
+    def Material "color"
+    {
+        token outputs:arnold:surface.connect = </mtl/color/flat.outputs:out>
+
+        def Shader "flat"
+        {
+            uniform token info:id = "arnold:flat"
+            color3f inputs:color.connect = </mtl/color/user_data.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "user_data"
+        {
+            uniform token info:id = "arnold:user_data_rgb"
+            string inputs:attribute = "faceColor"
+            color3f inputs:default = (0, 0, 0)
+            color3f outputs:out
+        }
+    }
+
+    def Material "normal"
+    {
+        token outputs:arnold:surface.connect = </mtl/normal/utility.outputs:out>
+
+        def Shader "utility"
+        {
+            uniform token info:id = "arnold:utility"
+            custom string inputs:color_mode = "n"
+            custom string inputs:shade_mode = "flat"
+            token outputs:out
+        }
+    }
+}

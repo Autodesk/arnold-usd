@@ -48,6 +48,7 @@
 #include "pxr/imaging/hd/extComputationUtils.h"
 #include <pxr/imaging/hd/dataSource.h>
 #ifdef ENABLE_SCENE_INDEX // Hydra2
+#include <pxr/imaging/hd/dataSourceLegacyPrim.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
 #endif // ENABLE_SCENE_INDEX // Hydra2
 
@@ -686,7 +687,8 @@ bool _GetUIntPrimvarIndices(
     bool& primDataSourceFetched, VtIntArray& indices)
 {
     VtValue value;
-    bool askDelegate = true;
+    // Delegate holding the raw indices attribute, used with Hydra 1.
+    HdSceneDelegate* rawDelegate = delegate;
 #ifdef ENABLE_SCENE_INDEX // Hydra2
     if (!primDataSourceFetched) {
         primDataSourceFetched = true;
@@ -695,28 +697,38 @@ bool _GetUIntPrimvarIndices(
         }
     }
     if (primDataSource) {
-        // With Hydra 2, the indices data source holds the authored uint array. Without an indices
-        // data source, the primvar isn't indexed.
-        askDelegate = false;
-        HdContainerDataSourceHandle primvar =
-            HdPrimvarsSchema::GetFromParent(primDataSource).GetPrimvar(name).GetContainer();
-        if (primvar) {
-            if (HdSampledDataSourceHandle ds = HdSampledDataSource::Cast(primvar->Get(HdPrimvarSchemaTokens->indices))) {
-                value = ds->GetValue(0.0f);
-                askDelegate = !value.IsHolding<VtUIntArray>();
+        using SceneDelegateDataSource = HdTypedSampledDataSource<HdSceneDelegate*>;
+        if (SceneDelegateDataSource::Handle sceneDelegateDs =
+                SceneDelegateDataSource::Cast(primDataSource->Get(HdSceneIndexEmulationTokens->sceneDelegate))) {
+            // With Hydra 1, the prim is emulated from the usd imaging delegate. Its indices data source
+            // calls GetIndexedPrimvar again, reading the whole value only to return empty indices, so we
+            // ask the usd imaging delegate directly.
+            rawDelegate = sceneDelegateDs->GetTypedValue(0.0f);
+        } else {
+            // With Hydra 2, the indices data source holds the authored uint array. Without an indices
+            // data source, the primvar isn't indexed.
+            HdContainerDataSourceHandle primvar =
+                HdPrimvarsSchema::GetFromParent(primDataSource).GetPrimvar(name).GetContainer();
+            if (!primvar) {
+                return false;
             }
+            HdSampledDataSourceHandle ds = HdSampledDataSource::Cast(primvar->Get(HdPrimvarSchemaTokens->indices));
+            if (!ds) {
+                return false;
+            }
+            value = ds->GetValue(0.0f);
+            rawDelegate = nullptr;
         }
     }
 #else
     TF_UNUSED(primDataSource);
     TF_UNUSED(primDataSourceFetched);
 #endif // ENABLE_SCENE_INDEX // Hydra2
-    // With Hydra 1, the emulated indices data source comes from GetIndexedPrimvar and is empty, but the
-    // usd imaging delegate returns the raw indices attribute. It first looks it up as a primvar, which
-    // posts coding errors for the reserved "indices" name, so we discard them.
-    if (askDelegate) {
+    // With Hydra 1, the usd imaging delegate returns the raw indices attribute. It first looks it up as a
+    // primvar, which posts coding errors for the reserved "indices" name, so we discard them.
+    if (rawDelegate) {
         TfErrorMark errorMark;
-        value = delegate->Get(id, TfToken(TfStringPrintf("primvars:%s:indices", name.GetText())));
+        value = rawDelegate->Get(id, TfToken(TfStringPrintf("primvars:%s:indices", name.GetText())));
         errorMark.Clear();
     }
     if (!value.IsHolding<VtUIntArray>()) {

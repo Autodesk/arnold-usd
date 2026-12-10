@@ -1,0 +1,15 @@
+Support uint index values in uniform primvars and normals
+
+Like test_2368, with the primvars that go through other paths in the mesh: a
+uniform color primvar with uint[] indices on a mesh with a hole (blue, red and
+green faces from left to right, the hole on the right), and faceVarying normals
+with uint[] indices (the left face points to -x and the right face to +x, so
+they show two different flat colors in the utility normal mode).
+
+The usd pass (legacy reader) is skipped, it doesn't support uint indices.
+
+See #2368
+
+author: sebastien.ortega
+
+PARAMS: {'scene':'test.usda', 'kick_params':'-c /camera'}
