@@ -57,6 +57,31 @@ std::string ArnoldUsdMakeSnakeCase(const std::string &in)
 }
 
 
+int ArnoldUsdGetLogFlagsFromVerbosity(int verbosity)
+{
+    if (verbosity <= 0) {
+        return 0;
+    }
+    if (verbosity >= 5) {
+        return AI_LOG_ALL & ~AI_LOG_COLOR;
+    }
+
+    int flags = AI_LOG_ERRORS | AI_LOG_TIMESTAMP | AI_LOG_MEMORY | AI_LOG_BACKTRACE;
+
+    if (verbosity >= 2) {
+        flags |= AI_LOG_WARNINGS;
+        if (verbosity >= 3) {
+            // Don't want progress without info, as otherwise it never prints a
+            // "render done" message!
+            flags |= AI_LOG_INFO | AI_LOG_PROGRESS;
+            if (verbosity >= 4) {
+                flags |= AI_LOG_STATS | AI_LOG_PLUGINS;
+            }
+        }
+    }
+    return flags;
+}
+
 int ArnoldUsdGetLogVerbosityFromFlags(int flags)
 {
     // This isn't an exact mapping, as verbosity can't emcompass all possible
