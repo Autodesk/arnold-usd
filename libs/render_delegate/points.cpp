@@ -80,10 +80,13 @@ void HdArnoldPoints::Sync(
 
     auto extrapolatePoints = false;
     if (*dirtyBits & HdChangeTracker::DirtyPrimvar) {
-        HdArnoldGetPrimvars(sceneDelegate, id, *dirtyBits, _primvars);
+        // Remove the values of the primvars that don't exist anymore
+        TfTokenVector removedPrimvars;
+        HdArnoldGetPrimvars(sceneDelegate, id, *dirtyBits, _primvars, nullptr, &removedPrimvars);
         _visibilityFlags.ClearPrimvarFlags();
         _sidednessFlags.ClearPrimvarFlags();
         param.Interrupt();
+        HdArnoldRemovePrimvars(node, removedPrimvars);
 
         // Detect Houdini Gaussian Splats: presence of primvars:GS_Alpha marks the
         // prim as a gaussian splat exported from Houdini.
@@ -185,6 +188,10 @@ void HdArnoldPoints::Sync(
                 }
             }
         }
+
+        // The USD color space of displayColor, unless primvars:arnold:gs_input_color_space overrides it
+        if (isHoudiniGS)
+            HdArnoldSetGaussianSplatColorSpace(node, sceneDelegate, id, _primvars);
 
         UpdateVisibilityAndSidedness();
     }

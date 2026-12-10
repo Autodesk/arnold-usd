@@ -16,6 +16,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 #include "shape.h"
+#include <algorithm>
 #include <pxr/base/trace/trace.h>
 
 #ifdef ENABLE_SCENE_INDEX // Hydra2
@@ -60,7 +61,6 @@ HdArnoldShape::HdArnoldShape(
 {
     if (!shapeType.empty()) {
         _shape = renderDelegate->CreateArnoldNode(shapeType, AtString(id.GetText()));
-        _isInstance = shapeType == str::ginstance;
         _SetPrimId(primId);
     }
 }
@@ -70,18 +70,14 @@ HdArnoldShape::~HdArnoldShape()
     DestroyNodes();
 }
 
-void HdArnoldShape::SetShapeType(const AtString& shapeType, const SdfPath& id, int32_t primId)
+void HdArnoldShape::SetShapeType(const AtString& shapeType, const SdfPath& id, int32_t primId, bool recreate)
 {
-    // An initialized ginstance mutates into a copy of its prototype, so AiNodeIs cannot be
-    // trusted on it, and it cannot be updated nor pointed at another prototype: always
-    // recreate it.
-    if (_shape != nullptr && (_isInstance || !AiNodeIs(_shape, shapeType))) {
+    if (_shape != nullptr && (recreate || !AiNodeIs(_shape, shapeType))) {
         _renderDelegate->DestroyArnoldNode(_shape);
         _shape = nullptr;
     }
     if (_shape == nullptr) {
         _shape = _renderDelegate->CreateArnoldNode(shapeType, AtString(id.GetText()));
-        _isInstance = shapeType == str::ginstance;
         _sharedGeometry = nullptr;
         _hiddenBy = HiddenBy::None;
         // Sync only applies the prim id when it is dirty.
@@ -89,35 +85,109 @@ void HdArnoldShape::SetShapeType(const AtString& shapeType, const SdfPath& id, i
     }
 }
 
-void HdArnoldShape::ConvertToInstanceOf(AtNode* proto, const SdfPath& id, int32_t primId)
-{
-    SetShapeType(str::ginstance, id, primId);
-    // The instance gets its own matrix during Sync.
-    AiNodeSetBool(_shape, str::inherit_xform, false);
-    AiNodeSetPtr(_shape, str::node, proto);
-    _sharedGeometry = proto;
-}
-
 void HdArnoldShape::ReleaseShapeOwnership()
 {
     _shape = nullptr;
-    _isInstance = false;
     _sharedGeometry = nullptr;
 }
 
 void HdArnoldShape::DestroyNodes()
 {
-    for (auto& instancer : _instancers) {
-        _renderDelegate->DestroyArnoldNode(instancer);
-    }
-    _instancers.clear();
+    DestroyInstancers();
     _renderDelegate->DestroyArnoldNode(_shape);
     ReleaseShapeOwnership();
 }
 
+bool HdArnoldShape::DestroyInstancers()
+{
+    _DestroyLightInstancer();
+    if (_instancers.empty())
+        return false;
+    for (auto& instancer : _instancers) {
+        _renderDelegate->DestroyArnoldNode(instancer);
+    }
+    _instancers.clear();
+    return true;
+}
+
+void HdArnoldShape::_DestroyLightInstancer()
+{
+    if (_lightInstancer != nullptr) {
+        _renderDelegate->DestroyArnoldNode(_lightInstancer);
+        _lightInstancer = nullptr;
+    }
+    _lightInstancerDirty = true;
+}
+
+void HdArnoldShape::SetInstancedLight(AtNode* light)
+{
+    if (light == _instancedLight)
+        return;
+    // The light instancer references the previous light, which can be destroyed next.
+    _DestroyLightInstancer();
+    RestoreInstancedLightIntensity();
+    _instancedLight = light;
+    // The shape instances are rebuilt too, as a mesh light requires the instancer-node path.
+    _instancedLightChanged = true;
+}
+
+void HdArnoldShape::RestoreInstancedLightIntensity()
+{
+    if (_instancedLight == nullptr || !_instancedLightIntensityMoved)
+        return;
+    AiNodeSetFlt(_instancedLight, str::intensity, _instancedLightIntensity);
+    _instancedLightIntensityMoved = false;
+    _lightInstancerDirty = true;
+}
+
+void HdArnoldShape::_RebuildLightInstancer(
+    HdArnoldRenderDelegate* renderDelegate, HdSceneDelegate* sceneDelegate, const SdfPath& id,
+    const SdfPath& instancerId)
+{
+    _DestroyLightInstancer();
+    _lightInstancerDirty = false;
+    if (_instancedLight == nullptr)
+        return;
+    // As for the instanced lights (see HdArnoldGenericLight), the prototype light must not emit,
+    // its intensity is given to its instances. It is moved even without instances: the shape
+    // isn't rendered either then.
+    if (!_instancedLightIntensityMoved) {
+        _instancedLightIntensity = AiNodeGetFlt(_instancedLight, str::intensity);
+        AiNodeSetFlt(_instancedLight, str::intensity, 0.f);
+        _instancedLightIntensityMoved = true;
+    }
+    auto* hydraInstancer =
+        dynamic_cast<HdArnoldInstancer*>(sceneDelegate->GetRenderIndex().GetInstancer(instancerId));
+    if (hydraInstancer == nullptr)
+        return;
+    // The Arnold instancer creates, for each instance of a mesh light, an instance of its mesh
+    // which the light instance emits from. The matrix of this mesh instance is the instance
+    // matrix, multiplied by the matrix of the light (the instances inherit the transforms of
+    // their prototypes), and not by the one of the mesh. The light gets the matrix of the mesh,
+    // which it doesn't use otherwise.
+    if (const AtArray* matrices = AiNodeGetArray(_shape, str::matrix))
+        AiNodeSetArray(_instancedLight, str::matrix, AiArrayCopy(matrices));
+    // The instance primvars setting light parameters (e.g. primvars:arnold:light:color) are set
+    // on the light instances, as for the constant ones of the mesh (see HdArnoldMesh::Sync).
+    _lightInstancer = hydraInstancer->CreateFlattenedArnoldInstancer(
+        renderDelegate, id, AtString((id.GetString() + "/light_instancer").c_str()),
+        HdArnoldInstancer::PrimvarFilter::MeshLight);
+    if (_lightInstancer == nullptr)
+        return;
+    AiNodeSetPtr(_lightInstancer, str::nodes, _instancedLight);
+    renderDelegate->TrackRenderTag(_lightInstancer, sceneDelegate->GetRenderTag(id));
+    // An instance intensity replaces the one of the prototype, as the other instance light
+    // parameters do. Otherwise, the instances get the prototype intensity: a single element
+    // applies to all of them. The node is new, so an instance_intensity comes from the primvars.
+    if (AiNodeLookUpUserParameter(_lightInstancer, str::instance_intensity) == nullptr) {
+        AiNodeDeclare(_lightInstancer, str::instance_intensity, str::constantArrayFloat);
+        AiNodeSetArray(_lightInstancer, str::instance_intensity, AiArray(1, 1, AI_TYPE_FLOAT, _instancedLightIntensity));
+    }
+}
+
 void HdArnoldShape::Sync(
     HdRprim* rprim, HdDirtyBits dirtyBits, HdSceneDelegate* sceneDelegate, HdArnoldRenderParamInterrupt& param,
-    bool force)
+    bool force, bool lightGroupsDirty)
 {
     AiProfileBlock("hydra_proc:HdArnoldShape:Sync");
     TRACE_FUNCTION();
@@ -150,12 +220,38 @@ void HdArnoldShape::Sync(
          for (auto &instancer : _instancers) {
              _renderDelegate->TrackRenderTag(instancer, renderTag);
          }
+         if (_lightInstancer != nullptr)
+             _renderDelegate->TrackRenderTag(_lightInstancer, renderTag);
      }
 #endif
 
+    // The shape isn't instanced anymore: its light emits again by itself. Hydra usually inserts
+    // the rprim again in this case, which doesn't need it.
+    if (_instancedLight != nullptr && rprim->GetInstancerId().IsEmpty() &&
+        (_lightInstancer != nullptr || _instancedLightIntensityMoved)) {
+        param.Interrupt();
+        _DestroyLightInstancer();
+        RestoreInstancedLightIntensity();
+    }
+
+    if (_sharedGeometry != nullptr && rprim->GetInstancerId().IsEmpty()) {
+        _SyncSharedGeometryInstancer(dirtyBits, sceneDelegate, param, id, rprim->GetPrimId(), primOriginPath);
+        return;
+    }
+    // A new light must be instanced with the shape, which also changes how the shape is instanced.
+    const bool instancedLightChanged = _instancedLightChanged;
+    _instancedLightChanged = false;
     _SyncInstances(
-        dirtyBits, _renderDelegate, sceneDelegate, param, id, rprim->GetInstancerId(), force, rprim->GetPrimId(),
-        primOriginPath);
+        dirtyBits, _renderDelegate, sceneDelegate, param, id, rprim->GetInstancerId(),
+        force || instancedLightChanged, rprim->GetPrimId(), primOriginPath, lightGroupsDirty);
+    // Rebuild the light instances when the shape ones were rebuilt, when the light parameters
+    // were set again (see RestoreInstancedLightIntensity), or when the shape transform changed.
+    if (dirtyBits & HdChangeTracker::DirtyTransform)
+        _lightInstancerDirty = true;
+    if (_instancedLight != nullptr && _lightInstancerDirty && !rprim->GetInstancerId().IsEmpty()) {
+        param.Interrupt();
+        _RebuildLightInstancer(_renderDelegate, sceneDelegate, id, rprim->GetInstancerId());
+    }
 }
 
 void HdArnoldShape::UpdateRenderTag(HdRprim* rprim, HdSceneDelegate *sceneDelegate, HdArnoldRenderParamInterrupt& param){
@@ -165,6 +261,8 @@ void HdArnoldShape::UpdateRenderTag(HdRprim* rprim, HdSceneDelegate *sceneDelega
     for (auto &instancer : _instancers) {
         _renderDelegate->TrackRenderTag(instancer, renderTag);
     }
+    if (_lightInstancer != nullptr)
+        _renderDelegate->TrackRenderTag(_lightInstancer, renderTag);
 }
 
 void HdArnoldShape::SetVisibility(uint8_t visibility)
@@ -187,6 +285,8 @@ void HdArnoldShape::SetHidden(bool hidden, bool nodeIsShared)
         if (!_instancers.empty()) {
             for (AtNode* instancer : _instancers)
                 AiNodeSetDisabled(instancer, true);
+            if (_lightInstancer != nullptr)
+                AiNodeSetDisabled(_lightInstancer, true);
             _hiddenBy = HiddenBy::Instancers;
         } else if (nodeIsShared) {
             AiNodeSetByte(_shape, str::visibility, 0);
@@ -201,6 +301,8 @@ void HdArnoldShape::SetHidden(bool hidden, bool nodeIsShared)
         case HiddenBy::Instancers:
             for (AtNode* instancer : _instancers)
                 AiNodeSetDisabled(instancer, false);
+            if (_lightInstancer != nullptr)
+                AiNodeSetDisabled(_lightInstancer, false);
             break;
         case HiddenBy::Visibility:
             AiNodeSetByte(_shape, str::visibility, _instancers.empty() ? _visibility : 0);
@@ -213,6 +315,8 @@ void HdArnoldShape::SetHidden(bool hidden, bool nodeIsShared)
             AiNodeSetDisabled(_shape, false);
             for (AtNode* instancer : _instancers)
                 AiNodeSetDisabled(instancer, false);
+            if (_lightInstancer != nullptr)
+                AiNodeSetDisabled(_lightInstancer, false);
             break;
     }
     _hiddenBy = HiddenBy::None;
@@ -266,7 +370,7 @@ void HdArnoldShape::_SetPrimId(int32_t primId)
 void HdArnoldShape::_SyncInstances(
     HdDirtyBits dirtyBits, HdArnoldRenderDelegate* renderDelegate, HdSceneDelegate* sceneDelegate,
     HdArnoldRenderParamInterrupt& param, const SdfPath& id, const SdfPath& instancerId, bool force,
-    int32_t primId, const SdfPath& cryptoObject)
+    int32_t primId, const SdfPath& cryptoObject, bool lightGroupsDirty)
 {
     if (_shape == nullptr)
         return;
@@ -285,7 +389,9 @@ void HdArnoldShape::_SyncInstances(
     const bool instancesChanged = HdChangeTracker::IsInstancerDirty(dirtyBits, id) ||
                                   HdChangeTracker::IsInstanceIndexDirty(dirtyBits, id) || force;
     const bool instancesDirty = instancesChanged || HdChangeTracker::IsPrimvarDirty(dirtyBits, id, HdTokens->points);
-    const bool categoriesDirty = (dirtyBits & HdChangeTracker::DirtyCategories) != 0;
+    // The arnold group primvars of the shape take precedence over the light linking of its categories (#2853), so
+    // their changes apply the light linking again, like a change of the categories.
+    const bool categoriesDirty = (dirtyBits & HdChangeTracker::DirtyCategories) != 0 || lightGroupsDirty;
     if (!instancesDirty && !categoriesDirty) {
         // Visibility still could have changed outside the shape.
         _UpdateInstanceVisibility(param);
@@ -343,13 +449,14 @@ void HdArnoldShape::_SyncInstances(
     param.Interrupt();
 
     // Only an instancer node can reference a shared geometry (geometry deduplication).
+    // The instances of a mesh light are instances of its mesh node made by the Arnold instancer,
+    // which must not be instanced with instance_matrix as well.
     if (_sharedGeometry != nullptr || _forceInstancerNode || _perInstanceLightLinking ||
-        UseArnoldInstancer(sceneDelegate, _renderDelegate, instancer, _shape)) {
+        _instancedLight != nullptr || UseArnoldInstancer(sceneDelegate, _renderDelegate, instancer, _shape)) {
         // First destroy the arnold parent instancers to this mesh
-        for (auto &instancerNode : _instancers) {
-            _renderDelegate->DestroyArnoldNode(instancerNode);
-        }
-        _instancers.clear();
+        DestroyInstancers();
+        // The instance primvars are set on the instancers, drop the ones of the instance_matrix instancing.
+        _UpdateInstancePrimvars({});
 
         // We need to hide the source mesh.
         AiNodeSetByte(_shape, str::visibility, 0);
@@ -360,7 +467,10 @@ void HdArnoldShape::_SyncInstances(
         auto* hydraInstancer = dynamic_cast<HdArnoldInstancer*>(renderIndex.GetInstancer(instancerId));
         if (hydraInstancer == nullptr)
             return;
-        hydraInstancer->CreateArnoldInstancer(renderDelegate, id, _instancers);
+        // The primvars of the mesh light are set on the light instancer (see _RebuildLightInstancer).
+        hydraInstancer->CreateArnoldInstancer(renderDelegate, id, _instancers,
+            _instancedLight != nullptr ? HdArnoldInstancer::PrimvarFilter::NoMeshLight
+                                       : HdArnoldInstancer::PrimvarFilter::All);
 
         const TfToken renderTag = sceneDelegate->GetRenderTag(id);
 
@@ -408,27 +518,112 @@ void HdArnoldShape::_SyncInstances(
     } else
     {
         // The geometry deduplication can switch a shape from the instancer-node path to this
-        // one: drop the previous instancers, and show the shape again which they had hidden.
-        if (!_instancers.empty()) {
-            for (auto &instancerNode : _instancers) {
-                _renderDelegate->DestroyArnoldNode(instancerNode);
-            }
-            _instancers.clear();
-            AiNodeSetByte(_shape, str::visibility, _visibility);
-        }
+        // one: drop the previous instancers, if it did not already. Always show the shape again,
+        // which the instancer-node path or a previous sync of this one could have hidden.
+        DestroyInstancers();
+        AiNodeSetByte(_shape, str::visibility, _visibility);
 
         auto& renderIndex = sceneDelegate->GetRenderIndex();
         // GetInstancer can return a non-HdArnoldInstancer or null, so use dynamic_cast and bail safely.
         auto* instancer = dynamic_cast<HdArnoldInstancer*>(renderIndex.GetInstancer(instancerId));
         if (instancer == nullptr)
             return;
-        if (instancer->ComputeShapeInstancesTransforms(_renderDelegate, id, _shape)) {
+        std::vector<TfToken> instancePrimvars;
+        if (instancer->ComputeShapeInstancesTransforms(_renderDelegate, id, _shape, instancePrimvars)) {
             instancer->ApplyInstancerVisibilityToArnoldNode(_shape);
         } else {
             // hide the source mesh if it doesn't have any instance #2557
             AiNodeSetByte(_shape, str::visibility, 0);
         }
+        // The shape node is kept between the syncs: the instance primvars that were removed must not stay on it.
+        _UpdateInstancePrimvars(std::move(instancePrimvars));
     }
+}
+
+void HdArnoldShape::_UpdateInstancePrimvars(std::vector<TfToken>&& instancePrimvars)
+{
+    for (const TfToken& name : _instancePrimvars) {
+        if (std::find(instancePrimvars.begin(), instancePrimvars.end(), name) != instancePrimvars.end())
+            continue;
+        const AtString nameStr(name.GetText());
+        if (AiNodeLookUpUserParameter(_shape, nameStr) != nullptr)
+            AiNodeResetParameter(_shape, nameStr);
+    }
+    _instancePrimvars = std::move(instancePrimvars);
+}
+
+void HdArnoldShape::_SyncSharedGeometryInstancer(
+    HdDirtyBits dirtyBits, HdSceneDelegate* sceneDelegate, HdArnoldRenderParamInterrupt& param, const SdfPath& id,
+    int32_t primId, const SdfPath& cryptoObject)
+{
+    // What can change the state overridden on the instance. The instancer is destroyed by the
+    // geometry deduplication when the canonical changes (see HdArnoldRprim::_ApplyGeometryDedup).
+    constexpr HdDirtyBits instanceDirtyBits =
+        HdChangeTracker::DirtyTransform | HdChangeTracker::DirtyVisibility | HdChangeTracker::DirtyDoubleSided |
+        HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyCategories | HdChangeTracker::DirtyPrimvar |
+        HdChangeTracker::DirtyPrimID | HdChangeTracker::DirtyInstancer;
+    if (!_instancers.empty() && (dirtyBits & instanceDirtyBits) == 0)
+        return;
+    param.Interrupt();
+    if (_instancers.empty()) {
+        // The instancer is kept and updated in place afterwards: a node can't always be destroyed
+        // while the procedural is expanded, which would leave the name of a new one taken.
+        AtNode* instancer = _renderDelegate->CreateArnoldNode(
+            str::instancer, AtString((id.GetString() + "/shared_geometry_instancer").c_str()));
+        _instancers.push_back(instancer);
+        AiNodeSetPtr(instancer, str::nodes, _sharedGeometry);
+        if (AiNodeLookUpUserParameter(instancer, str::instance_inherit_xform) == nullptr)
+            AiNodeDeclare(instancer, str::instance_inherit_xform, str::constantArrayBool);
+        AiNodeSetArray(instancer, str::instance_inherit_xform, AiArray(1, 1, AI_TYPE_BOOLEAN, false));
+        _renderDelegate->TrackRenderTag(instancer, sceneDelegate->GetRenderTag(id));
+        // The own node only carries the state of the rprim.
+        AiNodeSetByte(_shape, str::visibility, 0);
+    }
+    AtNode* const instancer = _instancers.front();
+    auto setUserArray = [&](const AtString& name, const AtString& declaration, AtArray* value) {
+        if (AiNodeLookUpUserParameter(instancer, name) == nullptr)
+            AiNodeDeclare(instancer, name, declaration);
+        AiNodeSetArray(instancer, name, value);
+    };
+    auto resetUserArray = [&](const AtString& name) {
+        if (AiNodeLookUpUserParameter(instancer, name) != nullptr)
+            AiNodeResetParameter(instancer, name);
+    };
+
+    // The instancer reinitializes, and so rebuilds its instance, when its matrices are set. It
+    // doesn't for all the other parameters, so they are always set along with the matrices.
+    const AtArray* matrices = AiNodeGetArray(_shape, str::matrix);
+    AiNodeSetArray(
+        instancer, str::instance_matrix,
+        matrices != nullptr ? AiArrayCopy(matrices) : AiArray(1, 1, AI_TYPE_MATRIX, AiM4Identity()));
+    // Without transform keys, the instance keeps the motion range of the canonical's deformation.
+    if (matrices != nullptr && AiArrayGetNumKeys(matrices) > 1) {
+        setUserArray(
+            str::instance_motion_start, str::constantArrayFloat,
+            AiArray(1, 1, AI_TYPE_FLOAT, AiNodeGetFlt(_shape, str::motion_start)));
+        setUserArray(
+            str::instance_motion_end, str::constantArrayFloat,
+            AiArray(1, 1, AI_TYPE_FLOAT, AiNodeGetFlt(_shape, str::motion_end)));
+    } else {
+        resetUserArray(str::instance_motion_start);
+        resetUserArray(str::instance_motion_end);
+    }
+    AiNodeSetArray(instancer, str::instance_visibility, AiArray(1, 1, AI_TYPE_BYTE, _visibility));
+    setUserArray(
+        str::instance_sidedness, str::constantArrayByte,
+        AiArray(1, 1, AI_TYPE_BYTE, AiNodeGetByte(_shape, str::sidedness)));
+    // A duplicate has no geometry subsets, so a single surface shader.
+    const AtArray* shaders = AiNodeGetArray(_shape, str::shader);
+    if (shaders != nullptr && AiArrayGetNumElements(shaders) > 0)
+        AiNodeSetArray(instancer, str::instance_shader, AiArray(1, 1, AI_TYPE_NODE, AiArrayGetPtr(shaders, 0)));
+    else
+        AiNodeResetParameter(instancer, str::instance_shader);
+    // The prim id and cryptomatte object name of the canonical would apply otherwise. The
+    // instance is named after the instancer, so the object name defaults to the prim path.
+    setUserArray(str::instance_hydraPrimId, str::constantArrayInt, AiArray(1, 1, AI_TYPE_INT, primId + 1));
+    AtArray* cryptoArray = AiArrayAllocate(1, 1, AI_TYPE_STRING);
+    AiArraySetStr(cryptoArray, 0, AtString(cryptoObject.IsEmpty() ? id.GetText() : cryptoObject.GetText()));
+    setUserArray(str::instance_crypto_object, str::constantArrayString, cryptoArray);
 }
 
 void HdArnoldShape::_UpdateInstanceVisibility(HdArnoldRenderParamInterrupt& param)

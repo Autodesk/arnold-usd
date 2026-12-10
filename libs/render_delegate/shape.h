@@ -50,7 +50,7 @@ public:
 
     /// Destructor for HdArnoldShape.
     ///
-    /// Frees the shape and all the ginstances created.
+    /// Frees the shape and its instancers.
     HDARNOLD_API
     ~HdArnoldShape();
 
@@ -71,38 +71,27 @@ public:
     /// This can happen e.g. with primitives of type ArnoldProceduralCustom
     /// where the node type is an attribute
     ///
-    /// The node is recreated if it is not of @p shapeType, or if it is a ginstance: those
-    /// cannot be reused once initialized.
+    /// The node is recreated if it is not of @p shapeType.
     ///
     /// @param shapeType New node entry for this Arnold shape node
     /// @param id Path to the primitive.
     /// @param primId Prim ID of the owning rprim, applied to a recreated node.
-    void SetShapeType(const AtString& shapeType, const SdfPath& id, int32_t primId);
+    /// @param recreate Recreate the node even if it already has this type, to get an empty node.
+    void SetShapeType(const AtString& shapeType, const SdfPath& id, int32_t primId, bool recreate = false);
 
-    /// Turns this shape into a ginstance of @p proto (geometry deduplication). The instance
-    /// keeps its own transform and surface shader, and shares the geometry of @p proto.
-    ///
-    /// @param proto The canonical Arnold node to instance.
-    /// @param id Path to the primitive.
-    /// @param primId Prim ID of the owning rprim.
-    void ConvertToInstanceOf(AtNode* proto, const SdfPath& id, int32_t primId);
-
-    /// Makes this shape's Arnold instancer reference @p proto instead of this shape's own node
-    /// (geometry deduplication of point-instancer prototypes), or its own node again if null.
+    /// Makes this shape render @p proto instead of its own node (geometry deduplication), or
+    /// its own node again if null. A point-instancer prototype renders it through its Arnold
+    /// instancers, any other shape through a single-instance Arnold instancer of its own (see
+    /// _SyncSharedGeometryInstancer). The own node stays, empty and hidden.
     ///
     /// @param proto The canonical geometry node to instance, or nullptr.
     void SetPrototypeOverride(AtNode* proto) { _sharedGeometry = proto; }
 
-    /// Returns the canonical node this shape renders instead of its own geometry, either as
-    /// a ginstance (ConvertToInstanceOf) or through its instancer (SetPrototypeOverride).
+    /// Returns the canonical node this shape renders instead of its own geometry (see
+    /// SetPrototypeOverride).
     ///
     /// @return The shared geometry node, or nullptr.
     AtNode* GetSharedGeometry() const { return _sharedGeometry; }
-
-    /// Returns true if the Arnold node is a ginstance (see ConvertToInstanceOf).
-    ///
-    /// @return True if the Arnold node is a ginstance.
-    bool IsInstanceNode() const { return _isInstance; }
 
     /// Forgets the Arnold node without destroying it, when its ownership was transferred.
     void ReleaseShapeOwnership();
@@ -110,6 +99,11 @@ public:
     /// Destroys the Arnold node and instancers now, rather than with this shape.
     HDARNOLD_API
     void DestroyNodes();
+
+    /// Destroys the Arnold instancer nodes, which the next instances sync rebuilds. Returns true
+    /// if there were any.
+    HDARNOLD_API
+    bool DestroyInstancers();
 
     /// Hides or shows everything this shape renders through (see HdArnoldRprim::SkipHiddenPrim):
     /// the instancers if any, otherwise the shape node itself. A node shared with other rprims
@@ -135,6 +129,25 @@ public:
     /// @param force Whether to force the Arnold instancer-node path.
     void SetForceInstancerNode(bool force) { _forceInstancerNode = force; }
 
+    /// Sets the light emitting from this shape (the mesh light of a mesh), or nullptr if none.
+    ///
+    /// The light references the shape node, it isn't instanced with it: when the shape is
+    /// instanced, an Arnold instancer of the light is built too, which makes one light per
+    /// instance, each emitting from an instance of the mesh (#2193). The prototype light must
+    /// not emit: its intensity is moved to the light instancer (instance_intensity) as for the
+    /// instanced lights (see HdArnoldGenericLight). It must be called with nullptr before the
+    /// light is destroyed, as the light instancer references it.
+    ///
+    /// @param light The light referencing the shape node, or nullptr.
+    HDARNOLD_API
+    void SetInstancedLight(AtNode* light);
+
+    /// Gives its intensity back to the light set by SetInstancedLight, if it was moved to the
+    /// light instancer. It must be called before the light parameters are set, the next Sync
+    /// moving the intensity to a new light instancer.
+    HDARNOLD_API
+    void RestoreInstancedLightIntensity();
+
     /// Syncs internal data and arnold state with hydra.
     ///
     /// @param rprim Pointer to the Hydra render primitive.
@@ -142,10 +155,11 @@ public:
     /// @param sceneDelegate Pointer to the Hydra scene delegate.
     /// @param param Reference to the HdArnold struct handling interrupt eents.
     /// @param force Whether or not to force recreating instances.
+    /// @param lightGroupsDirty Whether the arnold light or shadow group primvars of the rprim changed.
     HDARNOLD_API
     void Sync(
         HdRprim* rprim, HdDirtyBits dirtyBits, HdSceneDelegate* sceneDelegate, HdArnoldRenderParamInterrupt& param,
-        bool force = false);
+        bool force = false, bool lightGroupsDirty = false);
 
     /// @brief Update the render tag of the rprim
     /// @param rprim 
@@ -192,16 +206,45 @@ protected:
     /// @param force Forces updating of the instances even if they are not dirtied.
     /// @param primId Prim ID of the primitive.
     /// @param cryptoObject Cryptomatte object name of the primitive, if overridden.
+    /// @param lightGroupsDirty The arnold light or shadow group primvars of the primitive changed, which
+    ///  take precedence over the light linking of the instances.
     HDARNOLD_API
     void _SyncInstances(
         HdDirtyBits dirtyBits, HdArnoldRenderDelegate* renderDelegate, HdSceneDelegate* sceneDelegate,
         HdArnoldRenderParamInterrupt& param, const SdfPath& id, const SdfPath& instancerId, bool force,
-        int32_t primId, const SdfPath& cryptoObject);
+        int32_t primId, const SdfPath& cryptoObject, bool lightGroupsDirty);
     /// Checks if existing instance visibility for the first @param count instances.
     ///
     /// @param param Reference to HdArnoldRenderParamInterrupt.
     HDARNOLD_API
     void _UpdateInstanceVisibility(HdArnoldRenderParamInterrupt& param);
+    /// Renders the shared geometry of a shape that is not instanced, through a single-instance
+    /// Arnold instancer. The own node of the shape still receives the state of the rprim, which
+    /// can differ from the canonical's (transform, visibility, sidedness, surface shader), and
+    /// which is overridden on the instance. Everything else is hashed, so the instance can
+    /// inherit it from the canonical.
+    ///
+    /// @param dirtyBits Dirty Bits to sync.
+    /// @param sceneDelegate Pointer to the Scene Delegate.
+    /// @param param Reference to HdArnoldRenderParamInterrupt.
+    /// @param id Path to the primitive.
+    /// @param primId Prim ID of the primitive.
+    /// @param cryptoObject Cryptomatte object name of the primitive, if overridden.
+    HDARNOLD_API
+    void _SyncSharedGeometryInstancer(
+        HdDirtyBits dirtyBits, HdSceneDelegate* sceneDelegate, HdArnoldRenderParamInterrupt& param,
+        const SdfPath& id, int32_t primId, const SdfPath& cryptoObject);
+    /// Resets the instance primvars declared on the shape node that aren't in instancePrimvars, and keeps these.
+    void _UpdateInstancePrimvars(std::vector<TfToken>&& instancePrimvars);
+    /// Rebuilds the Arnold instancer of the light set by SetInstancedLight, with the instances of
+    /// the shape, and moves the light intensity to it. The shape instances must have been synced
+    /// first. The instances of the nested instancers are flattened into this single instancer
+    /// (see HdArnoldInstancer::CreateFlattenedArnoldInstancer).
+    void _RebuildLightInstancer(
+        HdArnoldRenderDelegate* renderDelegate, HdSceneDelegate* sceneDelegate, const SdfPath& id,
+        const SdfPath& instancerId);
+    /// Destroys the Arnold instancer of the light set by SetInstancedLight.
+    void _DestroyLightInstancer();
 
     HdArnoldRenderDelegate* _renderDelegate; ///< Pointer to the Arnold render delegate.
     std::vector<AtNode*> _instancers;        ///< Pointer to the Arnold instancer and its parent instancers if any.
@@ -217,14 +260,20 @@ protected:
     HiddenBy _hiddenBy = HiddenBy::None;
     uint8_t _visibility = AI_RAY_ALL;        ///< Visibility of the mesh.
     bool _forceInstancerNode = false;        ///< Force the instancer-node path (see SetForceInstancerNode).
+    AtNode* _instancedLight = nullptr;       ///< Light emitting from the shape (see SetInstancedLight).
+    AtNode* _lightInstancer = nullptr;       ///< Arnold instancer of _instancedLight, if the shape is instanced.
+    float _instancedLightIntensity = 1.f;    ///< Intensity of _instancedLight, when moved to _lightInstancer.
+    bool _instancedLightIntensityMoved = false; ///< True if the intensity of _instancedLight is _instancedLightIntensity.
+    bool _instancedLightChanged = false;     ///< SetInstancedLight changed the light, the instances must be rebuilt.
+    bool _lightInstancerDirty = true;        ///< _lightInstancer must be rebuilt (see _RebuildLightInstancer).
+    /// Instance primvars declared on _shape by the instance_matrix instancing (see _UpdateInstancePrimvars).
+    std::vector<TfToken> _instancePrimvars;
     /// Light-link categories of the instances (see HdArnoldInstancer::ComputeInstanceCategories).
     std::vector<VtArray<TfToken>> _instanceCategories;
     /// True when the instances have different light-link categories, set per instance on the leaf instancer.
     bool _perInstanceLightLinking = false;
     /// True if the scene had light linking when the instance categories were computed.
     bool _hasLightLinking = false;
-    /// True when _shape was created as a ginstance: AiNodeIs cannot tell once it is initialized.
-    bool _isInstance = false;
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

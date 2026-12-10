@@ -1,0 +1,221 @@
+#usda 1.0
+(
+    defaultPrim = "world"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# Instanced without any arnold light group primvar: the UsdLux links of each instance apply.
+class Xform "PlainPrototype"
+{
+    def Sphere "geo"
+    {
+        double radius = 0.6
+    }
+}
+
+# The arnold light group of the prototype takes precedence over the UsdLux links of all its instances: they are only
+# lit by the green light, which UsdLux doesn't link to anything.
+class Xform "GroupPrototype"
+{
+    def Sphere "geo"
+    {
+        double radius = 0.6
+        bool primvars:arnold:use_light_group = 1
+        string[] primvars:arnold:light_group = ["/world/lights/green"]
+    }
+}
+
+# Only the shadow group is authored with arnold primvars: the UsdLux light links of each instance still apply.
+class Xform "ShadowPrototype"
+{
+    def Sphere "geo"
+    {
+        double radius = 0.6
+        bool primvars:arnold:use_shadow_group = 1
+        string[] primvars:arnold:shadow_group = ["/world/lights/white"]
+    }
+}
+
+def Xform "world"
+{
+    def Mesh "ground"
+    {
+        float3[] extent = [(-12, 0, -12), (12, 0, 12)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-12, 0, -12), (-12, 0, 12), (12, 0, 12), (12, 0, -12)]
+    }
+
+    # In each row, the instances share the same prototype but are linked to different lights:
+    # - *_1: white + red
+    # - *_2: white + blue
+    # - *_3: white only
+    def Xform "instances"
+    {
+        # Front row: white + red, white + blue, white
+        def "plain_1" (
+            instanceable = true
+            prepend references = </PlainPrototype>
+        )
+        {
+            double3 xformOp:translate = (-3, 0.6, 3)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def "plain_2" (
+            instanceable = true
+            prepend references = </PlainPrototype>
+        )
+        {
+            double3 xformOp:translate = (0, 0.6, 3)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def "plain_3" (
+            instanceable = true
+            prepend references = </PlainPrototype>
+        )
+        {
+            double3 xformOp:translate = (3, 0.6, 3)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        # Middle row: all green
+        def "group_1" (
+            instanceable = true
+            prepend references = </GroupPrototype>
+        )
+        {
+            double3 xformOp:translate = (-3, 0.6, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def "group_2" (
+            instanceable = true
+            prepend references = </GroupPrototype>
+        )
+        {
+            double3 xformOp:translate = (0, 0.6, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def "group_3" (
+            instanceable = true
+            prepend references = </GroupPrototype>
+        )
+        {
+            double3 xformOp:translate = (3, 0.6, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        # Back row: white + red, white + blue, white
+        def "shadow_1" (
+            instanceable = true
+            prepend references = </ShadowPrototype>
+        )
+        {
+            double3 xformOp:translate = (-3, 0.6, -3)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def "shadow_2" (
+            instanceable = true
+            prepend references = </ShadowPrototype>
+        )
+        {
+            double3 xformOp:translate = (0, 0.6, -3)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def "shadow_3" (
+            instanceable = true
+            prepend references = </ShadowPrototype>
+        )
+        {
+            double3 xformOp:translate = (3, 0.6, -3)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def Xform "lights"
+    {
+        # Not linked: lights everything.
+        def DistantLight "white"
+        {
+            float inputs:angle = 1
+            color3f inputs:color = (1, 1, 1)
+            bool inputs:normalize = 1
+            float inputs:intensity = 0.6
+            float3 xformOp:rotateXYZ = (-70, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+
+        def DistantLight "red" (
+            prepend apiSchemas = ["CollectionAPI:lightLink", "CollectionAPI:shadowLink"]
+        )
+        {
+            uniform bool collection:lightLink:includeRoot = 0
+            rel collection:lightLink:includes = [
+                </world/ground>,
+                </world/instances/plain_1>,
+                </world/instances/group_1>,
+                </world/instances/shadow_1>,
+            ]
+            uniform bool collection:shadowLink:includeRoot = 0
+            rel collection:shadowLink:includes = </world/instances/shadow_1>
+            float inputs:angle = 1
+            color3f inputs:color = (1, 0, 0)
+            bool inputs:normalize = 1
+            float inputs:intensity = 0.6
+            float3 xformOp:rotateXYZ = (-45, -40, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+
+        def DistantLight "blue" (
+            prepend apiSchemas = ["CollectionAPI:lightLink", "CollectionAPI:shadowLink"]
+        )
+        {
+            uniform bool collection:lightLink:includeRoot = 0
+            rel collection:lightLink:includes = [
+                </world/instances/plain_2>,
+                </world/instances/group_2>,
+                </world/instances/shadow_2>,
+            ]
+            uniform bool collection:shadowLink:includeRoot = 0
+            rel collection:shadowLink:includes = </world/instances/shadow_2>
+            float inputs:angle = 1
+            color3f inputs:color = (0, 0, 1)
+            bool inputs:normalize = 1
+            float inputs:intensity = 1.5
+            float3 xformOp:rotateXYZ = (-45, 40, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+
+        # UsdLux links it to nothing, only the arnold light group of the middle row uses it.
+        def DistantLight "green" (
+            prepend apiSchemas = ["CollectionAPI:lightLink"]
+        )
+        {
+            uniform bool collection:lightLink:includeRoot = 0
+            float inputs:angle = 1
+            color3f inputs:color = (0, 1, 0)
+            bool inputs:normalize = 1
+            float inputs:intensity = 1
+            float3 xformOp:rotateXYZ = (-60, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+    }
+
+    def Camera "camera"
+    {
+        float2 clippingRange = (0.1, 1000)
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        token projection = "perspective"
+        float3 xformOp:rotateXYZ = (-25, 0, 0)
+        double3 xformOp:translate = (0, 6, 13)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}

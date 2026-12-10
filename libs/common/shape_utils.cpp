@@ -18,6 +18,8 @@
 #include "shape_utils.h"
 
 #include "constant_strings.h"
+#include <algorithm>
+#include <mutex>
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/gf/vec4f.h>
@@ -31,6 +33,11 @@
 #include <pxr/base/gf/matrix4d.h>
 
 #include <pxr/base/tf/staticTokens.h>
+#include <pxr/usd/usd/attribute.h>
+#include <pxr/usd/usd/prim.h>
+#if PXR_VERSION >= 2505
+#include <pxr/usd/usd/colorSpaceAPI.h>
+#endif
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -42,6 +49,13 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((name, "arnold:name"))
     ((shader, "arnold:shader"))
     ((id, "arnold:id"))
+    ((shCoeffs, "radiance:sphericalHarmonicsCoefficients"))
+    ((shCoeffsh, "radiance:sphericalHarmonicsCoefficientsh"))
+    ((displayColor, "primvars:displayColor"))
+    (raw)
+    (identity)
+    (data)
+    (unknown)
 );
 // clang-format on
 
@@ -435,5 +449,102 @@ bool MeshHoleFilter::FilterFaceVaryingValue(VtValue& value) const
            _TryFilterFaceVarying<TfToken>(*this, value) ||
            _TryFilterFaceVarying<std::string>(*this, value);
 }
+
+UsdAttribute ArnoldUsdGetGaussianSplatColorAttribute(const UsdPrim& prim)
+{
+    // Same precedence as the readers: the float coefficients, the half ones, then displayColor
+    for (const TfToken& name : {_tokens->shCoeffs, _tokens->shCoeffsh}) {
+        UsdAttribute attr = prim.GetAttribute(name);
+        if (attr && attr.HasAuthoredValue())
+            return attr;
+    }
+    if (UsdAttribute attr = prim.GetAttribute(_tokens->displayColor))
+        return attr;
+    // No color is authored, the splats use the schema's fallback coefficients
+    return prim.GetAttribute(_tokens->shCoeffs);
+}
+
+TfToken ArnoldUsdComputeGaussianSplatColorSpace(const UsdPrim& prim)
+{
+#if PXR_VERSION >= 2505
+    // The attribute's color space resolves up to the colorSpace:name of the prim and its ancestors
+    if (UsdAttribute attr = ArnoldUsdGetGaussianSplatColorAttribute(prim))
+        return UsdColorSpaceAPI::ComputeColorSpaceName(attr);
+    // Only for a prim without any color attribute
+    return UsdColorSpaceAPI::ComputeColorSpaceName(prim);
+#else
+    TF_UNUSED(prim);
+    return {};
+#endif
+}
+
+void ArnoldUsdSetGaussianSplatColorSpace(AtNode* node, const TfToken& colorSpace)
+{
+    AtString arnoldColorSpace;
+    if (colorSpace.IsEmpty() || colorSpace == _tokens->unknown) {
+        // When no color space is authored, the UsdColorSpaceAPI rules default to linear Rec.709, but we keep Arnold's
+        // sRGB default: the spherical harmonics of splats are usually sRGB, and existing scenes keep rendering the same
+        const AtParamEntry* paramEntry =
+            AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(node), str::gs_input_color_space);
+        if (paramEntry == nullptr)
+            return;
+        arnoldColorSpace = AiParamGetDefault(paramEntry)->STR();
+    } else if (colorSpace == _tokens->raw || colorSpace == _tokens->identity || colorSpace == _tokens->data) {
+        // Arnold's color manager can't transform from these spaces, "linear" leaves the colors untouched
+        arnoldColorSpace = str::linear;
+    } else {
+        // Arnold's default OCIO config knows the USD color space names (lin_rec709_scene, srgb_rec709_scene...)
+        arnoldColorSpace = AtString(colorSpace.GetText());
+    }
+    // Changing this parameter reinitializes the points, don't set it again on unrelated updates
+    if (AiNodeGetStr(node, str::gs_input_color_space) != arnoldColorSpace)
+        AiNodeSetStr(node, str::gs_input_color_space, arnoldColorSpace);
+}
+
+#if ARNOLD_VERSION_NUM >= 70504
+std::unordered_map<std::string, int> ArnoldUsdGetVolumeFileChannelTypes(const std::string& filename)
+{
+    // The volume plugin initializes OpenVDB when the first volume node is created, and never uninitializes it.
+    // Creating that first node here, before any query, means the queries find OpenVDB initialized and leave it
+    // alone, so they can run in parallel. Otherwise a query could initialize OpenVDB, let the plugin believe it
+    // was already done, and uninitialize it on return. Plugin initialization is process-wide, so the temporary
+    // node goes into a throwaway universe, which leaves the scene untouched.
+    static std::once_flag initFlag;
+    static bool openVdbInitialized = false;
+    std::call_once(initFlag, []() {
+        // AiUniverse returns null when the universe limit is reached. Don't let AiNode fall back to the
+        // default universe then, it would leave a stray volume node in the scene.
+        AtUniverse* tmpUniverse = AiUniverse();
+        AtNode* tmpVolume = tmpUniverse ? AiNode(tmpUniverse, str::volume) : nullptr;
+        openVdbInitialized = tmpVolume != nullptr;
+        if (tmpUniverse)
+            AiUniverseDestroy(tmpUniverse);
+        if (!openVdbInitialized)
+            AiMsgWarning("[usd] Could not create a volume node to initialize OpenVDB, vdb files will be queried serially");
+    });
+
+    // Fallback in case OpenVDB couldn't be initialized: serialize the queries, which can then still
+    // initialize and uninitialize OpenVDB.
+    static std::mutex queryMutex;
+    std::unique_lock<std::mutex> lock(queryMutex, std::defer_lock);
+    if (!openVdbInitialized)
+        lock.lock();
+
+    std::unordered_map<std::string, int> types;
+    AtArray* channels = AiVolumeFileGetChannels(filename.c_str());
+    AtArray* channelTypes = AiVolumeFileGetChannelTypes(filename.c_str());
+    if (channels != nullptr && channelTypes != nullptr) {
+        const uint32_t numChannels = std::min(AiArrayGetNumElements(channels), AiArrayGetNumElements(channelTypes));
+        for (uint32_t i = 0; i < numChannels; ++i) {
+            types[AiArrayGetStr(channels, i).c_str()] = AiArrayGetInt(channelTypes, i);
+        }
+    }
+    if (channels != nullptr)
+        AiArrayDestroy(channels);
+    if (channelTypes != nullptr)
+        AiArrayDestroy(channelTypes);
+    return types;
+}
+#endif
 
 PXR_NAMESPACE_CLOSE_SCOPE

@@ -1,3 +1,13 @@
+# Installs the .pdb of a target next to it, in the MSVC builds where ENABLE_SYMBOLS adds
+# debug info. install(TARGETS) does not install it
+function(install_symbols TARGET_NAME DESTINATION)
+    if (ENABLE_SYMBOLS AND MSVC)
+        install(FILES "$<TARGET_PDB_FILE:${TARGET_NAME}>"
+            DESTINATION "${DESTINATION}"
+            CONFIGURATIONS Release MinSizeRel)
+    endif ()
+endfunction()
+
 # Add the includes shared by all the modules
 # TARGET_NAME - Name of the target.
 # DEPENDENCIES - List of individual dependencies
@@ -142,6 +152,11 @@ function(install_sceneindex_arnold_pluginfo LIB_PATH PLUGINFO CONFIG_ROOT)
         set(MTOA_ENTRY ",\n                    \"HdArnoldMtoaSceneIndexPlugin\" : {\n                        \"bases\": [\"HdSceneIndexPlugin\"],\n                        \"loadWithRenderer\": \"Arnold\",\n                        \"priority\": 0,\n                        \"displayName\": \"Arnold: MtoA compatibility\"\n                    }")
     else()
         set(MTOA_ENTRY "")
+    endif()
+    if (HOUDINI_BUILD)
+        set(HOUDINI_ENTRY ",\n                    \"HdArnoldFixHairDeformVelocitySceneIndexPlugin\" : {\n                        \"bases\": [\"HdSceneIndexPlugin\"],\n                        \"loadWithRenderer\": \"Arnold\",\n                        \"priority\": 0,\n                        \"displayName\": \"Arnold: fix HD_HairDeform velocity\"\n                    }")
+    else()
+        set(HOUDINI_ENTRY "")
     endif()
     configure_file(
         "${SCENEINDEXARNOLD_PLUGINFO_SRC}"

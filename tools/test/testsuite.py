@@ -83,7 +83,7 @@ def _run_test(test, timeout, reruns, update_passes=[]):
       test_target_fileobj.close()
 
 class Testsuite(object):
-   def __init__(self, path, tools, passes):
+   def __init__(self, path, tools, passes, skip_groups=None):
       self.source  = os.path.abspath(path)
       self.groups  = Groups(os.path.join(self.source, 'groups'))
       self.common  = os.path.join(self.source, 'common')
@@ -108,6 +108,8 @@ class Testsuite(object):
       self.tests_ignored  = {}
       self.tests_prepared = []
       self.tests = {}
+      # Program shared by the tests of a build environment, by environment name, see _declare_combined_programs()
+      self.combined_programs = {}
       self.total_running_time = 0
       self.passes = passes
             
@@ -129,6 +131,10 @@ class Testsuite(object):
       self.skipped_tests['os'] = set()
       for system_os in (_ for _ in system.allowed.os if _ != system.os):
          self.skipped_tests['os'] |= (self.groups.get_tests(system_os) - self.groups.get_tests(system.os))
+      # Groups of tests this configuration can't run, with the reason, e.g. the python interactive render delegate tests
+      # without a shared USD with python (see testsuite/SConscript). Unlike the 'ignore' group, they're also skipped
+      # when they're run alone.
+      self.skip_groups = dict(skip_groups or {})
       
       # Configure the environment variables for all the tests
       self.environment = dict(os.environ)
@@ -159,7 +165,11 @@ class Testsuite(object):
          self.environment['ARNOLD_PLUGIN_PATH'] = self.environment['TESTSUITE_ARNOLD_PLUGIN_PATH']
       else:
          self.environment['ARNOLD_PLUGIN_PATH'] = os.path.dirname(self.environment['USD_PROCEDURAL_PATH'])
-      
+      # Last, a plugin named like the SDK's usd_proc that installs no node, so the usd procedural shipped in the
+      # Arnold SDK is never loaded, see testsuite/common/usd_proc_guard.cpp
+      if self.environment.get('USD_PROCEDURAL_GUARD_PATH'):
+         self.environment['ARNOLD_PLUGIN_PATH'] += os.pathsep + self.environment['USD_PROCEDURAL_GUARD_PATH']
+
       if 'TESTSUITE_PXR_PLUGINPATH_NAME' in self.environment:
          self.environment['PXR_PLUGINPATH_NAME'] = self.environment['TESTSUITE_PXR_PLUGINPATH_NAME']
       else:
@@ -175,11 +185,11 @@ class Testsuite(object):
       self.environment['ARNOLD_ADP_DISABLE'] = '1'
 
    @classmethod
-   def load(cls, path, tools, passes):
+   def load(cls, path, tools, passes, skip_groups=None):
       path = os.path.abspath(path)
       if not os.path.exists(path):
          return None
-      return cls(path, tools, passes)
+      return cls(path, tools, passes, skip_groups)
 
    def tests_by_node(self, node):
       tests = set()
@@ -319,6 +329,14 @@ class Testsuite(object):
       if len(self.tests_filtered) > 1:
          self.tests_ignored['ignore'] = self.tests_filtered & self.skipped_tests['ignore']
          self.tests_filtered -= self.skipped_tests['ignore']
+      self.tests_ignored['config'] = set()
+      for group, reason in sorted(self.skip_groups.items()):
+         skipped = self.tests_filtered & self.groups.get_tests(group)
+         if skipped:
+            print("Ignoring {} test(s) of the '{}' group, which this configuration can't run ({}): {}".format(
+               len(skipped), group, reason, ' '.join(sorted(skipped))))
+         self.tests_ignored['config'] |= skipped
+         self.tests_filtered -= skipped
       
       self.tests_ignored['load']  = set()
       self.tests_ignored['build'] = set()
@@ -335,6 +353,9 @@ class Testsuite(object):
             self.tests_ignored['load'].add(key)
             continue
          self.tests[key] = test
+      keys = [key for key in keys if key in self.tests]
+      self.combined_programs = self._combined_programs(keys, env)
+      for key in keys:
          test_target = os.path.join(self.target, key)
          if self.tests[key].prepare(test_target, env):
             self.tests_prepared.append(key)
@@ -342,6 +363,14 @@ class Testsuite(object):
             self.tests_ignored['build'].add(key)
          else:
             self.tests_ignored['other'].add(key)
+      self._declare_combined_programs(env)
+      missing_program_envs = {}
+      for key in self.tests_ignored['build']:
+         if self.tests[key].missing_program_env:
+            missing_program_envs.setdefault(self.tests[key].program_env, []).append(key)
+      for program_env, keys in sorted(missing_program_envs.items()):
+         print("Ignoring {} test(s) needing the '{}' program environment, which this configuration doesn't provide "
+               "(see TEST_PROGRAM_ENVS in testsuite/SConscript): {}".format(len(keys), program_env, ' '.join(sorted(keys))))
       if env is not None:
          TARGETS = [self.tests[key].scons_target for key in self.tests_prepared]
          if self.want_to_distribute:
@@ -365,6 +394,78 @@ class Testsuite(object):
          return env.Flatten(TARGETS)
       else:
          return [self.tests[key] for key in self.tests_prepared]
+
+   def _combined_programs(self, keys, env):
+      '''Paths of the programs shared by the tests of a build environment, by environment name. The tests of a build
+      environment listed in TEST_PROGRAM_COMBINED_ENVS (see testsuite/SConscript) share a single program when several of
+      them are run, linked once instead of once per test. A test run alone keeps its own program, so that iterating on
+      it only builds it.'''
+      if env is None or self.want_to_distribute:
+         return {}
+      combined_envs = env.get('TEST_PROGRAM_COMBINED_ENVS', set())
+      counts = defaultdict(int)
+      for key in keys:
+         test = self.tests[key]
+         if test.can_share_program(combined_envs):
+            counts[test.program_env] += 1
+      return {name: os.path.join(self.target, 'programs', name, name) for name, count in counts.items() if count > 1}
+
+   def _declare_combined_programs(self, env):
+      '''Declares the programs shared by several tests, and the targets running these tests'''
+      for env_name, program_path in sorted(self.combined_programs.items()):
+         tests = [self.tests[key] for key in sorted(self.tests_prepared) if self.tests[key].pending_targets is not None
+                  and self.tests[key].program_env == env_name]
+         if not tests:
+            continue
+         program_env = env['TEST_PROGRAM_ENVS'][env_name]
+         program_dir = os.path.dirname(program_path)
+         # Its main() runs the test named by its first argument, see INTERACTIVE_USD_TEST_MAIN() in
+         # testsuite/common/interactive_usd_test.h
+         entries = [(test.name, test.program_entry()) for test in tests]
+         entry_tests = defaultdict(list)
+         for name, entry in entries:
+            entry_tests[entry].append(name)
+         clashes = ['{} ({})'.format(entry, ', '.join(names)) for entry, names in entry_tests.items() if len(names) > 1]
+         if clashes:
+            import SCons.Errors
+            raise SCons.Errors.StopError('These tests have the same entry point in the program they share, rename '
+               'them: ' + '; '.join(clashes))
+         lines = ['// Generated by tools/test/testsuite.py, runs the test named by the first argument',
+                  '#include <cstdio>', '#include <cstring>', '']
+         lines += ['int {}(int, char**);'.format(entry) for _, entry in entries]
+         lines += ['', 'int main(int argc, char** argv)', '{',
+                   '    struct Test { const char* name; int (*entry)(int, char**); };',
+                   '    const Test tests[] = {']
+         lines += ['        {{"{}", {}}},'.format(name, entry) for name, entry in entries]
+         lines += ['    };',
+                   '    if (argc >= 2) {',
+                   '        for (const Test& test : tests) {',
+                   '            if (std::strcmp(argv[1], test.name) == 0) {',
+                   '                // The test gets the arguments following its name',
+                   '                argv[1] = argv[0];',
+                   '                return test.entry(argc - 1, argv + 1);',
+                   '            }',
+                   '        }',
+                   '    }',
+                   '    std::fprintf(stderr, "Usage: %s <test>, with one of these tests:\\n", argv[0]);',
+                   '    for (const Test& test : tests)',
+                   '        std::fprintf(stderr, "  %s\\n", test.name);',
+                   '    return 1;',
+                   '}', '']
+         def write_main(target, source, env):
+            with open(str(target[0]), 'w') as f:
+               f.write(source[0].read())
+            return 0
+         main_cpp = env.Command(os.path.join(program_dir, 'main.cpp'), env.Value('\n'.join(lines)),
+            env.Action(write_main, None))
+         main_obj = program_env.Object(os.path.join(program_dir, 'main'), main_cpp)
+         program = program_env.Program(program_path, list(main_obj) + [obj for test in tests for obj in test.program_objects])
+         program_env.Depends(program, program_env.get('TEST_PROGRAM_DEPENDS', []))
+         print('Linking the programs of {} tests using the \'{}\' environment in {}'.format(
+            len(tests), env_name, program[0].abspath))
+         for test in tests:
+            test.declare_run_target(env, list(test.pending_targets) + list(program))
+            test.pending_targets = None
 
    def run(self, workers=1, timeout=0, reruns=1):
       epoch = time.time()
@@ -399,7 +500,7 @@ class Testsuite(object):
       result['crashed']  = len([test for test in tests if test.status == Test.Status.CRASHED ])
       result['timedout'] = len([test for test in tests if test.status == Test.Status.TIMEDOUT])
       result['unstable'] = len([test for test in tests if test.status == Test.Status.UNSTABLE])
-      skipped_keys = ('os', 'ignore', 'load', 'build', 'other')
+      skipped_keys = ('os', 'ignore', 'config', 'load', 'build', 'other')
       skipped = {'skipped_' + key : len(self.tests_ignored[key])  for key in skipped_keys}
       result['skipped']  = sum(skipped.values())
       result.update(skipped)

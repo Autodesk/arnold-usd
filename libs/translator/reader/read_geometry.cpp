@@ -862,6 +862,9 @@ AtNode* UsdArnoldReadPoints::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
             gsShader = AiNode(universe, str::gaussian_splat_shader, str::gaussian_splat_shader);
         AiNodeSetPtr(node, str::shader, gsShader);
 
+        // USD color space of displayColor, primvars:arnold:gs_input_color_space overrides it below
+        ArnoldUsdSetGaussianSplatColorSpace(node, ArnoldUsdComputeGaussianSplatColorSpace(prim));
+
         _ReadGenericShape(prim, context, node, time, "primvars:arnold");
         return node;
     }
@@ -1093,6 +1096,9 @@ AtNode* UsdArnoldReadGaussianSplat::Read(const UsdPrim &prim, UsdArnoldReaderCon
             gsShader = AiNode(universe, str::gaussian_splat_shader, str::gaussian_splat_shader);
         AiNodeSetPtr(node, str::shader, gsShader);
     }
+
+    // USD color space of the splat colors, primvars:arnold:gs_input_color_space overrides it below
+    ArnoldUsdSetGaussianSplatColorSpace(node, ArnoldUsdComputeGaussianSplatColorSpace(prim));
 
     _ReadGenericShape(prim, context, node, time, "primvars:arnold", nullptr, false);
     ReadMaterialBinding(prim, node, context, false);
@@ -2148,21 +2154,13 @@ AtNode* UsdArnoldReadVolume::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
     // Since Arnold 7.5.4.0, AiVolumeFileGetChannelTypes lets us know if a given vdb grid stores
     // OpenVDB points rather than a regular volume/SDF grid. Arnold volume nodes can't render
     // points grids, so those are routed to a dedicated points node instead (#2740). The query
-    // reopens and reparses the whole file, so its result is cached per filename.
+    // reopens and reparses the whole file, so its result is cached per filename. Prims are read
+    // in parallel, and the query isn't thread-safe, see ArnoldUsdGetVolumeFileChannelTypes (#2883).
     std::unordered_map<std::string, std::unordered_map<std::string, int>> channelTypesCache;
     auto getChannelType = [&channelTypesCache](const std::string &file, const std::string &grid) -> int {
         auto cacheIt = channelTypesCache.find(file);
         if (cacheIt == channelTypesCache.end()) {
-            std::unordered_map<std::string, int> types;
-            AtArray *channels = AiVolumeFileGetChannels(file.c_str());
-            AtArray *channelTypes = AiVolumeFileGetChannelTypes(file.c_str());
-            if (channels != nullptr && channelTypes != nullptr) {
-                const unsigned numChannels = AiArrayGetNumElements(channels);
-                for (unsigned i = 0; i < numChannels; ++i) {
-                    types[AiArrayGetStr(channels, i).c_str()] = AiArrayGetInt(channelTypes, i);
-                }
-            }
-            cacheIt = channelTypesCache.emplace(file, std::move(types)).first;
+            cacheIt = channelTypesCache.emplace(file, ArnoldUsdGetVolumeFileChannelTypes(file)).first;
         }
         auto typeIt = cacheIt->second.find(grid);
         return typeIt == cacheIt->second.end() ? AI_VOLUME_CHANNEL_TYPE_UNKNOWN : typeIt->second;

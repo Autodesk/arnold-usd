@@ -1,0 +1,17 @@
+scene_get_assets skips the unused and ignored MaterialX shaders with ignore_unused
+
+The scene has four materials: 
+- Maya-style MaterialX node graph with an ND_image_color3 (uvgrid.jpg) for the base color
+and an ND_image_float (bump.jpg) that goes through an ND_bump_vector3 to the normal
+- standard surface with an ARNOLD_ND_image_color3 (base.jpg)
+- standard surface with an ARNOLD_ND_image (arnold_bump.jpg) connected to an ARNOLD_ND_bump2d
+- orphan material with an ARNOLD_ND_image_color3 (orphan.jpg) that is not bound to any shape
+
+Without ignore_unused nothing is skipped. With ignore_unused the texture of the orphan material is skipped. With the
+ignore_textures flag authored in the RenderSettings prim (ignore_textures.usda) all the image textures are skipped,
+whatever the node id prefix. With ignore_bump (ignore_bump.usda) the textures that are exclusively used as a bump are
+skipped, both the one of ND_bump_vector3 and the one of ARNOLD_ND_bump2d.
+
+author: peter.horvath@autodesk.com
+
+PARAMS: {}

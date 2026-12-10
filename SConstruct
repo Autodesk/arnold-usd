@@ -120,6 +120,7 @@ vars.AddVariables(
     BoolVariable('BUILD_USD_IMAGING_PLUGIN', 'Whether or not to build the usdImaging plugin.', True),
     BoolVariable('BUILD_SCENE_INDEX_PLUGIN', 'Whether or not to build the scene index plugin.', False),
     BoolVariable('MTOA_BUILD', 'Build MtoA-specific scene index plugin.', False),
+    BoolVariable('HOUDINI_BUILD', 'Build Houdini-specific scene index plugins (e.g. the HD_HairDeform velocity fix).', False),
     BoolVariable('BUILD_PROCEDURAL', 'Whether or not to build the arnold procedural.', True),
     BoolVariable('BUILD_TESTSUITE', 'Whether or not to build the testsuite.', True),
     BoolVariable('BUILD_DOCS', 'Whether or not to build the documentation.', True),
@@ -129,6 +130,7 @@ vars.AddVariables(
     BoolVariable('ENABLE_SHARED_ARRAYS', 'Enable the use of shared arrays in hydra', False),
     BoolVariable('ENABLE_HYDRA2', 'Traverse the stage with the scene index (Hydra 2) by default. The USDIMAGINGGL_ENGINE_ENABLE_SCENE_INDEX environment variable overrides this at runtime. Unrelated to BUILD_SCENE_INDEX_PLUGIN, which must stay enabled either way since Hydra 1 needs the scene index filters too.', True),
     BoolVariable('ENABLE_TRACING', 'Enable USD trace instrumentation (TRACE_FUNCTION/TRACE_SCOPE).', False),
+    BoolVariable('ENABLE_SYMBOLS', 'Keep what separate symbol files are made from after the build: debug info in opt mode, a build-id on Linux, the installed .pdb of each binary in MSVC opt builds, and the debug map of the procedural on macOS.', False),
     BoolVariable('BUILD_USDGENSCHEMA_ARNOLD', 'Whether or not to build the simplified usdgenschema', False),
     BoolVariable('IGNORE_ARCH_FLAGS', 'Ignore the arch flags when compiling usdgenschema', False),
     BoolVariable('BUILD_TURNTABLE', 'Whether or not to build the turntable tool', False),
@@ -141,6 +143,7 @@ vars.AddVariables(
     BoolVariable('HYDRA_NORMALIZE_DEPTH', 'If true, return a normalized depth by using the P AOV. Otherwise, simply return the Z AOV for the depth', True),
     StringVariable('USDGENSCHEMA_CMD', 'Custom command to run usdGenSchema', None),
     StringVariable('TESTSUITE_OUTPUT', 'Optional output path where the testsuite results are saved', None),
+    StringVariable('TESTSUITE_PYTHON', 'Python interpreter of the USD being tested, running the python interactive render delegate tests (<USD_PATH>/bin/python3 by default)', os.getenv('TESTSUITE_PYTHON', '')),
     StringVariable('JUNIT_TESTSUITE_NAME', 'Optional name for the JUnit report', None),
     StringVariable('JUNIT_TESTSUITE_URL', 'Optional URL for the JUnit report', None),
     BoolVariable('REPORT_ONLY_FAILED_TESTS', 'Only failed test will be kept', False),
@@ -418,6 +421,10 @@ if env['_COMPILER'] in ['gcc', 'clang']:
             env.Append(LINKFLAGS = ['-arch', 'x86_64'])
     else:
         env.Append(LINKFLAGS = '-Wl,--no-undefined')
+        if env['ENABLE_SYMBOLS']:
+            # The clang driver does not ask the linker for a build-id. Tools
+            # that pair a binary with its symbol file compare it
+            env.Append(LINKFLAGS = '-Wl,--build-id=sha1')
         if env['DISABLE_CXX11_ABI']:
             env.Append(CPPDEFINES = [{'_GLIBCXX_USE_CXX11_ABI' : 0}])
     # Warning level
@@ -434,6 +441,9 @@ if env['_COMPILER'] in ['gcc', 'clang']:
 
     if env['MODE'] == 'opt':
         env.Append(CPPDEFINES=Split('NDEBUG'))
+        if env['ENABLE_SYMBOLS']:
+            env.Append(CCFLAGS = Split('-g'))
+            env.Append(LINKFLAGS = Split('-g'))
 
     # Debug and profile flags
     if env['MODE'] == 'debug' or env['MODE'] == 'profile':
@@ -472,6 +482,13 @@ elif env['_COMPILER'] == 'msvc':
     if env['MODE'] == 'opt':
         env.Append(CCFLAGS=Split('/O2 /Oi /Ob2 /MD'))
         env.Append(CPPDEFINES=Split('NDEBUG'))
+        if env['ENABLE_SYMBOLS']:
+            # SCons compiles with /Z7 when PDB is set, and makes each linked
+            # binary's .pdb a target, so it is installed next to the binary.
+            # The /DEBUG that every MSVC build links with makes /INCREMENTAL
+            # and /OPT:NOREF,NOICF the defaults
+            env['PDB'] = '${TARGET.base}.pdb'
+            env.Append(LINKFLAGS=Split('/INCREMENTAL:NO /OPT:REF /OPT:ICF'))
     elif env['MODE'] == 'profile':
         env.Append(CCFLAGS=Split('/Ob2 /MD /Zi'))
     elif env['MODE'] == 'debug':
@@ -940,6 +957,9 @@ if SCHEMAS:
     INSTALL_SCHEMAS = env.Install(os.path.join(PREFIX_SCHEMAS), ['plugInfo.json'])
     INSTALL_SCHEMAS += env.Install(os.path.join(PREFIX_SCHEMAS, 'usdArnold', 'resources' ), [SCHEMAS[0], SCHEMAS[1]])
     INSTALL_SCHEMAS += env.Install(os.path.join(PREFIX_SCHEMAS, 'usdArnold', 'resources', 'usdArnold'), [SCHEMAS[0], SCHEMAS[2]])
+    if SCHEMAS[3]:
+        # usdArnold library, loaded by USD through the plugInfo.json LibraryPath
+        INSTALL_SCHEMAS += env.Install(os.path.join(PREFIX_SCHEMAS, 'usdArnold'), SCHEMAS[3])
     env.Alias('schemas-install', INSTALL_SCHEMAS)
 
 if DOCS:
@@ -952,6 +972,10 @@ if TURNTABLE:
         INSTALL_TURNTABLE += env.Install(PREFIX_BIN, turntable_hdri_resource_folder)
     if env['USD_BUILD_MODE'] == 'static':
         INSTALL_TURNTABLE += env.Install(PREFIX_BIN, turntable_usd_resource_folder)
+    if SCHEMAS:
+        # Arnold schemas configuration, it doesn't load any library as the code is linked in the turntable.
+        # A static USD finds it under <bin>/usd, with a shared USD the turntable registers it at startup.
+        INSTALL_TURNTABLE += env.Install(os.path.join(PREFIX_BIN, 'usd', 'usdArnold', 'resources'), [SCHEMAS[4], SCHEMAS[0]])
     env.Alias('turntable-install', INSTALL_TURNTABLE)
 
 # We don't need to install the license if the prefix is left to its default #553

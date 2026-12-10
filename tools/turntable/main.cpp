@@ -12,6 +12,7 @@
 #include <pxr/base/arch/defines.h>
 #include <pxr/base/arch/env.h>
 #include <pxr/base/arch/systemInfo.h>
+#include <pxr/base/plug/registry.h>
 #include <pxr/base/tf/pathUtils.h>
 #include <pxr/base/tf/pxrCLI11/CLI11.h>
 #include <pxr/base/tf/stringUtils.h>
@@ -29,6 +30,7 @@
 #include <pxr/usd/usdGeom/cylinder.h>
 #include <pxr/usd/usdGeom/imageable.h>
 #include <pxr/usd/usdGeom/mesh.h>
+#include <pxr/usd/usdGeom/primvarsAPI.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/scope.h>
 #include <pxr/usd/usdGeom/tokens.h>
@@ -52,6 +54,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -83,6 +86,7 @@ struct Args {
     std::string lightRig  = "auto";
     double      lightIntensity = 1.0; // Multiplier applied to every rig's light intensity.
     bool        listLightRigs = false;
+    bool        showDome = false; // Make the dome light visible to camera rays.
     std::string upAxis;   // empty = auto-detect from stage
     double      cameraHeight = 0.5; // Relative to bbox height: 0 = bottom, 1 = top.
     double      targetHeight = 0.5; // Relative to bbox height: 0 = bottom, 1 = top.
@@ -92,6 +96,8 @@ struct Args {
     bool        listStudioSets = false;
     std::vector<float> backgroundColor; // empty = no background; otherwise {R, G, B}
     std::string renderSettings = ""; // RenderSettings path to use.
+    bool        probes = false; // Add grey/chrome balls and a Macbeth chart in the camera frame.
+    bool        denoise = true; // Add an OIDN denoiser imager to the render settings.
 };
 
 struct LightRig {
@@ -233,6 +239,9 @@ void Configure(CLI::App *app, Args &args)
         "Multiplier applied to the selected light rig's intensity (default: 1.0, must be >= 0)")
         ->option_text("MULT");
 
+    app->add_flag("--show-dome", args.showDome,
+        "Make the dome light visible to the camera, showing the HDRI as background (default: hidden)");
+
     app->add_flag("--list-light-rigs", args.listLightRigs,
         "List discovered light rig names and exit");
 
@@ -267,8 +276,16 @@ void Configure(CLI::App *app, Args &args)
         "Solid background color as 3 linear floats: R G B (default: no background)")
         ->expected(3)->option_text("R G B");
 
+    app->add_flag("--probes", args.probes,
+        "Add light probes in the top corners of the camera frame: a grey ball and a chrome ball "
+        "(left), and a Macbeth chart (right)");
+
     app->add_option("--render-settings", args.renderSettings, "RenderSettings prim path to use")
         ->option_text("PATH");
+
+    app->add_flag("--denoise,!--no-denoise", args.denoise,
+        "Add an OIDN denoiser imager to the render settings (default: on). "
+        "Ignored if the render settings already author arnold:global:imager");
 
     app->add_option("input", args.input, "USD asset file to turntable")
         ->option_text("FILE");
@@ -311,6 +328,18 @@ std::string _NormalizePath(const std::string &path)
 std::string _GetExecutablePath()
 {
     return _NormalizePath(ArchGetExecutablePath());
+}
+
+// The Arnold schemas configuration (plugInfo.json) is installed next to the executable, the code
+// computing the extent of the Arnold procedurals being linked in it. With a static USD this folder
+// is already scanned, but a shared USD only knows about its own plugins and PXR_PLUGINPATH_NAME.
+void _RegisterEmbeddedPlugins()
+{
+    const std::string schemasDir =
+        TfStringCatPaths(TfGetPathName(_GetExecutablePath()), "usd/usdArnold/resources");
+    if (_DirectoryExists(schemasDir)) {
+        PlugRegistry::GetInstance().RegisterPlugins(schemasDir);
+    }
 }
 
 std::vector<std::string> _GetHdriSearchDirs(const Args &args)
@@ -1053,6 +1082,59 @@ static bool _FindAssetRenderSettings(const std::string &assetPath,
     return true;
 }
 
+// Returns the near/far clipping range covering the asset and the active studio sets from every
+// camera position. The studio sets live under /__turntable with the camera, so their boxes are
+// taken in that space. The asset is bounded by its sphere, which stays valid when object mode
+// spins /__turntable around the asset center.
+static GfVec2f _ComputeClippingRange(const UsdStageRefPtr &stage, const AssetBounds &bounds,
+                                     const std::vector<GfVec3d> &eyes)
+{
+    std::vector<GfRange3d> studioSetRanges;
+    const UsdPrim root = stage->GetPrimAtPath(SdfPath("/__turntable"));
+    const UsdPrim studioSet = stage->GetPrimAtPath(SdfPath("/__turntable/studioSet"));
+    if (root && studioSet) {
+        UsdGeomBBoxCache bboxCache(UsdTimeCode::Default(), {UsdGeomTokens->default_, UsdGeomTokens->render});
+        // GetChildren skips the inactive studio sets.
+        for (const UsdPrim &child : studioSet.GetChildren()) {
+            const GfRange3d range = bboxCache.ComputeRelativeBound(child, root).ComputeAlignedRange();
+            if (!range.IsEmpty()) {
+                studioSetRanges.push_back(range);
+            }
+        }
+    }
+
+    double nearest = std::numeric_limits<double>::max();
+    double farthest = 0.0;
+    for (const GfVec3d &eye : eyes) {
+        const double centerDistance = (eye - bounds.center).GetLength();
+        nearest = std::min(nearest, centerDistance - bounds.radius);
+        farthest = std::max(farthest, centerDistance + bounds.radius);
+
+        for (const GfRange3d &range : studioSetRanges) {
+            GfVec3d closest;
+            GfVec3d furthest;
+            for (int axis = 0; axis < 3; ++axis) {
+                const double minValue = range.GetMin()[axis];
+                const double maxValue = range.GetMax()[axis];
+                closest[axis] = std::max(minValue, std::min(eye[axis], maxValue));
+                furthest[axis] = std::abs(eye[axis] - minValue) > std::abs(eye[axis] - maxValue) ? minValue : maxValue;
+            }
+            // The camera orbits inside the cyclo, only the sets seen from outside bring the near plane closer.
+            const double closestDistance = (closest - eye).GetLength();
+            if (closestDistance > 0.0) {
+                nearest = std::min(nearest, closestDistance);
+            }
+            farthest = std::max(farthest, (furthest - eye).GetLength());
+        }
+    }
+
+    // Keep a margin on both planes, and a near plane above zero when the camera is zoomed inside
+    // the asset bounding sphere.
+    const double farClip = farthest * 1.1;
+    const double nearClip = std::max(nearest * 0.5, farClip * 1e-5);
+    return GfVec2f(float(nearClip), float(farClip));
+}
+
 // /camera  —  camera with a time-sampled look-at matrix that orbits the asset center
 static SdfPath _SetupCamera(const UsdStageRefPtr &stage, const Args &args,
                             const AssetBounds &bounds, TurntableMode mode,
@@ -1060,8 +1142,6 @@ static SdfPath _SetupCamera(const UsdStageRefPtr &stage, const Args &args,
 {
     const SdfPath cameraPath("/__turntable/camera");
     const double camDistance = bounds.radius * 3.0 / args.cameraZoom;
-    const double nearClip    = std::max(1.0, camDistance * 0.01);
-    const double farClip     = camDistance * 10.0;
 
     UsdGeomCamera cam = UsdGeomCamera::Define(stage, cameraPath);
 
@@ -1074,6 +1154,8 @@ static SdfPath _SetupCamera(const UsdStageRefPtr &stage, const Args &args,
     const double targetHeight = _Lerp01(args.targetHeight, bounds.upMin, bounds.upMax);
 
     const int sampleCount = (mode == TurntableMode::RotateCamera) ? args.frames : 1;
+    std::vector<GfVec3d> eyes;
+    eyes.reserve(sampleCount);
     for (int i = 0; i < sampleCount; ++i) {
         const double angle = (mode == TurntableMode::RotateCamera)
             ? (2.0 * _kPi * double(i) / double(args.frames))
@@ -1094,6 +1176,7 @@ static SdfPath _SetupCamera(const UsdStageRefPtr &stage, const Args &args,
                           bounds.center[2] + camDistance * std::cos(angle));
             target = GfVec3d(bounds.center[0], targetHeight, bounds.center[2]);
         }
+        eyes.push_back(eye);
 
         // Look-at toward a target at relative bbox height on the up axis.
         const GfVec3d forward = (target - eye).GetNormalized();
@@ -1121,14 +1204,137 @@ static SdfPath _SetupCamera(const UsdStageRefPtr &stage, const Args &args,
     cam.GetHorizontalApertureAttr().Set(haperture);
     cam.GetVerticalApertureAttr().Set(vaperture);
     cam.GetFocalLengthAttr().Set(35.0f);
-    cam.GetClippingRangeAttr().Set(GfVec2f(float(nearClip), float(farClip)));
+    cam.GetClippingRangeAttr().Set(_ComputeClippingRange(stage, bounds, eyes));
 
     return cameraPath;
 }
 
+static double _SRGBToLinear(double v)
+{
+    return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+}
+
+static UsdShadeMaterial _CreateProbeMaterial(const UsdStageRefPtr &stage, const char *name,
+                                             const GfVec3f &diffuse, const GfVec3f &specular,
+                                             float metallic, float roughness,
+                                             bool useDisplayColor = false)
+{
+    const SdfPath materialPath = SdfPath("/__turntable/materials").AppendChild(TfToken(name));
+    UsdShadeMaterial material = UsdShadeMaterial::Define(stage, materialPath);
+    UsdShadeShader shader = UsdShadeShader::Define(stage, materialPath.AppendChild(TfToken("previewSurface")));
+    shader.CreateIdAttr(VtValue(TfToken("UsdPreviewSurface")));
+    UsdShadeInput diffuseInput = shader.CreateInput(TfToken("diffuseColor"), SdfValueTypeNames->Color3f);
+    if (useDisplayColor) {
+        UsdShadeShader reader = UsdShadeShader::Define(stage, materialPath.AppendChild(TfToken("displayColor")));
+        reader.CreateIdAttr(VtValue(TfToken("UsdPrimvarReader_float3")));
+        reader.CreateInput(TfToken("varname"), SdfValueTypeNames->String).Set(std::string("displayColor"));
+        diffuseInput.ConnectToSource(reader.CreateOutput(TfToken("result"), SdfValueTypeNames->Float3));
+    } else {
+        diffuseInput.Set(diffuse);
+    }
+    shader.CreateInput(TfToken("specularColor"), SdfValueTypeNames->Color3f).Set(specular);
+    shader.CreateInput(TfToken("roughness"), SdfValueTypeNames->Float).Set(roughness);
+    shader.CreateInput(TfToken("metallic"), SdfValueTypeNames->Float).Set(metallic);
+    material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), TfToken("surface"));
+    return material;
+}
+
+// 24 ColorChecker patches, row by row from the top-left, as 8-bit sRGB values.
+static const int _kMacbethSRGB[24][3] = {
+    {115,  82,  68}, {194, 150, 130}, { 98, 122, 157}, { 87, 108,  67}, {133, 128, 177}, {103, 189, 170},
+    {214, 126,  44}, { 80,  91, 166}, {193,  90,  99}, { 94,  60, 108}, {157, 188,  64}, {224, 163,  46},
+    { 56,  61, 150}, { 70, 148,  73}, {175,  54,  60}, {231, 199,  31}, {187,  86, 149}, {  8, 133, 161},
+    {243, 243, 242}, {200, 200, 200}, {160, 160, 160}, {122, 122, 121}, { 85,  85,  85}, { 52,  52,  52},
+};
+
+// /__turntable/camera/probes  —  grey and chrome balls (top left) and a Macbeth chart
+// (top right), parented to the camera so they stay fixed in the frame while the
+// asset turns. They sit at the orbit distance, in the corners of the frame, which is
+// outside the asset's bounding sphere at the default zoom.
+static void _SetupProbes(const UsdStageRefPtr &stage, const Args &args, const AssetBounds &bounds,
+                         const SdfPath &cameraPath, int effectiveWidth, int effectiveHeight)
+{
+    const SdfPath probesPath = cameraPath.AppendChild(TfToken("probes"));
+    UsdGeomXform probes = UsdGeomXform::Define(stage, probesPath);
+
+    // Frame half extents at the probe depth, from the 35 mm lens on a 36 mm gate.
+    const double depth = bounds.radius * 3.0 / args.cameraZoom;
+    const double halfW = depth * 18.0 / 35.0;
+    const double halfH = halfW * double(effectiveHeight) / double(effectiveWidth);
+    const double unit = std::min(halfH, halfW * 0.5);
+    const double margin = unit * 0.05;
+
+    const double radius = unit * 0.09;
+    const double cell = unit * 0.07;
+
+    // The camera looks down its local -Z.
+    UsdGeomXformable(probes.GetPrim()).AddTranslateOp().Set(GfVec3d(0.0, 0.0, -depth));
+
+    // Balls.
+    const double ballY = halfH - margin - radius;
+    const struct { const char *name; UsdShadeMaterial material; double x; } balls[] = {
+        {"grey_ball", _CreateProbeMaterial(stage, "probe_grey", GfVec3f(0.18f), GfVec3f(0.0f), 0.0f, 1.0f),
+            -halfW + margin + radius},
+        {"chrome_ball", _CreateProbeMaterial(stage, "probe_chrome", GfVec3f(1.0f), GfVec3f(1.0f), 1.0f, 0.0f),
+            -halfW + margin + radius * 3.0 + margin},
+    };
+    for (const auto &ball : balls) {
+        // ArnoldSphere is a codeless schema type, so it is defined by type name.
+        UsdPrim sphere = stage->DefinePrim(probesPath.AppendChild(TfToken(ball.name)), TfToken("ArnoldSphere"));
+        sphere.CreateAttribute(TfToken("arnold:radius"), SdfValueTypeNames->FloatArray, false)
+            .Set(VtFloatArray{float(radius)});
+        UsdGeomXformable(sphere).AddTranslateOp().Set(GfVec3d(ball.x, ballY, 0.0));
+        UsdShadeMaterialBindingAPI::Apply(sphere).Bind(ball.material);
+    }
+
+    // Macbeth chart: one quad per patch, colored through a per-face displayColor.
+    const int columns = 6;
+    const int rows = 4;
+    const double gap = cell * 0.08;
+    const double left = halfW - margin - cell * columns;
+    const double bottom = halfH - margin - cell * rows;
+
+    VtVec3fArray points;
+    VtIntArray faceVertexCounts;
+    VtIntArray faceVertexIndices;
+    VtVec3fArray colors;
+    for (int row = 0; row < rows; ++row) {
+        for (int col = 0; col < columns; ++col) {
+            const double x0 = left + col * cell + gap * 0.5;
+            const double x1 = left + (col + 1) * cell - gap * 0.5;
+            const double y1 = bottom + (rows - row) * cell - gap * 0.5;
+            const double y0 = bottom + (rows - row - 1) * cell + gap * 0.5;
+            const int base = int(points.size());
+            points.push_back(GfVec3f(float(x0), float(y0), 0.0f));
+            points.push_back(GfVec3f(float(x1), float(y0), 0.0f));
+            points.push_back(GfVec3f(float(x1), float(y1), 0.0f));
+            points.push_back(GfVec3f(float(x0), float(y1), 0.0f));
+            faceVertexCounts.push_back(4);
+            for (int i = 0; i < 4; ++i) {
+                faceVertexIndices.push_back(base + i);
+            }
+            const int *srgb = _kMacbethSRGB[row * columns + col];
+            colors.push_back(GfVec3f(float(_SRGBToLinear(srgb[0] / 255.0)),
+                                     float(_SRGBToLinear(srgb[1] / 255.0)),
+                                     float(_SRGBToLinear(srgb[2] / 255.0))));
+        }
+    }
+
+    UsdGeomMesh chart = UsdGeomMesh::Define(stage, probesPath.AppendChild(TfToken("macbeth_chart")));
+    chart.CreatePointsAttr().Set(points);
+    chart.CreateFaceVertexCountsAttr().Set(faceVertexCounts);
+    chart.CreateFaceVertexIndicesAttr().Set(faceVertexIndices);
+    chart.CreateSubdivisionSchemeAttr().Set(UsdGeomTokens->none);
+    chart.CreateDoubleSidedAttr().Set(true);
+    UsdGeomPrimvarsAPI(chart).CreatePrimvar(UsdGeomTokens->primvarsDisplayColor, SdfValueTypeNames->Color3fArray,
+                                            UsdGeomTokens->uniform).Set(colors);
+    UsdShadeMaterialBindingAPI::Apply(chart.GetPrim())
+        .Bind(_CreateProbeMaterial(stage, "probe_macbeth", GfVec3f(0.0f), GfVec3f(0.0f), 0.0f, 1.0f, true));
+}
+
 // /lights/dome  —  dome light, optionally driven by an HDRI texture or color
 static void _SetupDomeLight(const UsdStageRefPtr &stage, const SdfPath &lightPath,
-                            const std::string &hdri, float intensity = 1.0f,
+                            const std::string &hdri, float intensity, bool showDome,
                             const GfVec3f &color = GfVec3f(1.0f))
 {
     UsdLuxDomeLight dome = UsdLuxDomeLight::Define(stage, lightPath);
@@ -1137,7 +1343,7 @@ static void _SetupDomeLight(const UsdStageRefPtr &stage, const SdfPath &lightPat
     api.CreateColorAttr().Set(color);
     dome.GetPrim()
         .CreateAttribute(TfToken("primvars:arnold:camera"), SdfValueTypeNames->Float, true)
-        .Set(0.0f);
+        .Set(showDome ? 1.0f : 0.0f);
     if (!hdri.empty()) {
         dome.CreateTextureFileAttr().Set(SdfAssetPath(hdri));
         dome.CreateTextureFormatAttr().Set(UsdLuxTokens->latlong);
@@ -1253,14 +1459,8 @@ static void _SetupLights(const UsdStageRefPtr &stage, const Args &args,
         } else if (rig.isTwoQuad) {
             _SetupTwoQuadRig(stage, bounds, args);
         } else {
-            const float intensity = static_cast<float>(args.lightIntensity);
-            // Use white color for white_dome rig, otherwise no color override
-            if (rig.name == "white_dome") {
-                _SetupDomeLight(stage, SdfPath("/__turntable/lights/dome"), rig.hdri, intensity,
-                                GfVec3f(1.0f, 1.0f, 1.0f));
-            } else {
-                _SetupDomeLight(stage, SdfPath("/__turntable/lights/dome"), rig.hdri, intensity);
-            }
+            _SetupDomeLight(stage, SdfPath("/__turntable/lights/dome"), rig.hdri,
+                            static_cast<float>(args.lightIntensity), args.showDome);
         }
     }
 
@@ -1404,6 +1604,40 @@ static void _SetupRenderSettings(const UsdStageRefPtr &stage, const Args &args,
         _SetupBackground(stage, settings,
             GfVec3f(args.backgroundColor[0], args.backgroundColor[1], args.backgroundColor[2]));
     }
+}
+
+// /Render/TurntableDenoiser  —  ArnoldNodeGraph wrapping an OIDN denoiser imager,
+// referenced from the render settings via arnold:global:imager. The delegate
+// resolves the graph's bare "input" output as the imager (a lone shader prim
+// would be silently ignored). Returns false if the settings already author an
+// imager, in which case it is left untouched.
+static bool _SetupDenoiser(const UsdStageRefPtr &stage, const SdfPath &settingsPath)
+{
+    UsdPrim settingsPrim = stage->GetPrimAtPath(settingsPath);
+    if (!settingsPrim) {
+        return false;
+    }
+    const TfToken imagerAttrName("arnold:global:imager");
+    std::string existingImager;
+    if (settingsPrim.GetAttribute(imagerAttrName).Get(&existingImager) && !existingImager.empty()) {
+        return false;
+    }
+
+    const SdfPath graphPath("/Render/TurntableDenoiser");
+    UsdPrim graphPrim = stage->DefinePrim(graphPath, TfToken("ArnoldNodeGraph"));
+    graphPrim.CreateAttribute(TfToken("primvars:arnold:name"), SdfValueTypeNames->String, false)
+        .Set(graphPath.GetString());
+
+    UsdShadeShader oidn = UsdShadeShader::Define(stage, graphPath.AppendChild(TfToken("oidn")));
+    oidn.CreateIdAttr(VtValue(TfToken("arnold:imager_denoiser_oidn")));
+    UsdShadeOutput oidnOut = oidn.CreateOutput(TfToken("out"), SdfValueTypeNames->Token);
+
+    UsdShadeNodeGraph graph(graphPrim);
+    graph.CreateOutput(TfToken("input"), SdfValueTypeNames->Token).ConnectToSource(oidnOut);
+
+    settingsPrim.CreateAttribute(imagerAttrName, SdfValueTypeNames->String, /*custom=*/true)
+        .Set(graphPath.GetString());
+    return true;
 }
 
 int Run(const Args &args)
@@ -1579,6 +1813,9 @@ int Run(const Args &args)
         return 1;
     }
     const SdfPath cameraPath = _SetupCamera(stage, args, bounds, mode, effectiveWidth, effectiveHeight);
+    if (args.probes) {
+        _SetupProbes(stage, args, bounds, cameraPath, effectiveWidth, effectiveHeight);
+    }
     _SetupLights(stage, args, bounds, mode, args.frames, rigs, selectedRigName);
 
     // Unless the no_light rig was chosen, deactivate the asset's own lights so the
@@ -1589,12 +1826,43 @@ int Run(const Args &args)
         deactivatedAssetLights = _DeactivateAssetLights(stage);
     }
 
+    const SdfPath settingsPath = hasAssetSettings ? assetSettingsPath : SdfPath("/Render/TurntableSettings");
     if (hasAssetSettings) {
         _OverrideAssetRenderSettings(stage, assetSettingsPath, cameraPath, args);
-        stage->SetMetadata(UsdRenderTokens->renderSettingsPrimPath, assetSettingsPath.GetString());
     } else {
         _SetupRenderSettings(stage, args, cameraPath);
-        stage->SetMetadata(UsdRenderTokens->renderSettingsPrimPath, std::string("/Render/TurntableSettings"));
+    }
+    stage->SetMetadata(UsdRenderTokens->renderSettingsPrimPath, settingsPath.GetString());
+
+    bool denoiserAdded = false;
+    if (args.denoise) {
+        denoiserAdded = _SetupDenoiser(stage, settingsPath);
+        if (!denoiserAdded) {
+            fprintf(stderr, "turntable: warning: render settings '%s' already set arnold:global:imager; "
+                    "not adding the default denoiser\n", settingsPath.GetText());
+        }
+    }
+
+    // A background shader handles the camera rays that miss geometry, so it hides
+    // the dome. It comes from --background-color or from the asset render settings.
+    const bool isDomeRig = chosenRig && !chosenRig->isNoLight && !chosenRig->isTwoQuad;
+    std::string background;
+    if (UsdPrim settingsPrim = stage->GetPrimAtPath(settingsPath)) {
+        settingsPrim.GetAttribute(TfToken("arnold:global:background")).Get(&background);
+    }
+    const bool domeVisible = args.showDome && isDomeRig && background.empty();
+    if (args.showDome && !isDomeRig) {
+        fprintf(stderr, "turntable: warning: --show-dome has no effect with the '%s' light rig\n",
+                selectedRigName.c_str());
+    } else if (args.showDome && !background.empty()) {
+        if (args.backgroundColor.size() == 3) {
+            fprintf(stderr, "turntable: warning: --background-color overrides --show-dome; "
+                    "the dome light will not be visible to the camera\n");
+        } else {
+            fprintf(stderr, "turntable: warning: render settings '%s' set background '%s', which hides "
+                    "the dome light from the camera despite --show-dome\n",
+                    settingsPath.GetText(), background.c_str());
+        }
     }
 
     stage->GetRootLayer()->Save();
@@ -1618,12 +1886,17 @@ int Run(const Args &args)
     }
     printf("  Frames    : 0..%d\n", args.frames - 1);
     printf("  RenderSettings: %s (%s)\n",
-           hasAssetSettings ? assetSettingsPath.GetText() : "/Render/TurntableSettings",
+           settingsPath.GetText(),
            hasAssetSettings ? "asset" : "generated");
     printf("  Resolution: %dx%d\n", effectiveWidth, effectiveHeight);
+    printf("  Denoiser  : %s\n", denoiserAdded ? "oidn" : (args.denoise ? "no (asset imager kept)" : "no"));
     printf("  Light rig : %s\n", selectedRigName.c_str());
     printf("  Light mult: %.3g\n", args.lightIntensity);
     printf("  Light rigs: %zu available\n", rigs.size());
+    if (isDomeRig) {
+        printf("  Show dome : %s\n",
+               domeVisible ? "yes" : (args.showDome ? "no (hidden by background)" : "no"));
+    }
     if (chosenRig && chosenRig->isNoLight) {
         printf("  Asset lights: kept (no_light rig)\n");
     } else {
@@ -1650,5 +1923,6 @@ int main(int argc, char const *argv[])
     Configure(&app, args);
     CLI11_PARSE(app, argc, argv);
 
+    _RegisterEmbeddedPlugins();
     return Run(args);
 }

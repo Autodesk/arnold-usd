@@ -204,9 +204,16 @@ HydraArnoldReader::HydraArnoldReader(AtUniverse *universe, AtNode *procParent) :
         _renderDelegate = HdRendererPluginRegistry::GetInstance().CreateRenderDelegate(TfToken("HdArnoldRendererPlugin"), settingsMap);
     }
 
-    assert(_renderDelegate);
     //_renderDelegate = new HdArnoldRenderDelegate(true, TfToken("kick"), _universe, AI_SESSION_INTERACTIVE, procParent);
-    TF_VERIFY(_renderDelegate);
+    if (!_renderDelegate) {
+        // This happens when the plugin registry has no information about HdArnoldRendererPlugin,
+        // typically when its plugInfo.json can't be found (#2793). We leave the reader without
+        // a render index, all the functions below will skip their work.
+        AiMsgError(
+            "[usd] Could not create the HdArnoldRendererPlugin render delegate. "
+            "Make sure its plugInfo.json is in PXR_PLUGINPATH_NAME");
+        return;
+    }
     {
         std::lock_guard<AtMutex> lock(s_renderIndexCreationMutex);
         _renderIndex = HdRenderIndex::New(GetArnoldRenderDelegate(), HdDriverVector());
@@ -251,7 +258,7 @@ HydraArnoldReader::HydraArnoldReader(AtUniverse *universe, AtNode *procParent) :
 }
 
 const std::vector<AtNode *> &HydraArnoldReader::GetNodes() const {
-    return _renderDelegate.Get() ? GetArnoldRenderDelegate()->_nodes : _nodes; }
+    return _renderDelegate.Get() ? GetArnoldRenderDelegate()->GetProceduralNodes() : _nodes; }
 
 void HydraArnoldReader::SetCameraForSampling(UsdStageRefPtr stage, const SdfPath &cameraPath)
 {
@@ -305,6 +312,10 @@ void HydraArnoldReader::ReadStage(UsdStageRefPtr stage,
             if (cameraPrim)
                 _renderCameraPath = SdfPath(cameraPrim.GetPath());
         }
+
+        // Unlike UsdArnoldReader, this isn't gated on the AI_NODE_OPTIONS mask: the mask given to SetMask() is
+        // overwritten with AI_NODE_ALL above when there's no procedural parent, and the delegate has no getter for it.
+        ReadStageUpAxis(stage, _universe);
 
         {
             TRACE_SCOPE("ChooseRenderSettings");
@@ -423,14 +434,7 @@ void HydraArnoldReader::ReadStage(UsdStageRefPtr stage,
     }
         
     // The scene might not be up to date, because of light links, etc, that were generated during the first sync.
-    // HasPendingChanges updates the dirtybits for a resync, this is how it works in our hydra render pass.
-    {
-        TRACE_SCOPE("PendingChanges");
-        while (arnoldRenderDelegate->HasPendingChanges(_renderIndex, _renderCameraPath, _shutter)) {
-            _renderIndex->SyncAll(&_tasks, &_taskContext);
-            arnoldRenderDelegate->ProcessConnections();
-        }
-    }
+    _SyncPendingChanges(arnoldRenderDelegate);
 
 #ifndef ENABLE_SHARED_ARRAYS
     // If we're not doing an interactive render, we want to destroy the render delegate in order to release
@@ -451,10 +455,23 @@ void HydraArnoldReader::ReadStage(UsdStageRefPtr stage,
             delete _renderIndex;
             _renderIndex = nullptr;
         }
+        // The reader is now kept until the procedural is destroyed, so release everything
+        // that references the render index or the usd stage (the stage scene index holds it)
+        _tasks.clear();
+        _syncPass.reset();
+        _rootOverridesSceneIndex.Reset();
+        _lightPruningSceneIndex.Reset();
+        _materialPruningSceneIndex.Reset();
+#ifdef ENABLE_SCENE_INDEX
+        _sceneGlobalsSceneIndex.Reset();
+#endif
+        _displayStyleSceneIndex.Reset();
+        _sceneIndex.Reset();
+        _stageSceneIndex.Reset();
 
         // Copy the render delegate list of nodes to the reader
         // so that it can be passed through procedural_get_nodes
-        std::swap(_nodes, arnoldRenderDelegate->_nodes);
+        arnoldRenderDelegate->SwapProceduralNodes(_nodes);
         
         _renderDelegate = nullptr;
     }
@@ -469,14 +486,18 @@ void HydraArnoldReader::SetFrame(float frame) {
         return;
     _time.frame = frame;
     if (_useSceneIndex) {
-        _stageSceneIndex->SetTime(UsdTimeCode(frame));
-    } else {
+        if (_stageSceneIndex)
+            _stageSceneIndex->SetTime(UsdTimeCode(frame));
+    } else if (_imagingDelegate) {
         _imagingDelegate->SetTime(UsdTimeCode(frame));
     }
 }
 void HydraArnoldReader::SetMotionBlur(bool motionBlur, float motionStart , float motionEnd ) {}
 void HydraArnoldReader::SetConvertPrimitives(bool b) {}
-void HydraArnoldReader::SetMask(int m) {GetArnoldRenderDelegate()->SetMask(m); }
+void HydraArnoldReader::SetMask(int m) {
+    if (HdArnoldRenderDelegate *arnoldRenderDelegate = GetArnoldRenderDelegate())
+        arnoldRenderDelegate->SetMask(m);
+}
 void HydraArnoldReader::SetPurpose(const std::string &p) { _purpose = TfToken(p.c_str()); }
 void HydraArnoldReader::SetId(unsigned int id) { _id = id; }
 void HydraArnoldReader::SetRenderSettings(const std::string &renderSettings) {_renderSettings = renderSettings;}
@@ -493,7 +514,13 @@ void HydraArnoldReader::SetRenderPass(const std::string &renderPass) {
 
 void HydraArnoldReader::Update()
 {
+    // The render index was released at the end of ReadStage (non-interactive reader),
+    // there is nothing we can update anymore
+    if (_renderIndex == nullptr)
+        return;
     HdArnoldRenderDelegate *arnoldRenderDelegate = GetArnoldRenderDelegate();
+    if (arnoldRenderDelegate == nullptr || _renderIndex == nullptr)
+        return;
     if (_useSceneIndex) {
 #ifdef ENABLE_SCENE_INDEX
         _stageSceneIndex->ApplyPendingUpdates();
@@ -502,11 +529,36 @@ void HydraArnoldReader::Update()
     else
         _imagingDelegate->ApplyPendingUpdates();        
 
+    // Dirty the prims that depend on changes made outside of a sync (e.g. instancers dirtied by a frame change),
+    // so that the sync below translates them. Its result doesn't matter, the sync always runs.
     arnoldRenderDelegate->HasPendingChanges(_renderIndex, _renderCameraPath, _shutter);
     _renderIndex->SyncAll(&_tasks, &_taskContext);
     // Connections may have been made as part of the sync pass, so we need to process them
     // again to make sure that the nodes are up to date. (#2269)
     arnoldRenderDelegate->ProcessConnections();
+    // As in ReadStage, the sync may have changed light links or mesh lights, which are only applied
+    // to the shapes by HasPendingChanges and another sync. Without this, these changes would only
+    // be applied at the next update, and the shapes could still reference destroyed lights (#2822).
+    _SyncPendingChanges(arnoldRenderDelegate);
+}
+
+void HydraArnoldReader::_SyncPendingChanges(HdArnoldRenderDelegate *arnoldRenderDelegate)
+{
+    TRACE_SCOPE("PendingChanges");
+    // HasPendingChanges updates the dirty bits for a resync, as in our hydra render pass. The changes usually settle
+    // after one or two more syncs; the cap avoids hanging the host on changes that never settle, since Update runs
+    // at every procedural_update.
+    constexpr int maxSyncs = 8;
+    int numSyncs = 0;
+    while (arnoldRenderDelegate->HasPendingChanges(_renderIndex, _renderCameraPath, _shutter)) {
+        if (numSyncs++ == maxSyncs) {
+            AiMsgWarning("[usd] The hydra scene still has pending changes after %d syncs, some changes might not "
+                         "be applied", maxSyncs);
+            break;
+        }
+        _renderIndex->SyncAll(&_tasks, &_taskContext);
+        arnoldRenderDelegate->ProcessConnections();
+    }
 }
 
 void HydraArnoldReader::WriteDebugScene() const

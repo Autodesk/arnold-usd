@@ -37,6 +37,7 @@
 #include <pxr/pxr.h>
 #include "api.h"
 
+#include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/vt/array.h>
 
 #include <pxr/imaging/hd/light.h>
@@ -46,7 +47,10 @@
 #include <pxr/imaging/hgi/hgi.h>
 
 #include <tbb/concurrent_queue.h>
+#include <algorithm>
+#include <atomic>
 #include <functional>
+#include <unordered_set>
 #include "hdarnold.h"
 #include "render_param.h"
 #include "api_adapter.h"
@@ -174,6 +178,14 @@ public:
     /// @return VtDictionary holding the render stats.
     HDARNOLD_API
     VtDictionary GetRenderStats() const override;
+    /// Stores the camera matrices and clipping range reported in the render stats.
+    ///
+    /// @param worldToCamera World to camera (view) matrix.
+    /// @param worldToNDC World to NDC matrix (view composed with projection).
+    /// @param clipNear Camera near clipping distance.
+    /// @param clipFar Camera far clipping distance.
+    HDARNOLD_API
+    void SetStatsCamera(const GfMatrix4d& worldToCamera, const GfMatrix4d& worldToNDC, double clipNear, double clipFar);
     /// Gets the Resource Registry.
     ///
     /// @return Pointer to the shared HdResourceRegistry.
@@ -355,7 +367,9 @@ public:
     ///
     /// Each instance gets the lights of the rprim categories combined with its own instance
     /// categories, through the instance_light_group / instance_shadow_group parameters. The
-    /// parameters are removed if @p instanceCategories is empty or there is no light linking.
+    /// parameters are removed if @p instanceCategories is empty or there is no light linking,
+    /// and for a group enabled by the arnold primvars of the rprim (arnold:use_light_group or
+    /// arnold:use_shadow_group), which takes precedence over the UsdLux light linking.
     ///
     /// @param delegate scene delegate.
     /// @param instancerNode Pointer to the leaf Arnold instancer instancing the rprim.
@@ -579,6 +593,13 @@ public:
     HDARNOLD_API
     AtNode* GetShaderOverride(HdRenderIndex* renderIndex);
 
+    /// Get the operator node.
+    ///
+    /// @param renderIndex Pointer to the Hydra render index.
+    /// @return Pointer to the operator node, nullptr if no operator is set.
+    HDARNOLD_API
+    AtNode* GetOperator(HdRenderIndex* renderIndex);
+
     // Store the list of cryptomatte driver names, so that we can get the cryptomatte
     // metadatas in their attribute "custom_attributes"
     /// @param driver Name of a driver used for a cryptomatte AOVs (crypto_material, crypto_asset, crypto_object)
@@ -683,10 +704,33 @@ public:
             }
             
             std::lock_guard<std::mutex> lock(_nodesMutex);
-            _nodes.push_back(node);
+            // A destroyed node's address can be reused by a new node, which then already has
+            // its entry in _nodes. This assumes that _removedNodes only holds nodes of _nodes,
+            // see DestroyArnoldNode.
+            if (_removedNodes.erase(node) == 0)
+                _nodes.push_back(node);
         }
         return node;
     };
+
+    /// Returns the nodes created under the procedural parent, without the ones destroyed since.
+    /// The returned list is not protected by the lock: it must not be used while nodes can be
+    /// created or destroyed, which the procedural guarantees when it collects them.
+    const std::vector<AtNode*>& GetProceduralNodes()
+    {
+        std::lock_guard<std::mutex> lock(_nodesMutex);
+        _CompactProceduralNodes();
+        return _nodes;
+    }
+
+    /// Moves the nodes created under the procedural parent, without the ones destroyed since,
+    /// into @p nodes, and gets the previous content of @p nodes instead.
+    void SwapProceduralNodes(std::vector<AtNode*>& nodes)
+    {
+        std::lock_guard<std::mutex> lock(_nodesMutex);
+        _CompactProceduralNodes();
+        std::swap(_nodes, nodes);
+    }
 
     // Lookup for a node of a given name and type and return it, otherwise create a new one
     inline 
@@ -717,14 +761,40 @@ public:
         }
         // If we have a procedural parent and the parent render is a batch render,
         // we must avoid deleting nodes: this can happen during procedural_update,
-        // which is not allowed in batch sessions. For interactive renders we do
-        // want to destroy the node, otherwise regenerating a node with the same
-        // name later on causes naming conflicts (see #2277).
-        if (_procParent && _isBatch) {
-            AiNodeSetDisabled(node, true);
+        // which is not allowed in batch sessions. Arnold also refuses to destroy nodes
+        // while rendering, which is when a procedural is usually expanded.
+        if (!(_procParent && _isBatch) && AiNodeDestroy(node)) {
+            // The node must not be returned to the procedural parent anymore. It must have been
+            // created by CreateArnoldNode, otherwise its address would stay in _removedNodes
+            // and a new node reusing it would not be returned to the procedural.
+            if (_procParent) {
+                std::lock_guard<std::mutex> lock(_nodesMutex);
+                _removedNodes.insert(node);
+            }
+            return;
         }
-        else
-            AiNodeDestroy(node);
+        // Retire the node instead: disable it, and free its name when possible, otherwise
+        // regenerating a node with the same name (e.g. the geometry deduplication replacing a
+        // shape node) causes naming conflicts (see #2277). Under a procedural parent,
+        // it is still returned to it, which owns it and destroys it along with its children.
+        RenameToUniqueName(node, AiNodeGetName(node), "retired");
+        AiNodeSetDisabled(node, true);
+    }
+
+    /// Renames @p node to "<base>/__arnold_<tag>_<n>", a unique name, to free its current one.
+    /// Under a procedural parent, a node is only renamed once the procedural has collected it:
+    /// before that, its name is registered in the procedural's scope, but Arnold would rename
+    /// it in the global one.
+    ///
+    /// @return True if the node was renamed.
+    bool RenameToUniqueName(AtNode* node, const std::string& base, const char* tag)
+    {
+        if (_procParent != nullptr && AiNodeGetParent(node) == nullptr)
+            return false;
+        const std::string name =
+            base + "/__arnold_" + tag + "_" + std::to_string(++_uniqueNameCounter);
+        AiNodeSetStr(node, str::name, AtString(name.c_str()));
+        return true;
     }
 
     inline void AddNodeName(const std::string &name, AtNode *node)
@@ -787,6 +857,8 @@ public:
 #endif
 
     std::vector<AtNode*> _nodes;
+    std::unordered_set<AtNode*> _removedNodes;     ///< Nodes destroyed since they were added to _nodes.
+    std::atomic<uint32_t> _uniqueNameCounter{0};   ///< See RenameToUniqueName.
 
     void RegisterMeshLight(AtNode *meshLight) {
         std::lock_guard<std::mutex> guard(_meshLightsMutex);
@@ -883,6 +955,18 @@ private:
 
     void _SetRenderSetting(const TfToken& _key, const VtValue& value);
 
+    /// Removes the destroyed nodes from _nodes. _nodesMutex must be locked.
+    void _CompactProceduralNodes()
+    {
+        if (_removedNodes.empty())
+            return;
+        _nodes.erase(
+            std::remove_if(_nodes.begin(), _nodes.end(),
+                           [this](AtNode* node) { return _removedNodes.count(node) != 0; }),
+            _nodes.end());
+        _removedNodes.clear();
+    }
+
     /// Drops every reference the main drivers hold to a render buffer that is about to be destroyed.
     ///
     /// @param renderBuffer Render buffer being destroyed.
@@ -902,7 +986,13 @@ private:
 
     void _ParseDelegateRenderProducts(const VtValue& value);
 
-    void _ApplyLightLinking(AtNode* shape, const VtArray<TfToken>& categories);
+    /// Apply the UsdLux light linking of the categories to the shape.
+    ///
+    /// @param keepLightGroup The light group of the shape is authored by its arnold:use_light_group
+    ///  primvar, which takes precedence over the UsdLux light linking (#2835).
+    /// @param keepShadowGroup Same for the shadow group and arnold:use_shadow_group.
+    void _ApplyLightLinking(
+        AtNode* shape, const VtArray<TfToken>& categories, bool keepLightGroup = false, bool keepShadowGroup = false);
 
     void _SetHasCryptomatte(bool b);
 
@@ -972,7 +1062,6 @@ private:
     LightLinkingMap _lightLinks;                    ///< Light Link categories.
     LightLinkingMap _shadowLinks;                   ///< Shadow Link categories.
     std::atomic<bool> _lightLinkingChanged;         ///< Whether or not Light Linking have changed.
-    std::atomic<uint32_t> _adoptedGeometryCounter{0}; ///< Unique names for adopted canonical nodes.
     DelegateRenderProducts _delegateRenderProducts; ///< Delegate Render Products for batch renders via husk.
     bool _delegateRenderProductsDirty = false;      ///< Flag to know if the arnold render products have been modified
     TfTokenVector _supportedRprimTypes;             ///< List of supported rprim types.
@@ -990,6 +1079,7 @@ private:
     SdfPath _imager;      ///< Path to the root imager node.
     SdfPath _subdiv_dicing_camera;  ///< Path to the subdiv dicing camera
     SdfPath _shader_override;  ///< Path to the shader_override material
+    SdfPath _operator;  ///< Path to the operator node graph
     AtUniverse* _universe = nullptr; ///< Universe used by the Render Delegate.
     AtRenderSession* _renderSession = nullptr; ///< Render session used by the Render Delegate.
     AtNode* _options = nullptr;          ///< Pointer to the Arnold Options Node.
@@ -1003,6 +1093,9 @@ private:
     std::string _profileFile;
     /// OCIO config file path set by the host application, see GetOcioConfigPath.
     std::string _ocioConfigPath;
+    /// OCIO config file path set by the scene (color_manager:config), which takes precedence
+    /// over _ocioConfigPath.
+    std::string _sceneOcioConfigPath;
     /// Color spaces received through the render settings, kept so that they can be applied
     /// to a color manager that is created after them.
     std::string _colorSpaceLinear;
@@ -1071,6 +1164,15 @@ private:
     std::mutex _deferredFunctionCallsMutex;
     std::vector<std::function<void()>> _deferredFunctionCalls;
     HydraArnoldReader *_reader = nullptr;
+
+    // Camera values reported through GetRenderStats() (used by husk for EXR headers).
+    // Guards the members below: written by the render pass, read by GetRenderStats() possibly from another thread.
+    mutable std::mutex _statsCameraMutex;
+    GfMatrix4d _statsWorldToCamera{1.0};
+    GfMatrix4d _statsWorldToNDC{1.0};
+    double _statsClipNear = 0.0;
+    double _statsClipFar = 0.0;
+    bool _hasStatsCamera = false;
 
 #if defined(HOUDINI_LOGGER_BUILD)
     std::unique_ptr<HdArnoldHoudiniLogger> _houdiniLogger;

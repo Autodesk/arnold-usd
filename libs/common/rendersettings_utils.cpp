@@ -19,6 +19,9 @@
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/attribute.h>
 #include <pxr/usd/usdGeom/camera.h>
+#include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/tokens.h>
+#include <pxr/usd/usdGeom/primvarsAPI.h>
 
 #include <ai.h>
 
@@ -454,16 +457,47 @@ void ComputeMotionRange(UsdStageRefPtr _stage, const UsdPrim &options,  TimeSett
     }
 }
 
-void ChooseRenderSettings(UsdStageRefPtr _stage, std::string &_renderSettings, TimeSettings &_time, UsdPrim *rootPrimPtr) {
+// Returns true if the primitive at the given path can hold the render settings
+static bool IsRenderSettingsPath(const UsdStageRefPtr &stage, const std::string &path) {
+    UsdPrim options = stage->GetPrimAtPath(SdfPath(path));
+    return options && (options.GetTypeName() == str::t_ArnoldOptions || options.IsA<UsdRenderSettings>());
+}
 
-    if (!_stage) return;
+// Searches the stage for a render settings primitive
+static std::string SearchRenderSettingsPath(const UsdStageRefPtr &stage) {
+    // By convention, the RenderSettings primitive should be under the "Render" scope.
+    // We'll first try to find it under this primitive if it exists.
+    UsdPrim renderPrim = stage->GetPrimAtPath(SdfPath("/Render"));
+    if (renderPrim) {
+        UsdPrimRange range = UsdPrimRange(renderPrim);
+        for (auto iter = range.begin(); iter != range.end(); ++iter) {
+            const UsdPrim &prim(*iter);
+            if (prim.IsA<UsdRenderSettings>()) {
+                return prim.GetPath().GetString();
+            }
+        }
+    } else {
+        // less efficient use case, we didn't find any options so far so we're going to 
+        // traverse the whole stage, and stop at the first RenderSettings / ArnoldOptions primitive we find
+        UsdPrimRange range = stage->Traverse();
+        for (auto iter = range.begin(); iter != range.end(); ++iter) {
+            const UsdPrim &prim(*iter);
+            if (prim.IsA<UsdRenderSettings>() || prim.GetTypeName() == str::t_ArnoldOptions) {
+                return prim.GetPath().GetString();
+            }
+        }
+    }
+    return std::string();
+}
 
-    // Simplest use case : the render settings name has been explicitely set.
-    std::string optionsName = _renderSettings;
-    
-    // If not, we'll first search for a metadata called renderSettingsPrimPath on the stage
+std::string FindRenderSettingsPath(UsdStageRefPtr _stage, bool searchStage) {
+
+    if (!_stage) return std::string();
+
+    // We'll first search for a metadata called renderSettingsPrimPath on the stage
     // https://graphics.pixar.com/usd/release/api/usd_render_page_front.html
-    if (optionsName.empty() && _stage->HasMetadata(UsdRenderTokens->renderSettingsPrimPath)) {
+    std::string optionsName;
+    if (_stage->HasMetadata(UsdRenderTokens->renderSettingsPrimPath)) {
         VtValue renderSettingsPrimPath;
         _stage->GetMetadata(UsdRenderTokens->renderSettingsPrimPath, &renderSettingsPrimPath);
         optionsName = VtValueGetString(renderSettingsPrimPath);
@@ -474,42 +508,34 @@ void ChooseRenderSettings(UsdStageRefPtr _stage, std::string &_renderSettings, T
     if (optionsName.empty())
         optionsName = "/options";
 
-    UsdPrim options = _stage->GetPrimAtPath(SdfPath(optionsName));        
-    if (options && (options.GetTypeName() == str::t_ArnoldOptions || options.IsA<UsdRenderSettings>())) {
-        _renderSettings = optionsName;
-        // TODO We should be able to compute the motion range after
-        //ComputeMotionRange(_stage, options, _time);
+    if (IsRenderSettingsPath(_stage, optionsName))
+        return optionsName;
+
+    return searchStage ? SearchRenderSettingsPath(_stage) : std::string();
+}
+
+void ChooseRenderSettings(UsdStageRefPtr _stage, std::string &_renderSettings, TimeSettings &_time, UsdPrim *rootPrimPtr) {
+
+    if (!_stage) return;
+
+    // The search in the stage is skipped when a root primitive is provided.
+    const bool searchStage = (rootPrimPtr == nullptr);
+    std::string found;
+    if (!_renderSettings.empty()) {
+        // Simplest use case : the render settings name has been explicitely set.
+        // If it's not a valid render settings primitive, we only search the stage.
+        if (IsRenderSettingsPath(_stage, _renderSettings))
+            return;
+        if (searchStage)
+            found = SearchRenderSettingsPath(_stage);
     } else {
-        if (rootPrimPtr == nullptr) {
-            // By convention, the RenderSettings primitive should be under the "Render" scope.
-            // We'll first try to find it under this primitive if it exists.
-            UsdPrim renderPrim = _stage->GetPrimAtPath(SdfPath("/Render"));
-            if (renderPrim) {
-                UsdPrimRange range = UsdPrimRange(renderPrim);
-                for (auto iter = range.begin(); iter != range.end(); ++iter) {
-                    const UsdPrim &prim(*iter);
-                    if (prim.IsA<UsdRenderSettings>()) {
-                        _renderSettings = prim.GetPath().GetString();
-                        //ComputeMotionRange(_stage, prim, _time);
-                        break;
-                    }
-                }
-            } else {
-                // less efficient use case, we didn't find any options so far so we're going to 
-                // traverse the whole stage, and stop at the first RenderSettings / ArnoldOptions primitive we find
-                UsdPrimRange range = _stage->Traverse();
-                for (auto iter = range.begin(); iter != range.end(); ++iter) {
-                    const UsdPrim &prim(*iter);
-                    if (prim.IsA<UsdRenderSettings>() || prim.GetTypeName() == str::t_ArnoldOptions) {
-                        _renderSettings = prim.GetPath().GetString();
-                        //ComputeMotionRange(_stage, prim, _time);
-                        break;
-                    }
-                }
-            }
-        }
+        found = FindRenderSettingsPath(_stage, searchStage);
     }
 
+    // If nothing is found, the render settings name is left untouched.
+    if (!found.empty())
+        _renderSettings = found;
+    // TODO We should be able to compute the motion range after choosing the render settings
 }
 
 void SetArnoldDefaultOptions(AtUniverse *universe)
@@ -555,6 +581,20 @@ void SetRegion(AtNode* options, const GfVec4f& windowNDC, const GfVec2i& resolut
         AiNodeResetParameter(options, str::region_max_x);
         AiNodeResetParameter(options, str::region_max_y);
     }
+}
+
+void ReadStageUpAxis(const UsdStageRefPtr &stage, AtUniverse *universe)
+{
+    // Only translate Z, as Y is the default. A Y up stage doesn't reset an up_axis that was previously set on the
+    // options (e.g. when several stages are loaded in the same universe, or if it was declared on purpose in an .ass).
+    if (!stage || UsdGeomGetStageUpAxis(stage) != UsdGeomTokens->z)
+        return;
+    AtNode *options = AiUniverseGetOptions(universe);
+    if (options == nullptr)
+        return;
+    if (AiNodeLookUpUserParameter(options, str::up_axis) == nullptr)
+        AiNodeDeclare(options, str::up_axis, str::constantString);
+    AiNodeSetStr(options, str::up_axis, str::z);
 }
 
 AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &context, 
@@ -947,6 +987,21 @@ AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &
     // Solaris is exporting arnold options in the arnold:global: namespace
     ReadArnoldParameters(renderSettingsPrim, context, options, time, "arnold:global");
 
+    // Other primvars are translated as constant user data on the options
+    for (const UsdGeomPrimvar& primvar : UsdGeomPrimvarsAPI(renderSettingsPrim).GetPrimvars()) {
+        if (TfStringStartsWith(primvar.GetName().GetString(), str::t_primvars_arnold))
+            continue;
+        const TfToken name = primvar.GetPrimvarName();
+        // If this attribute already exists in the options parameters list, we must skip it #1961
+        if (AiNodeEntryLookUpParameter(AiNodeGetNodeEntry(options), AtString(name.GetText())) != nullptr)
+            continue;
+        VtValue value;
+        if (!primvar.Get(&value, time.frame))
+            continue;
+        DeclareAndAssignParameter(options, name, str::t_constant, value, context,
+            primvar.GetTypeName().GetRole() == SdfValueRoleNames->Color);
+    }
+
     // Read eventual connections to a node graph
     UsdArnoldNodeGraphConnection(options, renderSettingsPrim, renderSettingsPrim.GetAttribute(_tokens->aovGlobalAtmosphere), "atmosphere", context, time);
     UsdArnoldNodeGraphConnection(options, renderSettingsPrim, renderSettingsPrim.GetAttribute(_tokens->aovGlobalBackground), "background", context, time);
@@ -1039,13 +1094,13 @@ AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &
         VtValue logVerbosityValue;
         // We only read this attribute if it wasn't explicitely set in the command line
         if (commandLine.find(" -v ") == std::string::npos && logVerbosityAttr.Get(&logVerbosityValue, time.frame)) {
-            int logVerbosity = ArnoldUsdGetLogVerbosityFromFlags(VtValueGetInt(logVerbosityValue));
+            int logFlags = ArnoldUsdGetLogFlagsFromVerbosity(VtValueGetInt(logVerbosityValue));
 #if ARNOLD_VERSION_NUM >= 70100
-            AiMsgSetConsoleFlags(AiNodeGetUniverse(options), logVerbosity);
-            AiMsgSetLogFileFlags(AiNodeGetUniverse(options), logVerbosity);
+            AiMsgSetConsoleFlags(AiNodeGetUniverse(options), logFlags);
+            AiMsgSetLogFileFlags(AiNodeGetUniverse(options), logFlags);
 #else
-            AiMsgSetConsoleFlags(nullptr, logVerbosity);
-            AiMsgSetLogFileFlags(nullptr, logVerbosity);
+            AiMsgSetConsoleFlags(nullptr, logFlags);
+            AiMsgSetLogFileFlags(nullptr, logFlags);
 #endif
         }
     }
