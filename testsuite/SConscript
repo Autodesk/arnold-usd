@@ -1,6 +1,6 @@
 # vim: filetype=python
 
-import sys, os, glob, shutil, subprocess, time
+import sys, os, re, glob, shutil, subprocess, time
 
 ## load third-party python modules
 from utils.contrib.bottle import SimpleTemplate
@@ -356,12 +356,23 @@ else:
    if 'BUILD_SCENE_INDEX_PLUGIN' in test_env and test_env['BUILD_SCENE_INDEX_PLUGIN']:
       testsuite_passes += ['hydra2']
 
+# Groups of tests (testsuite/groups) needing a minimum Arnold version. They're skipped with an older Arnold.
+ARNOLD_MIN_VERSIONS = {'arnold_7_5_5_0': '7.5.5.0'}
+
+def _version_tuple(version):
+   return tuple(int(x) for x in re.findall(r'\d+', version)[:4])
+
+skip_groups = {'interactive_engine': interactive_engine_unsupported} if interactive_engine_unsupported else {}
+for group, min_version in ARNOLD_MIN_VERSIONS.items():
+   if _version_tuple(env['ARNOLD_VERSION']) < _version_tuple(min_version):
+      skip_groups[group] = 'Arnold {} is older than {}'.format(env['ARNOLD_VERSION'], min_version)
+
 args_load = dict(
    path   = testsuite_source_path,
    # usd_python is a symbol of the READMEs, it must always be defined, see 'interactive_engine' above
    tools  = {'arnold': env['ARNOLD_PATH'], 'usd_python': usd_python or sys.executable},
    passes = testsuite_passes,
-   skip_groups = {'interactive_engine': interactive_engine_unsupported} if interactive_engine_unsupported else None
+   skip_groups = skip_groups or None
 )
 
 args_prepare = dict(

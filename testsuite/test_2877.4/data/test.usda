@@ -1,0 +1,72 @@
+#usda 1.0
+(
+    defaultPrim = "sphere"
+)
+
+# The shape refers to its shader with a string holding the path of a Shader prim, not with a material binding
+def Sphere "sphere"
+{
+    custom string arnold:shader = "/Shaders/surface"
+}
+
+def Scope "Shaders"
+{
+    def Shader "surface"
+    {
+        uniform token info:id = "arnold:standard_surface"
+        color3f inputs:base_color.connect = </Shaders/tex.outputs:rgb>
+        color3f outputs:out
+    }
+
+    def Shader "tex"
+    {
+        uniform token info:id = "arnold:image"
+        asset inputs:filename = @string_used.png@
+        color3f outputs:rgb
+    }
+}
+
+# The render settings refer to the background with a string holding the path of an ArnoldNodeGraph
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        custom string arnold:global:background = "/Graphs/background"
+    }
+}
+
+def Scope "Graphs"
+{
+    def ArnoldNodeGraph "background"
+    {
+        token outputs:background.connect = </Graphs/background/sky.outputs:out>
+
+        def Shader "sky"
+        {
+            uniform token info:id = "arnold:image"
+            asset inputs:filename = @background.png@
+            color3f outputs:out
+        }
+    }
+
+    # nothing refers to this graph, the texture is skipped
+    def ArnoldNodeGraph "orphan"
+    {
+        token outputs:shader.connect = </Graphs/orphan/tex.outputs:out>
+
+        def Shader "tex"
+        {
+            uniform token info:id = "arnold:image"
+            asset inputs:filename = @orphan_graph.png@
+            color3f outputs:out
+        }
+    }
+}
+
+# nothing refers to this shader, the texture is skipped
+def Shader "orphan_shader"
+{
+    uniform token info:id = "arnold:image"
+    asset inputs:filename = @orphan_shader.png@
+    color3f outputs:out
+}

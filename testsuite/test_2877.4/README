@@ -1,0 +1,20 @@
+scene_get_assets follows the node parameters that are strings holding a prim path with ignore_unused
+
+The assets of a scene are queried with AiSceneGetAssetIterator and the ignore_unused parameter. The usd scene format
+walks forward from the roots of the scene through the material bindings and the shader connections, and also through the
+string attributes that hold the path of a prim of the stage, because the reader resolves the node parameters from them:
+arnold:shader of the shapes, arnold:filters of the lights, arnold:global:background, atmosphere and imager of the
+render settings...
+
+The scene has a sphere with no material that refers to a standard surface Shader prim with a string (arnold:shader),
+with a texture connected to it, and a RenderSettings prim that refers to an ArnoldNodeGraph with a string
+(arnold:global:background), with a texture. It also has an orphan ArnoldNodeGraph and an orphan Shader that nothing
+refers to, with a texture each.
+
+Without ignore_unused all the textures are returned. With ignore_unused the textures of the shader of the sphere and of
+the background graph are kept, and the textures of the orphan graph and of the orphan shader are skipped: the
+ArnoldNodeGraph prims are not roots, they are used only if something refers to them.
+
+author: peter.horvath@autodesk.com
+
+PARAMS: {}
