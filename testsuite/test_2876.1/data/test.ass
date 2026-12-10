@@ -1,0 +1,29 @@
+options
+{
+ AA_samples 4
+ outputs "RGBA RGBA myfilter mydriver"
+ xres 160
+ yres 120
+}
+
+gaussian_filter
+{
+ name myfilter
+}
+
+driver_tiff
+{
+ name mydriver
+ filename "testrender.tif"
+ color_space "sRGB"
+}
+
+# The host scene has no camera and no light, so Arnold creates a default camera and default lights. They are
+# oriented with the up_axis user data of the options, which is not set by the host scene, so they stay oriented for
+# a Y up scene. If the procedural set up_axis to "z", the framing of the box would be obviously different.
+
+usd
+{
+ name usd_proc
+ filename "box.usda"
+}

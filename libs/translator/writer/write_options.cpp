@@ -22,6 +22,8 @@
 #include <pxr/base/gf/camera.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/usd/usdGeom/camera.h>
+#include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/base/tf/pathUtils.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/usd/usdRender/product.h>
@@ -345,6 +347,18 @@ void UsdArnoldWriteOptions::Write(const AtNode *node, UsdArnoldWriter &writer)
 
     _CreateNodeGraph(prim, node, str::shader_override, writer);
     _exportedAttrs.insert("shader_override");
+
+    // The up_axis user data of the options is already translated to the stage upAxis (#2876), so we don't author it
+    // again as a primvar when it's redundant. It's skipped when it matches the stage upAxis, or when the upAxis was
+    // explicitly set on the writer, as it would contradict the stage and take precedence over it when read back.
+    const AtUserParamEntry *upAxisEntry = AiNodeLookUpUserParameter(node, str::up_axis);
+    if (upAxisEntry != nullptr && AiUserParamGetType(upAxisEntry) == AI_TYPE_STRING) {
+        const AtString optionsUpAxis = AiNodeGetStr(node, str::up_axis);
+        const TfToken stageUpAxis = UsdGeomGetStageUpAxis(stage);
+        if (!writer.GetUpAxis().empty() || (optionsUpAxis == str::z && stageUpAxis == UsdGeomTokens->z) ||
+            (optionsUpAxis == str::y && stageUpAxis == UsdGeomTokens->y))
+            _exportedAttrs.insert("up_axis");
+    }
 
     // write the remaining Arnold attributes with the arnold: namespace    
     _WriteArnoldParameters(node, writer, prim, "arnold");

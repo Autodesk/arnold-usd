@@ -19,6 +19,8 @@
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/attribute.h>
 #include <pxr/usd/usdGeom/camera.h>
+#include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdGeom/primvarsAPI.h>
 
 #include <ai.h>
@@ -556,6 +558,20 @@ void SetRegion(AtNode* options, const GfVec4f& windowNDC, const GfVec2i& resolut
         AiNodeResetParameter(options, str::region_max_x);
         AiNodeResetParameter(options, str::region_max_y);
     }
+}
+
+void ReadStageUpAxis(const UsdStageRefPtr &stage, AtUniverse *universe)
+{
+    // Only translate Z, as Y is the default. A Y up stage doesn't reset an up_axis that was previously set on the
+    // options (e.g. when several stages are loaded in the same universe, or if it was declared on purpose in an .ass).
+    if (!stage || UsdGeomGetStageUpAxis(stage) != UsdGeomTokens->z)
+        return;
+    AtNode *options = AiUniverseGetOptions(universe);
+    if (options == nullptr)
+        return;
+    if (AiNodeLookUpUserParameter(options, str::up_axis) == nullptr)
+        AiNodeDeclare(options, str::up_axis, str::constantString);
+    AiNodeSetStr(options, str::up_axis, str::z);
 }
 
 AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &context, 
