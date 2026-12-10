@@ -1,0 +1,13 @@
+Oriented curves keep the motion keys of their points when only the points are edited in the render delegate
+
+Cubic curves with static vertex normals (Arnold oriented curves) are rendered by the render delegate with motion blur.
+Their static points are then edited to be time sampled, so that they get 2 motion keys, then static again. Only the
+points are edited, but the orientations must get the same number of motion keys as the points, otherwise Arnold
+aborts the render. The curves are moved by each edit, so a render that isn't updated fails the checks in test.cpp.
+The render of the time sampled points is compared against the reference image.
+
+See #2342
+
+author: sebastien ortega
+
+PARAMS: {'program_env': 'interactive_usd'}

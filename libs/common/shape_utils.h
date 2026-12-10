@@ -22,6 +22,7 @@
 #include <pxr/pxr.h>
 
 #include <pxr/base/vt/array.h>
+#include <pxr/base/vt/types.h>
 #include <pxr/base/vt/value.h>
 
 #include <pxr/base/arch/export.h>
@@ -75,13 +76,13 @@ public:
     /// @param value VtValue holding the orientation values.
     void SetOrientationFromValue(AtNode* node, const VtValue& value);
 
-    /// Set the Arnold curves orientation from one VtValue per motion key.
+    /// Set the Arnold curves orientation with one array of values per motion key.
     ///
     /// The orientations need the same number of motion keys as the points.
     ///
     /// @param node Arnold node to set the orientations on.
-    /// @param values VtValues holding the orientation values, one per motion key.
-    void SetOrientationFromValues(AtNode* node, const std::vector<VtValue>& values);
+    /// @param values Orientation values, one array per motion key.
+    void SetOrientationFromValues(AtNode* node, const std::vector<VtVec3fArray>& values);
 
     template <typename T>
     inline bool RemapCurvesVertexPrimvar(VtValue& value)
