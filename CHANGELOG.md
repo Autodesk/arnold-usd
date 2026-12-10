@@ -11,6 +11,7 @@
 - [usd#2799](https://github.com/Autodesk/arnold-usd/issues/2799) - Support UsdLux `light:filters` on lights and mesh lights in the hydra render delegate and the usd procedural
 - [usd#740](https://github.com/Autodesk/arnold-usd/issues/740) - Support the `arnold:global:operator` render setting in the hydra render delegate legacy render settings path, to assign an operator node graph to the options
 - [usd#2866](https://github.com/Autodesk/arnold-usd/issues/2866) - Support camera transform render settings
+- [usd#451](https://github.com/Autodesk/arnold-usd/issues/451) - Clear the render buffers of the hydra render delegate to the `clearValue` of their AOV binding instead of 0, so the pixels Arnold doesn't render, and the components an AOV doesn't write (like the alpha of an RGB AOV in a 4 component buffer), hold the host's clear value
 
 ### Bug fixes
 
