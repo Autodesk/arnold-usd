@@ -1099,7 +1099,11 @@ void UsdArnoldPrimWriter::_WriteArnoldParameters(
             if (AiNodeEntryGetType(nodeEntry) & GetShadersMask())
                 usdPrimName.clear();
 
-            if (arnoldNodeName == usdPrimName || !writer.GetScope().empty())
+            // The shaders that aren't assigned to any geometry are written under the
+            // materials scope (#2174). Their name must still be stored, as other nodes
+            // can reference them by name, unless a scope was explicitly set in the writer
+            const std::string &writerScope = writer.GetScope();
+            if (arnoldNodeName == usdPrimName || (!writerScope.empty() && writerScope != writer.GetMtlScope()))
                 continue;            
         }
         
@@ -1479,6 +1483,15 @@ void UsdArnoldPrimWriter::_WriteMaterialBinding(
                 // we don't want to create them again
                 std::vector<UsdGeomSubset> prevSubsets = UsdGeomSubset::GetGeomSubsets(geom, _tokens->face);
                 if (prevSubsets.size() >= numSubsets) {
+                    // We still need to write the subsets shaders for this frame, otherwise
+                    // they would be written again as unassigned shaders, under the
+                    // materials scope (#2174)
+                    for (unsigned int i = 0; i < numSubsets; ++i) {
+                        AtNode* shader = (i < numShaders) ? (AtNode*)AiArrayGetPtr(shaders, i) : nullptr;
+                        AtNode* displacement = (i < numDisp) ? (AtNode*)AiArrayGetPtr(displacements, i) : nullptr;
+                        UsdPrim subsetPrim = prevSubsets[i].GetPrim();
+                        processMaterialBinding(shader, displacement, subsetPrim, writer, IsVolumeShape(node));
+                    }
                     AiArrayUnmap(shidxsArray);
                     return;
                 }

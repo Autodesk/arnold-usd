@@ -16,14 +16,14 @@ AiEnd()
 
 expectedLines = ['def Scope "mtl"',
 				'def Material "aiStandard5SG"',
-				'token outputs:arnold:displacement.connect = </displacementShader6.outputs:out>',
-				'token outputs:arnold:surface.connect = </aiStandard5.outputs:out>',
+				'token outputs:arnold:displacement.connect = </mtl/displacementShader6.outputs:out>',
+				'token outputs:arnold:surface.connect = </mtl/aiStandard5.outputs:out>',
 				'def Material "aiStandard3SG"',
-				'token outputs:arnold:displacement.connect = </displacementShader4.outputs:out>',
-				'token outputs:arnold:surface.connect = </aiStandard3.outputs:out>',
+				'token outputs:arnold:displacement.connect = </mtl/displacementShader4.outputs:out>',
+				'token outputs:arnold:surface.connect = </mtl/aiStandard3.outputs:out>',
 				'def Material "aiStandard4SG"',
-				'token outputs:arnold:displacement.connect = </displacementShader5.outputs:out>',
-				'token outputs:arnold:surface.connect = </aiStandard4.outputs:out>']
+				'token outputs:arnold:displacement.connect = </mtl/displacementShader5.outputs:out>',
+				'token outputs:arnold:surface.connect = </mtl/aiStandard4.outputs:out>']
 
 expectedLinesCount = len(expectedLines)
 currentLine = 0
