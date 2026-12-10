@@ -17,10 +17,8 @@ else:
     print('Failure! the errors were not logged')
     sys.exit(-1)
 
-# Verbosity 1 must still filter out the info messages. Hydra 2 doesn't handle
-# log:verbosity in the render settings yet, so skip this check in that pass
-if os.environ.get('USDIMAGINGGL_ENGINE_ENABLE_SCENE_INDEX', '0') != '1':
-    if 'bucket workers' in result:
-        print('Failure! the info messages were logged with verbosity 1')
-        sys.exit(-1)
-    print('Success! the info messages are filtered out')
+# Verbosity 1 must still filter out the info messages
+if 'bucket workers' in result:
+    print('Failure! the info messages were logged with verbosity 1')
+    sys.exit(-1)
+print('Success! the info messages are filtered out')

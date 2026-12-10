@@ -7,6 +7,7 @@
 
 - [usd#2880](https://github.com/Autodesk/arnold-usd/issues/2880) - Only reset a mesh's disp_map when it still holds a displacement to avoid slowdowns
 - [usd#1875](https://github.com/Autodesk/arnold-usd/issues/1875) - Show error messages when the render settings set arnold:global:log:verbosity
+- [usd#2908](https://github.com/Autodesk/arnold-usd/issues/2908) - Apply arnold:global:log:verbosity and arnold:global:log:file from the render settings with Hydra 2
 
 ## [7.5.4.1] 2026-11-10
 
