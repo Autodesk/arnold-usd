@@ -57,6 +57,33 @@ std::string ArnoldUsdMakeSnakeCase(const std::string &in)
 }
 
 
+int ArnoldUsdGetLogFlagsFromVerbosity(int verbosity)
+{
+    // Same levels as kick -v (0..6), without the console colors
+    if (verbosity <= 0) {
+        return 0;
+    }
+    if (verbosity >= 6) {
+        return AI_LOG_ALL & ~AI_LOG_COLOR;
+    }
+    if (verbosity == 5) {
+        return AI_LOG_ALL & ~(AI_LOG_DEBUG | AI_LOG_COLOR);
+    }
+
+    int flags = AI_LOG_INFO | AI_LOG_WARNINGS | AI_LOG_ERRORS | AI_LOG_TIMESTAMP | AI_LOG_MEMORY | AI_LOG_BACKTRACE;
+
+    if (verbosity >= 2) {
+        flags |= AI_LOG_PROGRESS;
+        if (verbosity >= 3) {
+            flags |= AI_LOG_STATS;
+            if (verbosity >= 4) {
+                flags |= AI_LOG_PLUGINS;
+            }
+        }
+    }
+    return flags;
+}
+
 int ArnoldUsdGetLogVerbosityFromFlags(int flags)
 {
     // This isn't an exact mapping, as verbosity can't emcompass all possible
@@ -65,15 +92,18 @@ int ArnoldUsdGetLogVerbosityFromFlags(int flags)
         return 0;
     };
     if (flags & AI_LOG_DEBUG) {
+        return 6;
+    }
+    if (flags & (AI_LOG_ASS_PARSE | AI_LOG_NAN)) {
         return 5;
     }
-    if (flags & (AI_LOG_STATS | AI_LOG_PLUGINS)) {
+    if (flags & AI_LOG_PLUGINS) {
         return 4;
     }
-    if (flags & (AI_LOG_INFO | AI_LOG_PROGRESS)) {
+    if (flags & AI_LOG_STATS) {
         return 3;
     }
-    if (flags & (AI_LOG_WARNINGS)) {
+    if (flags & AI_LOG_PROGRESS) {
         return 2;
     }
     return 1;

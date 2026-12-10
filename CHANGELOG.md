@@ -11,6 +11,7 @@
 - [usd#2799](https://github.com/Autodesk/arnold-usd/issues/2799) - Support UsdLux `light:filters` on lights and mesh lights in the hydra render delegate and the usd procedural
 - [usd#740](https://github.com/Autodesk/arnold-usd/issues/740) - Support the `arnold:global:operator` render setting in the hydra render delegate legacy render settings path, to assign an operator node graph to the options
 - [usd#2866](https://github.com/Autodesk/arnold-usd/issues/2866) - Support camera transform render settings
+- [usd#2620](https://github.com/Autodesk/arnold-usd/issues/2620) - Match the log verbosity levels (0-6) of the hydra render delegate and `arnold:global:log:verbosity` with those of `kick -v`. For example, the render statistics are now shown from level 3 instead of 4, and info messages from level 1 instead of 3
 
 ### Bug fixes
 
@@ -42,6 +43,7 @@
 ### Bug fixes
 
 - [usd#2880](https://github.com/Autodesk/arnold-usd/issues/2880) - Only reset a mesh's disp_map when it still holds a displacement to avoid slowdowns
+- [usd#1875](https://github.com/Autodesk/arnold-usd/issues/1875) - Show error messages when the render settings set arnold:global:log:verbosity
 
 ## [7.5.4.1] 2026-11-10
 

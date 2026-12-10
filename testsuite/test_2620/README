@@ -1,0 +1,15 @@
+Match the log verbosity levels of kick -v
+
+arnold:global:log:verbosity in the render settings didn't give the same
+messages as kick -v with the same level. For example, the render statistics
+were shown from level 4 instead of 3. The test renders the scene with
+verbosity 1, 2 and 3 and checks which message types appear.
+
+The kick subprocess uses Hydra 1, since Hydra 2 ignores the log render
+settings (#2893).
+
+See #2620
+
+author: sebastien.ortega
+
+PARAMS: {}

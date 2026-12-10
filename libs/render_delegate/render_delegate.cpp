@@ -414,7 +414,7 @@ const SupportedRenderSettings& _GetSupportedRenderSettings()
         // HTML Report Settings
         {str::t_report_file, {"HTML Report Path", config.report_file}},
         // Log Settings
-        {str::t_log_verbosity, {"Log Verbosity (0-5)", config.log_verbosity}},
+        {str::t_log_verbosity, {"Log Verbosity (0-6)", config.log_verbosity}},
         {str::t_log_file, {"Log File Path", config.log_file}},
         // Profiling Settings
         {str::t_profile_file, {"File Output for Profiling", config.profile_file}},
@@ -445,31 +445,6 @@ const SupportedRenderSettings& _GetSupportedRenderSettings()
 #endif
     };
     return data;
-}
-
-int _GetLogFlagsFromVerbosity(int verbosity)
-{
-    if (verbosity <= 0) {
-        return 0;
-    }
-    if (verbosity >= 5) {
-        return AI_LOG_ALL & ~AI_LOG_COLOR;
-    }
-
-    int flags = AI_LOG_ERRORS | AI_LOG_TIMESTAMP | AI_LOG_MEMORY | AI_LOG_BACKTRACE;
-
-    if (verbosity >= 2) {
-        flags |= AI_LOG_WARNINGS;
-        if (verbosity >= 3) {
-            // Don't want progress without info, as otherwise it never prints a
-            // "render done" message!
-            flags |= AI_LOG_INFO | AI_LOG_PROGRESS;
-            if (verbosity >= 4) {
-                flags |= AI_LOG_STATS | AI_LOG_PLUGINS;
-            }
-        }
-    }
-    return flags;
 }
 
 template <typename F>
@@ -905,7 +880,7 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
         // long long. _CheckForIntValue normalises all three to int, so the
         // verbosity actually takes effect instead of being silently dropped.
         _CheckForIntValue(value, [&](const int verbosity) {
-            _verbosityLogFlags = _GetLogFlagsFromVerbosity(verbosity);
+            _verbosityLogFlags = ArnoldUsdGetLogFlagsFromVerbosity(verbosity);
             static const auto& config = HdArnoldConfig::GetInstance();
             // Do not set the console and file flags, if the corresponding
             // environment variable was set in the config

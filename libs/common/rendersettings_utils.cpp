@@ -1055,13 +1055,13 @@ AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &
         VtValue logVerbosityValue;
         // We only read this attribute if it wasn't explicitely set in the command line
         if (commandLine.find(" -v ") == std::string::npos && logVerbosityAttr.Get(&logVerbosityValue, time.frame)) {
-            int logVerbosity = ArnoldUsdGetLogVerbosityFromFlags(VtValueGetInt(logVerbosityValue));
+            int logFlags = ArnoldUsdGetLogFlagsFromVerbosity(VtValueGetInt(logVerbosityValue));
 #if ARNOLD_VERSION_NUM >= 70100
-            AiMsgSetConsoleFlags(AiNodeGetUniverse(options), logVerbosity);
-            AiMsgSetLogFileFlags(AiNodeGetUniverse(options), logVerbosity);
+            AiMsgSetConsoleFlags(AiNodeGetUniverse(options), logFlags);
+            AiMsgSetLogFileFlags(AiNodeGetUniverse(options), logFlags);
 #else
-            AiMsgSetConsoleFlags(nullptr, logVerbosity);
-            AiMsgSetLogFileFlags(nullptr, logVerbosity);
+            AiMsgSetConsoleFlags(nullptr, logFlags);
+            AiMsgSetLogFileFlags(nullptr, logFlags);
 #endif
         }
     }
