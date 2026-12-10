@@ -1,0 +1,57 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "camera"
+    {
+        float focalLength = 50
+        float horizontalAperture = 41.4214
+        float verticalAperture = 41.4214
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Sphere "sphere" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/materials/missing_texture>
+    }
+
+    def Scope "materials"
+    {
+        def Material "missing_texture"
+        {
+            token outputs:arnold:surface.connect = </World/materials/missing_texture/standard_surface.outputs:surface>
+
+            def Shader "standard_surface"
+            {
+                uniform token info:id = "arnold:standard_surface"
+                color3f inputs:base_color.connect = </World/materials/missing_texture/image.outputs:out>
+                token outputs:surface
+            }
+
+            def Shader "image"
+            {
+                uniform token info:id = "arnold:image"
+                asset inputs:filename = @this_texture_does_not_exist_1875.tx@
+                color3f outputs:out
+            }
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "rendersettings"
+    {
+        rel camera = </World/camera>
+        uniform int2 resolution = (64, 64)
+        custom int arnold:global:log:verbosity = 1
+    }
+}

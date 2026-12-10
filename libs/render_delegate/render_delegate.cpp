@@ -438,37 +438,13 @@ const SupportedRenderSettings& _GetSupportedRenderSettings()
         {str::t_atmosphere, {"Path to the atmosphere node graph.", std::string{}}},
         {str::t_aov_shaders, {"Path to the aov_shaders node graph.", std::string{}}},
         {str::t_imager, {"Path to the imagers node graph.", std::string{}}},
+        {str::t__operator, {"Path to the operator node graph.", std::string{}}},
         {str::t_texture_auto_generate_tx, {"Auto-generate Textures to TX", config.auto_generate_tx}},
 #ifdef SUPPORT_ACCELERATED_VIEWPORT
         {str::t_accelerated_viewport, {"Enable accelerated viewport", config.accelerated_viewport}},
 #endif
     };
     return data;
-}
-
-int _GetLogFlagsFromVerbosity(int verbosity)
-{
-    if (verbosity <= 0) {
-        return 0;
-    }
-    if (verbosity >= 5) {
-        return AI_LOG_ALL & ~AI_LOG_COLOR;
-    }
-
-    int flags = AI_LOG_ERRORS | AI_LOG_TIMESTAMP | AI_LOG_MEMORY | AI_LOG_BACKTRACE;
-
-    if (verbosity >= 2) {
-        flags |= AI_LOG_WARNINGS;
-        if (verbosity >= 3) {
-            // Don't want progress without info, as otherwise it never prints a
-            // "render done" message!
-            flags |= AI_LOG_INFO | AI_LOG_PROGRESS;
-            if (verbosity >= 4) {
-                flags |= AI_LOG_STATS | AI_LOG_PLUGINS;
-            }
-        }
-    }
-    return flags;
 }
 
 template <typename F>
@@ -904,7 +880,7 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
         // long long. _CheckForIntValue normalises all three to int, so the
         // verbosity actually takes effect instead of being silently dropped.
         _CheckForIntValue(value, [&](const int verbosity) {
-            _verbosityLogFlags = _GetLogFlagsFromVerbosity(verbosity);
+            _verbosityLogFlags = ArnoldUsdGetLogFlagsFromVerbosity(verbosity);
             static const auto& config = HdArnoldConfig::GetInstance();
             // Do not set the console and file flags, if the corresponding
             // environment variable was set in the config
@@ -1010,6 +986,8 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
         ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) { _imager = p; });
     } else if (key == str::t_shader_override) {
         ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) { _shader_override = p; });
+    } else if (key == str::t__operator) {
+        ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) { _operator = p; });
     } else if (key == str::t_subdiv_dicing_camera) {
         ArnoldUsdCheckForSdfPathValue(value, [&](const SdfPath& p) {
             _subdiv_dicing_camera = p; 
@@ -1325,6 +1303,8 @@ VtValue HdArnoldRenderDelegate::GetRenderSetting(const TfToken& _key) const
         return VtValue(_subdiv_dicing_camera.GetString());
     } else if (key == str::t_shader_override) {
         return VtValue(_shader_override.GetString());
+    } else if (key == str::t__operator) {
+        return VtValue(_operator.GetString());
     }
     const auto* nentry = AiNodeGetNodeEntry(_options);
     const auto* pentry = AiNodeEntryLookUpParameter(nentry, AtString(key.GetText()));
@@ -2014,14 +1994,21 @@ VtArray<TfToken> HdArnoldRenderDelegate::_GetRprimCategories(
 namespace {
 // The light (or shadow) group of a shape can be authored with its arnold primvars, e.g.
 // primvars:arnold:use_light_group and primvars:arnold:light_group holding arnold node names, as C4DtoA
-// does. It then takes precedence over the UsdLux light linking (#2835). Returns true if the rprim enables it,
-// in which case its group is set again, to resolve the node names against the current lights.
+// does. It then takes precedence over the UsdLux light linking (#2835).
+// Returns true if the rprim enables its light (or shadow) group with the arnold primvar useGroup.
+bool _HasArnoldGroupPrimvar(HdSceneDelegate* sceneDelegate, const SdfPath& id, const TfToken& useGroup)
+{
+    const VtValue useValue = sceneDelegate->Get(id, useGroup);
+    return !useValue.IsEmpty() && VtValueGetBool(useValue);
+}
+
+// Returns true if the rprim enables it, in which case its group is set again, to resolve the node names against the
+// current lights.
 bool _ApplyArnoldGroupPrimvar(
     HdSceneDelegate* sceneDelegate, const SdfPath& id, AtNode* node, const TfToken& useGroup, const TfToken& group,
     const AtString& useGroupParam, const AtString& groupParam, HdArnoldRenderDelegate* renderDelegate)
 {
-    const VtValue useValue = sceneDelegate->Get(id, useGroup);
-    if (useValue.IsEmpty() || !VtValueGetBool(useValue))
+    if (!_HasArnoldGroupPrimvar(sceneDelegate, id, useGroup))
         return false;
     AiNodeSetBool(node, useGroupParam, true);
     const VtValue groupValue = sceneDelegate->Get(id, group);
@@ -2076,11 +2063,20 @@ void HdArnoldRenderDelegate::ApplyInstanceLightLinking(
     if (instancerNode == nullptr)
         return;
 
+    // The groups authored by the arnold primvars of the prototype, already set on the shape by ApplyLightLinking,
+    // take precedence over the UsdLux light linking (#2835). They are constant, so they apply to all the instances,
+    // and the per-instance groups, which would override them, are removed (#2853).
+    const bool keepLightGroup =
+        !instanceCategories.empty() && _HasArnoldGroupPrimvar(sceneDelegate, id, _tokens->arnoldUseLightGroup);
+    const bool keepShadowGroup =
+        !instanceCategories.empty() && _HasArnoldGroupPrimvar(sceneDelegate, id, _tokens->arnoldUseShadowGroup);
+
     // Group the instances by categories, so that each unique light list is only stored once on the
-    // instancer, and indexed per instance through the valueidxs_ parameters.
+    // instancer, and indexed per instance through the valueidxs_ parameters. Nothing to group when both groups
+    // are kept.
     std::vector<VtArray<TfToken>> groups;
     std::vector<uint32_t> valueIdxs;
-    if (!instanceCategories.empty()) {
+    if (!instanceCategories.empty() && !(keepLightGroup && keepShadowGroup)) {
         // The instance categories are combined with the shape and instancer categories.
         const VtArray<TfToken> categories = _GetRprimCategories(sceneDelegate, id, instanceCategories);
         std::map<std::vector<TfToken>, uint32_t> groupIndices;
@@ -2117,10 +2113,10 @@ void HdArnoldRenderDelegate::ApplyInstanceLightLinking(
     };
 
     std::lock_guard<std::mutex> guard(_lightLinkingMutex);
-    const auto lightEmpty =
-        groups.empty() || _lightLinks.empty() || (_lightLinks.size() == 1 && _lightLinks.count(TfToken{}) == 1);
-    const auto shadowEmpty =
-        groups.empty() || _shadowLinks.empty() || (_shadowLinks.size() == 1 && _shadowLinks.count(TfToken{}) == 1);
+    const auto lightEmpty = groups.empty() || keepLightGroup || _lightLinks.empty() ||
+                            (_lightLinks.size() == 1 && _lightLinks.count(TfToken{}) == 1);
+    const auto shadowEmpty = groups.empty() || keepShadowGroup || _shadowLinks.empty() ||
+                             (_shadowLinks.size() == 1 && _shadowLinks.count(TfToken{}) == 1);
     if (lightEmpty) {
         resetGroups(str::instance_light_group, str::instance_use_light_group, str::instanceidxs_light_group,
                     str::valueidxs_light_group, str::arraycategory_light_group);
@@ -2793,6 +2789,14 @@ AtNode* HdArnoldRenderDelegate::GetShaderOverride(HdRenderIndex* renderIndex)
     const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _shader_override, this);
     if (nodeGraph)
         return nodeGraph->GetCachedTerminal(str::t_shader_override);
+    return nullptr;
+}
+
+AtNode* HdArnoldRenderDelegate::GetOperator(HdRenderIndex* renderIndex)
+{
+    const HdArnoldNodeGraph *nodeGraph = HdArnoldNodeGraph::GetNodeGraph(renderIndex, _operator, this);
+    if (nodeGraph)
+        return nodeGraph->GetCachedTerminal(str::t__operator);
     return nullptr;
 }
 

@@ -1,0 +1,162 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+)
+
+def Camera "camera"
+{
+    double3 xformOp:translate = (0, 110, 0)
+    float xformOp:rotateX = -90
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+}
+
+def DomeLight "light"
+{
+}
+
+def Xform "World"
+{
+    def Volume "vol0" (
+        apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double3 xformOp:translate = (-9.15, 0, -9.64)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom rel field:density = </World/vol0/density>
+        rel material:binding = </mtl/material>
+        def OpenVDBAsset "density"
+        {
+            token fieldName = "voxel_fog_density"
+            asset filePath = @./torus01.vdb@
+        }
+    }
+
+    def Volume "vol1" (
+        apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.85, 0, -9.64)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom rel field:density = </World/vol1/density>
+        rel material:binding = </mtl/material>
+        def OpenVDBAsset "density"
+        {
+            token fieldName = "voxel_fog_density"
+            asset filePath = @./torus01.vdb@
+        }
+    }
+
+    def Volume "vol2" (
+        apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double3 xformOp:translate = (10.85, 0, -9.64)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom rel field:density = </World/vol2/density>
+        rel material:binding = </mtl/material>
+        def OpenVDBAsset "density"
+        {
+            token fieldName = "voxel_fog_density"
+            asset filePath = @./torus01.vdb@
+        }
+    }
+
+    def Volume "vol3" (
+        apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double3 xformOp:translate = (20.85, 0, -9.64)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom rel field:density = </World/vol3/density>
+        rel material:binding = </mtl/material>
+        def OpenVDBAsset "density"
+        {
+            token fieldName = "voxel_fog_density"
+            asset filePath = @./torus01.vdb@
+        }
+    }
+
+    def Volume "vol4" (
+        apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double3 xformOp:translate = (-9.15, 0, 0.36)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom rel field:density = </World/vol4/density>
+        rel material:binding = </mtl/material>
+        def OpenVDBAsset "density"
+        {
+            token fieldName = "voxel_fog_density"
+            asset filePath = @./torus01.vdb@
+        }
+    }
+
+    def Volume "vol5" (
+        apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.85, 0, 0.36)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom rel field:density = </World/vol5/density>
+        rel material:binding = </mtl/material>
+        def OpenVDBAsset "density"
+        {
+            token fieldName = "voxel_fog_density"
+            asset filePath = @./torus01.vdb@
+        }
+    }
+
+    def Volume "vol6" (
+        apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double3 xformOp:translate = (10.85, 0, 0.36)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom rel field:density = </World/vol6/density>
+        rel material:binding = </mtl/material>
+        def OpenVDBAsset "density"
+        {
+            token fieldName = "voxel_fog_density"
+            asset filePath = @./torus01.vdb@
+        }
+    }
+
+    def Volume "vol7" (
+        apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double3 xformOp:translate = (20.85, 0, 0.36)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom rel field:density = </World/vol7/density>
+        rel material:binding = </mtl/material>
+        def OpenVDBAsset "density"
+        {
+            token fieldName = "voxel_fog_density"
+            asset filePath = @./torus01.vdb@
+        }
+    }
+}
+
+def Scope "mtl"
+{
+    def Material "material"
+    {
+        token outputs:arnold:volume.connect = </mtl/material/vol.outputs:shader>
+        def Shader "vol"
+        {
+            uniform token info:id = "arnold:standard_volume"
+            string inputs:density_channel = "voxel_fog_density"
+            token outputs:shader
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        rel camera = </camera>
+        uniform int2 resolution = (160, 120)
+    }
+}
