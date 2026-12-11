@@ -962,6 +962,28 @@ inline std::string GetNodeParameterFromDependency(const USDDependency& dep)
 }
 
 /**
+ * Returns true if the prim is a MaterialX image node that falls back to its default value
+ * when the file is missing. MaterialX image shaders are rendered as OSL shaders and the OSL code
+ * of these nodes (mx_image_*, mx_hextiledimage_*, mx_hextilednormalmap_*) passes the default
+ * value as "missingcolor" to texture(). In that case Arnold doesn't report an error for a missing
+ * file and uses the default value.
+ */
+inline bool IsMtlxImageNodeWithMissingColor(const SdfPrimSpecHandle& prim)
+{
+    if (!prim || prim->GetTypeName().GetString() != "Shader")
+        return false;
+
+    SdfAttributeSpecHandle idAttr = prim->GetAttributes().get(TfToken("info:id"));
+    if (!idAttr || !idAttr->GetDefaultValue().IsHolding<TfToken>())
+        return false;
+
+    const VtValue idValue = idAttr->GetDefaultValue();
+    const std::string& id = idValue.Get<TfToken>().GetString();
+    return TfStringStartsWith(id, "ND_image_") || TfStringStartsWith(id, "ND_hextiledimage_")
+        || TfStringStartsWith(id, "ND_hextilednormalmap_");
+}
+
+/**
  * Helper function to define if an asset needs to be ignored,
  * if the file is missing. Typically Arnold image nodes
  * define this flag, called 'ignore_missing_textures'.
@@ -977,6 +999,13 @@ inline bool GetIgnoreMissingFromDependency(const USDDependency& dep)
             SdfAttributeSpecHandle ignoreMissingAttr = prim->GetAttributes().get(TfToken("inputs:ignore_missing_textures"));
             return ignoreMissingAttr && ignoreMissingAttr->GetDefaultValue().Get<bool>();
         }
+    }
+
+    // MaterialX image shader: a missing file is not an error, the OSL shader uses its default value
+    if (dep.type == USDDependency::Type::Attribute && dep.attribute.GetName() == "inputs:file" && dep.layer)
+    {
+        if (IsMtlxImageNodeWithMissingColor(dep.layer->GetPrimAtPath(dep.primPath)))
+            return true;
     }
 
     return false;
