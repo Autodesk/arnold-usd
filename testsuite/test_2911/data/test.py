@@ -36,6 +36,7 @@ EXPECTED = {
     'mtlx_float.exr': True,
     'mtlx_vector3.exr': True,
     'mtlx_hextiled.png': True,
+    'mtlx_tiled.png': True,
     'arnold_ignore.png': True,
     'arnold_strict.png': False,
 }

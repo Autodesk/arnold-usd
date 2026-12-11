@@ -964,7 +964,8 @@ inline std::string GetNodeParameterFromDependency(const USDDependency& dep)
 /**
  * Returns true if the prim is a MaterialX image node that falls back to its default value
  * when the file is missing. MaterialX image shaders are rendered as OSL shaders and the OSL code
- * of these nodes (mx_image_*, mx_hextiledimage_*, mx_hextilednormalmap_*) passes the default
+ * of these nodes (mx_image_*, mx_hextiledimage_*, mx_hextilednormalmap_*, and ND_tiledimage_* that is a node graph
+ * of an image node) passes the default
  * value as "missingcolor" to texture(). In that case Arnold doesn't report an error for a missing
  * file and uses the default value.
  */
@@ -979,7 +980,8 @@ inline bool IsMtlxImageNodeWithMissingColor(const SdfPrimSpecHandle& prim)
 
     const VtValue idValue = idAttr->GetDefaultValue();
     const std::string& id = idValue.Get<TfToken>().GetString();
-    return TfStringStartsWith(id, "ND_image_") || TfStringStartsWith(id, "ND_hextiledimage_")
+    return TfStringStartsWith(id, "ND_image_") || TfStringStartsWith(id, "ND_tiledimage_")
+        || TfStringStartsWith(id, "ND_hextiledimage_")
         || TfStringStartsWith(id, "ND_hextilednormalmap_");
 }
 

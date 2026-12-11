@@ -56,6 +56,7 @@ def Scope "mtl"
             float inputs:specular_roughness.connect = </mtl/mtlxSG/mtlx_float.outputs:out>
             float3 inputs:normal.connect = </mtl/mtlxSG/mtlx_vector3.outputs:out>
             color3f inputs:emission_color.connect = </mtl/mtlxSG/mtlx_hextiled.outputs:out>
+            color3f inputs:sheen_color.connect = </mtl/mtlxSG/mtlx_tiled.outputs:out>
             token outputs:out
         }
 
@@ -81,6 +82,14 @@ def Scope "mtl"
             float3 inputs:default = (0.5, 0.5, 1)
             asset inputs:file = @missing/mtlx_vector3.exr@
             float3 outputs:out
+        }
+
+        def Shader "mtlx_tiled"
+        {
+            uniform token info:id = "ND_tiledimage_color3"
+            color3f inputs:default = (0.1, 0.1, 0.1)
+            asset inputs:file = @missing/mtlx_tiled.png@
+            color3f outputs:out
         }
 
         def Shader "mtlx_hextiled"
