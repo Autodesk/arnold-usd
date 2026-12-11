@@ -1,0 +1,14 @@
+scene_get_assets sets the ignore_missing flag on the MaterialX image assets
+
+MaterialX image shaders (ND_image_*, ND_tiledimage_*, ND_hextiledimage_*, ND_hextilednormalmap_*) are rendered as OSL shaders that pass the
+default value of the node as "missingcolor" to texture(), so a missing file is not an error: the shader falls back to the
+default value. The assets of these nodes are therefore returned by AiSceneGetAssetIterator with the ignore_missing flag
+set (AiAssetGetIgnoreMissing), like the assets of the arnold image nodes with ignore_missing_textures.
+
+The scene has MaterialX image nodes of several types, including tiledimage, an arnold image node with ignore_missing_textures and an arnold
+image node without it. None of the texture files exist. The test checks only the ignore_missing flag of each asset.
+It doesn't depend on the ignore_unused parameter: the dependencies are filtered by the client, Arnold only sets the flag.
+
+author: peter.horvath@autodesk.com
+
+PARAMS: {}
