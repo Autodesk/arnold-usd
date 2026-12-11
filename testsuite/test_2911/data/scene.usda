@@ -1,0 +1,123 @@
+#usda 1.0
+(
+    defaultPrim = "persp"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "persp"
+{
+    double3 xformOp:translate = (0, 2, 10)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Camera "perspShape"
+    {
+        float2 clippingRange = (0.1, 10000)
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 24
+    }
+}
+
+def Mesh "plane" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    rel material:binding = </mtl/mtlxSG>
+    point3f[] points = [(-5, 0, 5), (5, 0, 5), (5, 0, -5), (-5, 0, -5)]
+    texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+        interpolation = "vertex"
+    )
+}
+
+def Sphere "sphere" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    double radius = 1
+    rel material:binding = </mtl/arnoldSG>
+    double3 xformOp:translate = (0, 1, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Scope "mtl"
+{
+    # MaterialX image nodes, the missing files fall back to the default value in OSL
+    def Material "mtlxSG"
+    {
+        token outputs:mtlx:surface.connect = </mtl/mtlxSG/surface.outputs:out>
+
+        def Shader "surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            color3f inputs:base_color.connect = </mtl/mtlxSG/mtlx_color3.outputs:out>
+            float inputs:specular_roughness.connect = </mtl/mtlxSG/mtlx_float.outputs:out>
+            float3 inputs:normal.connect = </mtl/mtlxSG/mtlx_vector3.outputs:out>
+            color3f inputs:emission_color.connect = </mtl/mtlxSG/mtlx_hextiled.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "mtlx_color3"
+        {
+            uniform token info:id = "ND_image_color3"
+            color3f inputs:default = (0.8, 0.6, 0.4)
+            asset inputs:file = @missing/mtlx_color3.png@
+            color3f outputs:out
+        }
+
+        def Shader "mtlx_float"
+        {
+            uniform token info:id = "ND_image_float"
+            float inputs:default = 0.3
+            asset inputs:file = @missing/mtlx_float.exr@
+            float outputs:out
+        }
+
+        def Shader "mtlx_vector3"
+        {
+            uniform token info:id = "ND_image_vector3"
+            float3 inputs:default = (0.5, 0.5, 1)
+            asset inputs:file = @missing/mtlx_vector3.exr@
+            float3 outputs:out
+        }
+
+        def Shader "mtlx_hextiled"
+        {
+            uniform token info:id = "ND_hextiledimage_color3"
+            color3f inputs:default = (0.2, 0.2, 0.2)
+            asset inputs:file = @missing/mtlx_hextiled.png@
+            color3f outputs:out
+        }
+    }
+
+    # Arnold image nodes: the flag comes from ignore_missing_textures
+    def Material "arnoldSG"
+    {
+        token outputs:arnold:surface.connect = </mtl/arnoldSG/surface.outputs:out>
+
+        def Shader "surface"
+        {
+            uniform token info:id = "arnold:standard_surface"
+            color3f inputs:base_color.connect = </mtl/arnoldSG/arnold_ignore.outputs:out>
+            color3f inputs:emission_color.connect = </mtl/arnoldSG/arnold_strict.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "arnold_ignore"
+        {
+            uniform token info:id = "arnold:image"
+            asset inputs:filename = @missing/arnold_ignore.png@
+            bool inputs:ignore_missing_textures = 1
+            token outputs:out
+        }
+
+        def Shader "arnold_strict"
+        {
+            uniform token info:id = "arnold:image"
+            asset inputs:filename = @missing/arnold_strict.png@
+            token outputs:out
+        }
+    }
+}
