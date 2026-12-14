@@ -127,8 +127,7 @@ void UsdArnoldWriteArnoldType::Write(const AtNode *node, UsdArnoldWriter &writer
     // The usd procedural filename is authored as an asset (#2147). As for image filenames,
     // we keep the Arnold way of handling relative paths, i.e. relative to the working directory
     // and the search paths, rather than relative to the layer
-    static const AtString usdStr("usd");
-    if (AiNodeIs(node, usdStr)) {
+    if (AiNodeIs(node, str::usd)) {
         const AtString filename = AiNodeGetStr(node, str::filename);
         if (!filename.empty() && TfIsRelativePath(std::string(filename.c_str()))) {
             UsdAttribute filenameAttr = prim.GetAttribute(str::t_arnold_filename);
