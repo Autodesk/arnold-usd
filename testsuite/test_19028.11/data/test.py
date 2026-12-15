@@ -1,8 +1,7 @@
-# Material rebinds of a subdivided mesh without displacement must not subdivide it again. When the new material has no
-# displacement, the render delegate resets the disp_map of the polymesh (assignMaterials in
-# libs/render_delegate/mesh.cpp). Arnold replaces an empty disp_map by NULL when it updates the polymesh, so each reset
-# changes the parameter again. Arnold versions without the fix then subdivide the mesh again on every material change
-# (the known issues below). See interactive_engine_test.py.
+# Material rebinds of a subdivided mesh without displacement must not subdivide it again. Arnold replaces an empty
+# disp_map by NULL when it updates the polymesh, so resetting it from there counts as a change that subdivides the mesh
+# again. The render delegate only resets the disp_map of a mesh whose new material has no displacement when it still
+# holds one (assignMaterials in libs/render_delegate/mesh.cpp, ARNOLD-19200). See interactive_engine_test.py.
 #
 # The subdivisions are counted from the "[subdiv] <node>: ... subdivision done" debug message, in the log file the
 # render delegate writes with the log:file and log:verbosity render settings. A log callback isn't used: it would be
@@ -13,8 +12,8 @@ import sys
 
 sys.path.insert(0, os.environ['ARNOLD_TESTSUITE_COMMON'])
 from interactive_engine_test import (  # noqa: E402
-    DELEGATE_HYDRA1, DELEGATE_HYDRA2, BindMaterial, Color, DefineCamera, DefineDistantLight, DefinePreviewMaterial,
-    ExpectColor, KnownIssue, Run, Scenario, SkippedModes, Step)
+    DELEGATE_HYDRA1, BindMaterial, Color, DefineCamera, DefineDistantLight, DefinePreviewMaterial, ExpectColor, Run,
+    Scenario, SkippedModes, Step)
 
 PLANE = '/World/plane'
 RED = '/World/materials/red'
@@ -74,7 +73,8 @@ def num_subdivisions():
         return sum(1 for line in log if SUBDIVISION_DONE.search(line))
 
 
-# Subdivisions counted by the previous checks
+# Subdivisions counted by the previous checks. Each check counts the new ones since the previous check, so it relies on
+# the checks being called once each, in the order of the steps, as _RunScenario does.
 _counted = [0]
 
 
@@ -93,8 +93,9 @@ def expect(color, new_subdivisions):
     return check
 
 
-resubdivided = [KnownIssue(DELEGATE_HYDRA2, 'Arnold subdivides the plane again when the render delegate resets its '
-                           'disp_map, as the previous update replaced the empty disp_map by NULL')]
+# log:verbosity also sets the console flags, unless they're set in the environment. Keep the console to the info,
+# warnings and errors, as for the other interactive tests. The render delegate reads it when it's created.
+os.environ['HDARNOLD_log_flags_console'] = '7'
 
 if os.path.exists(LOG_FILE):
     os.remove(LOG_FILE)
@@ -103,17 +104,15 @@ scenario = Scenario(create_stage, [
     # Verbosity 5 includes the debug messages
     Step('initial render', check=expect(Color.RED, 1),
          render_settings={'arnold:global:log:file': LOG_FILE, 'arnold:global:log:verbosity': 5}),
-    # Neither material has a displacement: the disp_map reset must not subdivide the plane again
-    Step('rebinding a material without displacement', edit=bind(GREEN), check=expect(Color.GREEN, 0),
-         known_issues=resubdivided),
-    Step('rebinding a material without displacement again', edit=bind(RED), check=expect(Color.RED, 0),
-         known_issues=resubdivided),
+    # Neither material has a displacement: the rebind must not subdivide the plane again
+    Step('rebinding a material without displacement', edit=bind(GREEN), check=expect(Color.GREEN, 0)),
+    Step('rebinding a material without displacement again', edit=bind(RED), check=expect(Color.RED, 0)),
     # Adding and removing a displacement subdivide the plane again, which also shows that the subdivisions are counted
     Step('binding a material with displacement', edit=bind(DISPLACED), check=expect(Color.BLUE, 1)),
     Step('binding a material without displacement, removing the displacement', edit=bind(GREEN),
          check=expect(Color.GREEN, 1)),
     Step('rebinding a material without displacement after removing the displacement', edit=bind(RED),
-         check=expect(Color.RED, 0), known_issues=resubdivided),
+         check=expect(Color.RED, 0)),
 ], skipped_modes=[SkippedModes(DELEGATE_HYDRA1, 'UsdImagingDelegate resyncs a prim whose material binding changes, so '
                                'the render delegate gets a new mesh, which is subdivided whatever its disp_map')])
 sys.exit(Run(scenario))
