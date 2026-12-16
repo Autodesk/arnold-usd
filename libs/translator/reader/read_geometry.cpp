@@ -49,6 +49,8 @@
 #endif
 #if PXR_VERSION >= 2302
 #include <pxr/usd/usdLux/lightAPI.h>
+#include <pxr/usd/usdLux/tokens.h>
+#include <pxr/usd/usdShade/materialBindingAPI.h>
 #endif
 
 #include <constant_strings.h>
@@ -181,7 +183,68 @@ static inline void _ReadSidedness(UsdGeomGprim &geom, AtNode *node, float frame)
     }
 }
 
-static inline void _ReadMeshLight(const UsdPrim &prim, UsdArnoldReaderContext &context, AtNode *node, const TimeSettings &time)
+// Returns the light:materialSyncMode of a mesh with the MeshLightAPI, or an empty token if it isn't one
+static inline TfToken _GetMeshLightMaterialSyncMode(const UsdPrim &prim, float frame)
+{
+#if PXR_VERSION >= 2302
+    // A mesh light created with primvars:arnold:light keeps the mesh material as it is
+    UsdAttribute meshLightAttr = prim.GetAttribute(str::t_primvars_arnold_light);
+    bool meshLight = false;
+    if ((meshLightAttr && meshLightAttr.Get(&meshLight, frame) && meshLight) || !prim.HasAPI(TfToken("MeshLightAPI")))
+        return TfToken();
+    TfToken mode;
+    UsdAttribute modeAttr = prim.GetAttribute(UsdLuxTokens->lightMaterialSyncMode);
+    if (modeAttr && modeAttr.Get(&mode, frame) && !mode.IsEmpty())
+        return mode;
+    return UsdLuxTokens->materialGlowTintsLight; // Default of the MeshLightAPI
+#else
+    return TfToken();
+#endif
+}
+
+// Reads the emission color of the material bound to a prim, i.e. its emission color times its emission
+// weight. Returns false if there is no material, or if its emission can't be read as a constant value.
+static inline bool _GetMaterialGlow(const UsdPrim &prim, float frame, GfVec3f &glow)
+{
+    UsdShadeMaterial material = UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial(UsdShadeTokens->full);
+    if (!material)
+        return false;
+    UsdPrim shaderPrim;
+    GetMaterialTargets(material, shaderPrim);
+    UsdShadeShader shader(shaderPrim);
+    TfToken shaderId;
+    if (!shader || !shader.GetShaderId(&shaderId))
+        return false;
+    // Reads an unconnected input, keeping the default value if it isn't authored
+    auto readInput = [&](const char *name, auto &value) {
+        UsdShadeInput input = shader.GetInput(TfToken(name));
+        if (!input)
+            return true;
+        if (input.HasConnectedSource())
+            return false;
+        input.Get(&value, frame);
+        return true;
+    };
+    float weight = 1.f;
+    GfVec3f color(0.f);
+    if (shaderId == TfToken("UsdPreviewSurface")) {
+        if (!readInput("emissiveColor", color))
+            return false;
+    } else if (TfStringContains(shaderId.GetString(), "standard_surface")) {
+        // arnold:standard_surface and the MaterialX ND_standard_surface_surfaceshader share these defaults
+        weight = 0.f;
+        color = GfVec3f(1.f);
+        if (!readInput("emission", weight) || !readInput("emission_color", color))
+            return false;
+    } else {
+        return false;
+    }
+    glow = color * weight;
+    return true;
+}
+
+static inline void _ReadMeshLight(const UsdPrim &prim, UsdArnoldReaderContext &context, AtNode *node, const TimeSettings &time,
+    uint8_t &visibilityMask)
 {
     float frame = time.frame;
     // Check if there is a parameter primvars:arnold:light
@@ -229,6 +292,32 @@ static inline void _ReadMeshLight(const UsdPrim &prim, UsdArnoldReaderContext &c
                     }
                 }
             }
+            const TfToken materialSyncMode = _GetMeshLightMaterialSyncMode(prim, frame);
+            if (materialSyncMode == UsdLuxTokens->noMaterialResponse) {
+                // The mesh shows the light instead of its material, whose binding the mesh reader skipped: a
+                // flat shader with the radiance of the light. It is only visible to camera and shadow rays,
+                // the light already handles the illumination.
+                AtNode *surface = context.CreateArnoldNode("flat", (lightName + "/surface").c_str());
+                AtRGB color = AiNodeGetRGB(meshLightNode, str::color) * AiNodeGetFlt(meshLightNode, str::intensity) *
+                              powf(2.f, AiNodeGetFlt(meshLightNode, str::exposure));
+                if (AiNodeGetBool(meshLightNode, str::normalize)) {
+                    const float area = ArnoldUsdGetPolymeshWorldArea(node);
+                    if (area > AI_EPSILON)
+                        color *= 1.f / area;
+                }
+                AiNodeSetRGB(surface, str::color, color.r, color.g, color.b);
+                AiNodeSetPtr(node, str::shader, (void*)surface);
+                AiNodeResetParameter(node, str::shidxs);
+                visibilityMask = AI_RAY_CAMERA | AI_RAY_SHADOW;
+            } else if (materialSyncMode == UsdLuxTokens->materialGlowTintsLight) {
+                // The light color is tinted by the emission of the material. Without a material, or with an
+                // emission we can't read, the light keeps its own color.
+                GfVec3f glow;
+                if (_GetMaterialGlow(prim, frame, glow)) {
+                    const AtRGB color = AiNodeGetRGB(meshLightNode, str::color);
+                    AiNodeSetRGB(meshLightNode, str::color, color.r * glow[0], color.g * glow[1], color.b * glow[2]);
+                }
+            }
         }
 #endif
     }
@@ -257,17 +346,21 @@ static inline void _ReadGenericShape(const UsdPrim &prim, UsdArnoldReaderContext
             derivedType != AI_NODE_SHAPE_PROCEDURAL);
     }
     
+    uint8_t visibilityMask = AI_RAY_ALL;
     if (AiNodeIs(node, str::polymesh)) {
         // Currently, we only read sidedness and mesh light attributes for polymeshes
         UsdGeomGprim geom(prim);
         _ReadSidedness(geom, node, frame);
-        _ReadMeshLight(prim, context, node, time);
+        _ReadMeshLight(prim, context, node, time, visibilityMask);
     }
 
     // Read the primvars (which are not namespaced with "arnold"), with an eventual primvars remapper
     ReadPrimvars(prim, node, time, context, primvarsRemapper);
     // Read the parameters that are explicitely namespaced for arnold
     ReadArnoldParameters(prim, context, node, time, arnoldNamespace);
+    // The mesh light can restrict the rays seeing the mesh, whatever its arnold visibility
+    if (visibilityMask != AI_RAY_ALL)
+        AiNodeSetByte(node, str::visibility, AiNodeGetByte(node, str::visibility) & visibilityMask);
     // If this primitive is hidden, we must set the arnold visibility to 0
     if (!primVisibility) {
         AiNodeSetByte(node, str::visibility, 0);
@@ -566,8 +659,10 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
         AiNodeSetByte(node, str::subdiv_iterations, 0);
 
     std::vector<UsdGeomSubset> subsets = UsdGeomSubset::GetAllGeomSubsets(mesh);
+    // A mesh light with noMaterialResponse ignores the materials, _ReadMeshLight assigns its shader
+    const bool readMaterial = _GetMeshLightMaterialSyncMode(prim, frame) != UsdLuxTokens->noMaterialResponse;
 
-    if (!subsets.empty()) {
+    if (!subsets.empty() && readMaterial) {
         // Currently, subsets are only used for shader & disp_map assignments
         VtIntArray faceVtxArray;
         mesh.GetFaceVertexCountsAttr().Get(&faceVtxArray, frame);
@@ -608,7 +703,7 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
     }
 
      MeshPrimvarsRemapper primvarsRemapper(meshOrientation, &holeFilter);
-    _ReadGenericShape(prim, context, node, time, "primvars:arnold", &primvarsRemapper, subsets.empty());
+    _ReadGenericShape(prim, context, node, time, "primvars:arnold", &primvarsRemapper, subsets.empty() && readMaterial);
 
     // Check if subdiv_iterations were set in ReadArnoldParameters,
     // and only set the subdiv_type if it's > 0. If we don't do this,

@@ -1,0 +1,18 @@
+The light:materialSyncMode of a mesh with the MeshLightAPI must be applied
+
+Four cubes are mesh lights with a green light color, from left to right:
+- noMaterialResponse: the red emissive material is ignored, the cube shows the green light, which is the only
+  light on the floor
+- independent: the cube shows its red material, the light stays green, the floor also gets the red emission
+- materialGlowTintsLight: the green light is tinted by the red emission, so it is black. The floor only gets the
+  red emission
+- no materialSyncMode, i.e. materialGlowTintsLight by default: the green light tinted by a yellow emission stays
+  green
+
+Before the fix, the mode was ignored and the four lights were green, with the material visible on all cubes.
+
+See ARNOLD-18326
+
+author: sebastien.ortega
+
+PARAMS: {'scene': 'test.usda'}

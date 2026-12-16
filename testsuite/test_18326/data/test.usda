@@ -1,0 +1,145 @@
+#usda 1.0
+(
+    upAxis = "Y"
+)
+
+# Geometry shared by the cubes, abstract so that it isn't rendered itself
+class Mesh "_cube"
+{
+    uniform bool doubleSided = 1
+    float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+    int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+    int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]
+    point3f[] points = [(-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (-0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5)]
+    uniform token subdivisionScheme = "none"
+    color3f inputs:color = (0, 1, 0)
+    float inputs:intensity = 1
+    float inputs:exposure = 0
+    bool inputs:normalize = 0
+}
+
+# The material is ignored: the cube shows the green light, which is the only light on the floor
+def Mesh "noMaterialResponse" (
+    inherits = </_cube>
+    prepend apiSchemas = ["MaterialBindingAPI", "MeshLightAPI"]
+)
+{
+    uniform token light:materialSyncMode = "noMaterialResponse"
+    rel material:binding = </mtl/red_emission>
+    double3 xformOp:translate = (-3.75, 0.6, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+# The cube shows its red material, the light stays green
+def Mesh "independent" (
+    inherits = </_cube>
+    prepend apiSchemas = ["MaterialBindingAPI", "MeshLightAPI"]
+)
+{
+    uniform token light:materialSyncMode = "independent"
+    rel material:binding = </mtl/red_emission>
+    double3 xformOp:translate = (-1.25, 0.6, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+# The light is green tinted by the red emission: black, the floor only gets the red emission
+def Mesh "materialGlowTintsLight" (
+    inherits = </_cube>
+    prepend apiSchemas = ["MaterialBindingAPI", "MeshLightAPI"]
+)
+{
+    uniform token light:materialSyncMode = "materialGlowTintsLight"
+    rel material:binding = </mtl/red_emission>
+    double3 xformOp:translate = (1.25, 0.6, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+# Default mode of the MeshLightAPI (materialGlowTintsLight): the green light tinted by a yellow emission stays green
+def Mesh "defaultMode" (
+    inherits = </_cube>
+    prepend apiSchemas = ["MaterialBindingAPI", "MeshLightAPI"]
+)
+{
+    rel material:binding = </mtl/yellow_emission>
+    double3 xformOp:translate = (3.75, 0.6, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Mesh "floor" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    uniform bool doubleSided = 1
+    float3[] extent = [(-50, 0, -50), (50, 0, 50)]
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    point3f[] points = [(-50, 0, 50), (50, 0, 50), (50, 0, -50), (-50, 0, -50)]
+    rel material:binding = </mtl/floor>
+}
+
+def Scope "mtl"
+{
+    def Material "red_emission"
+    {
+        token outputs:mtlx:surface.connect = </mtl/red_emission/surface.outputs:out>
+
+        def Shader "surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            float inputs:base = 0
+            float inputs:specular = 0
+            float inputs:emission = 1
+            color3f inputs:emission_color = (1, 0, 0)
+            token outputs:out
+        }
+    }
+
+    def Material "yellow_emission"
+    {
+        token outputs:mtlx:surface.connect = </mtl/yellow_emission/surface.outputs:out>
+
+        def Shader "surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            float inputs:base = 0
+            float inputs:specular = 0
+            float inputs:emission = 1
+            color3f inputs:emission_color = (1, 1, 0)
+            token outputs:out
+        }
+    }
+
+    def Material "floor"
+    {
+        token outputs:mtlx:surface.connect = </mtl/floor/surface.outputs:out>
+
+        def Shader "surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            float inputs:specular = 0
+            token outputs:out
+        }
+    }
+}
+
+def Xform "camera"
+{
+    float3 xformOp:rotateXYZ = (-30, 0, 0)
+    double3 xformOp:translate = (0, 5, 8)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+    def Camera "cameraShape"
+    {
+        float2 clippingRange = (0.1, 1000)
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 27
+    }
+}
+
+def RenderSettings "rendersettings"
+{
+    int arnold:global:AA_samples = 4
+    rel camera = </camera/cameraShape>
+    int2 resolution = (160, 120)
+}

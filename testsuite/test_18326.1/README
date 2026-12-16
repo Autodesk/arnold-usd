@@ -1,0 +1,11 @@
+Interactive edits of the light:materialSyncMode of a mesh with the MeshLightAPI, of its material and of its light
+
+A cube with the MeshLightAPI, whose material is only emissive, is the only light of a grey wall. Each step edits the
+materialSyncMode, the emission color of the material, or the color and the intensity of the light, and checks the color
+of the cube and of the wall, i.e. of the light. See test.cpp.
+
+See ARNOLD-18326
+
+author: sebastien.ortega
+
+PARAMS: {'program_env': 'interactive_usd'}
