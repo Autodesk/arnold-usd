@@ -130,8 +130,8 @@ std::string _GetProceduralFilename(const UsdPrim &prim, const UsdTimeCode &time)
     if (!_GetSingleValue(value, filename) || filename.empty())
         return {};
 
-    // String attributes (e.g. ArnoldUsd's filename) aren't resolved by USD,
-    // so we anchor them to the strongest layer authoring the attribute.
+    // String attributes (e.g. ArnoldUsd's filename in files written before #2147)
+    // aren't resolved by USD, so we anchor them to the strongest layer authoring the attribute.
     const SdfPropertySpecHandleVector specs = attr.GetPropertyStack(time);
     if (!specs.empty()) {
         // What SdfResolveAssetPathRelativeToLayer does, which is missing in USD 25.05 and earlier (Houdini 21.0)

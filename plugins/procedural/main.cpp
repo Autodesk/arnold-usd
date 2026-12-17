@@ -158,6 +158,9 @@ node_parameters
     AiMetaDataSetBool(nentry, AtString("cache_id"), AtString("_triggers_reload"), true);
     AiMetaDataSetBool(nentry, AtString("hydra"), AtString("_triggers_reload"), true);
 
+    // The filename is a file path, so that it's authored as a USD asset (see #2147)
+    AiMetaDataSetStr(nentry, AtString("filename"), str::path, str::file);
+
     // Note that the frame does *not* trigger a reload. Frame changes are handled in procedural_update,
     // either incrementally when the usd stage was kept in memory, or by regenerating the procedural contents.
 
