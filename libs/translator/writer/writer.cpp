@@ -211,8 +211,10 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
     if (_mask & shadersMask) {
         // Shaders written in this loop can also mark other shaders as required (e.g. through
         // string user data or operator inputs), possibly after the target was already iterated.
-        // So we only author the node graph terminals once all the shaders have been written (#2510)
-        std::vector<AtNode *> writtenShaders;
+        // So we only author the node graph terminals once all the shaders have been written (#2510).
+        // We keep the list of shaders exported before this loop, to know which ones it wrote,
+        // either directly or as the input of another shader
+        const std::unordered_set<const AtNode *> previouslyExportedShaders = _exportedShaders;
         iter = AiUniverseGetNodeIterator(_universe, shadersMask & _mask);
         while (!AiNodeIteratorFinished(iter)) {
             AtNode *node = AiNodeIteratorGetNext(iter);
@@ -222,12 +224,16 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
                 continue;
 
             WritePrimitive(node);
-            writtenShaders.push_back(node);
         }
         AiNodeIteratorDestroy(iter);
 
-        for (AtNode *node : writtenShaders) {
-            if (_requiredShaders.find(node) == _requiredShaders.end())
+        // Iterate the shaders again, so that the terminals follow the universe order
+        iter = AiUniverseGetNodeIterator(_universe, shadersMask & _mask);
+        while (!AiNodeIteratorFinished(iter)) {
+            AtNode *node = AiNodeIteratorGetNext(iter);
+            if (_requiredShaders.find(node) == _requiredShaders.end() ||
+                    previouslyExportedShaders.find(node) != previouslyExportedShaders.end() ||
+                    _exportedShaders.find(node) == _exportedShaders.end())
                 continue;
 
             unassignedShaders = _stage->GetPrimAtPath(unassignedShadersPath);
@@ -252,6 +258,7 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
             // Connect the node graph terminal to the target shader
             nodeGraphAttr.AddConnection(targetOutput);
         }
+        AiNodeIteratorDestroy(iter);
     }
 
     _universe = nullptr;

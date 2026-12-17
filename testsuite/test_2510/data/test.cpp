@@ -23,11 +23,18 @@ const std::vector<const char *> s_sceneShaders = {"myRefShader", "myRefShaderLis
 
 // shaderB is only referenced by name through a string primvar of shaderA, which is
 // itself only referenced by a string primvar of the mesh. shaderB is created first,
-// so it is iterated before shaderA marks it as required when writing the shaders
-const std::vector<const char *> s_chainShaders = {"shaderA", "shaderB"};
+// so it is iterated before shaderA marks it as required when writing the shaders.
+// shaderY is only referenced by name through a string primvar of the mesh, and is linked
+// to shaderX, which nothing references. shaderX is created first, so shaderY is written
+// as an input of shaderX, before the iterator reaches it
+const std::vector<const char *> s_chainShaders = {"shaderA", "shaderB", "shaderY"};
 
 void CreateChainScene()
 {
+    AtNode *shaderX = AiNode(nullptr, AtString("flat"), AtString("shaderX"));
+    AtNode *shaderY = AiNode(nullptr, AtString("flat"), AtString("shaderY"));
+    AiNodeLink(shaderY, "color", shaderX);
+
     AiNode(nullptr, AtString("flat"), AtString("shaderB"));
     AtNode *shaderA = AiNode(nullptr, AtString("flat"), AtString("shaderA"));
     AiNodeDeclare(shaderA, AtString("ref"), "constant STRING");
@@ -35,6 +42,8 @@ void CreateChainScene()
     AtNode *mesh = AiNode(nullptr, AtString("polymesh"), AtString("mesh"));
     AiNodeDeclare(mesh, AtString("ref"), "constant STRING");
     AiNodeSetStr(mesh, AtString("ref"), AtString("shaderA"));
+    AiNodeDeclare(mesh, AtString("refLinked"), "constant STRING");
+    AiNodeSetStr(mesh, AtString("refLinked"), AtString("shaderY"));
 }
 
 } // namespace
