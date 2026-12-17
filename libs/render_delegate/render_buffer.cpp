@@ -31,6 +31,7 @@
 // memcpy
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <string>
 
 #include <iostream>
@@ -731,7 +732,7 @@ void HdArnoldRenderBuffer::_Deallocate()
 }
 
 void HdArnoldRenderBuffer::WriteBucket(
-    unsigned int bucketXO, unsigned int bucketYO, unsigned int bucketWidth, unsigned int bucketHeight, HdFormat format,
+    int64_t bucketXO, int64_t bucketYO, unsigned int bucketWidth, unsigned int bucketHeight, HdFormat format,
     const void* bucketData)
 {
     // When backed by a GPU texture, bucket data is delivered via AiGetRenderOutput, not the driver path.
@@ -751,25 +752,38 @@ void HdArnoldRenderBuffer::WriteBucket(
 }
 
 void HdArnoldRenderBuffer::_WriteBucketUnlocked(
-    unsigned int bucketXO, unsigned int bucketYO, unsigned int bucketWidth, unsigned int bucketHeight, HdFormat format,
+    int64_t bucketXO, int64_t bucketYO, unsigned int bucketWidth, unsigned int bucketHeight, HdFormat format,
     const void* bucketData)
 {
     // Checking for empty buffers.
-    if (_buffer.empty()) {
+    if (_buffer.empty() || bucketData == nullptr) {
         return;
     }
-    const auto xo = AiClamp(bucketXO, 0u, _width);
-    const auto xe = AiClamp(bucketXO + bucketWidth, 0u, _width);
-    // Empty bucket.
-    if (xe == xo) {
+    // Clip the bucket against the buffer in signed 64 bits, the bucket can start before the buffer or end after it.
+    // The offsets are limited to the int range, so adding the bucket size stays well within 64 bits.
+    constexpr int64_t offsetMin = std::numeric_limits<int>::min();
+    constexpr int64_t offsetMax = std::numeric_limits<int>::max();
+    if (bucketXO < offsetMin || bucketXO > offsetMax || bucketYO < offsetMin || bucketYO > offsetMax) {
         return;
     }
-    const auto yo = AiClamp(bucketYO, 0u, _height);
-    const auto ye = AiClamp(bucketYO + bucketHeight, 0u, _height);
-    // Empty bucket.
-    if (ye == yo) {
+    const int64_t clippedXO = std::max<int64_t>(bucketXO, 0);
+    const int64_t clippedXE = std::min<int64_t>(bucketXO + static_cast<int64_t>(bucketWidth), _width);
+    const int64_t clippedYO = std::max<int64_t>(bucketYO, 0);
+    const int64_t clippedYE = std::min<int64_t>(bucketYO + static_cast<int64_t>(bucketHeight), _height);
+    // Empty bucket, or no overlap with the buffer.
+    if (clippedXE <= clippedXO || clippedYE <= clippedYO) {
         return;
     }
+    // Skip the bucket's columns and rows before the buffer, the bucket rows are still bucketWidth pixels apart.
+    const auto skippedColumns = static_cast<size_t>(clippedXO - bucketXO);
+    const auto skippedRows = static_cast<size_t>(clippedYO - bucketYO);
+    bucketData = static_cast<const uint8_t*>(bucketData) +
+                 (skippedRows * bucketWidth + skippedColumns) * HdDataSizeOfFormat(format);
+    // The clipped rectangle is inside the buffer, so it fits in unsigned ints.
+    const auto xo = static_cast<unsigned int>(clippedXO);
+    const auto xe = static_cast<unsigned int>(clippedXE);
+    const auto yo = static_cast<unsigned int>(clippedYO);
+    const auto ye = static_cast<unsigned int>(clippedYE);
     const auto dataWidth = (xe - xo);
     // Single component formats can be:
     //  - HdFormatUNorm8
