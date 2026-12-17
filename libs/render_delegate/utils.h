@@ -54,6 +54,8 @@
 
 #include <ai.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <vector>
 #include <constant_strings.h>
 #include "render_param.h"
@@ -170,6 +172,51 @@ using HdArnoldSampledMatrixArrayType = HdArnoldSampledType<VtMatrix4dArray>;
 template <typename T>
 using HdArnoldIndexedSampledType = HdIndexedTimeSampleArray<T, HD_ARNOLD_DEFAULT_PRIMVAR_SAMPLES>;
 using HdArnoldIndexedSampledPrimvarType = HdArnoldIndexedSampledType<VtValue>;
+
+/// Maximum number of keys in an Arnold array, the key count of AiArrayAllocate is an 8 bits value.
+constexpr int HD_ARNOLD_MAX_MOTION_KEYS = ARNOLD_USD_MAX_MOTION_KEYS;
+
+/// Clamps a number of motion keys between 1 and HD_ARNOLD_MAX_MOTION_KEYS.
+inline int HdArnoldClampMotionKeys(int64_t keys)
+{
+    return static_cast<int>(std::max<int64_t>(1, std::min<int64_t>(keys, HD_ARNOLD_MAX_MOTION_KEYS)));
+}
+
+/// Keeps at most HD_ARNOLD_MAX_MOTION_KEYS samples, picked evenly between the first and the last sample.
+///
+/// @param samples Time samples, modified in place.
+template <typename SampledType>
+inline void HdArnoldLimitSampleCount(SampledType& samples)
+{
+    constexpr size_t maxKeys = HD_ARNOLD_MAX_MOTION_KEYS;
+    const size_t count = samples.count;
+    if (count <= maxKeys)
+        return;
+    // The source index grows faster than the destination index, so the samples can be moved in place.
+    for (size_t i = 1; i < maxKeys; ++i) {
+        const size_t src = i * (count - 1) / (maxKeys - 1);
+        samples.times[i] = samples.times[src];
+        samples.values[i] = std::move(samples.values[src]);
+    }
+    samples.Resize(maxKeys);
+}
+
+/// Same as above for indexed time samples, the indices of the kept samples are kept as well.
+template <typename T, unsigned int CAPACITY>
+inline void HdArnoldLimitSampleCount(HdIndexedTimeSampleArray<T, CAPACITY>& samples)
+{
+    constexpr size_t maxKeys = HD_ARNOLD_MAX_MOTION_KEYS;
+    const size_t count = samples.count;
+    if (count <= maxKeys)
+        return;
+    for (size_t i = 1; i < maxKeys; ++i) {
+        const size_t src = i * (count - 1) / (maxKeys - 1);
+        samples.times[i] = samples.times[src];
+        samples.values[i] = std::move(samples.values[src]);
+        samples.indices[i] = std::move(samples.indices[src]);
+    }
+    samples.Resize(maxKeys);
+}
 
 /// Struct storing the cached primvars.
 struct HdArnoldPrimvar {
@@ -712,6 +759,8 @@ inline void SamplePrimvar(
 #else
     sceneDelegate->SamplePrimvar(id, key, samples);
 #endif
+    // A stage can author more time samples than an Arnold array can hold.
+    HdArnoldLimitSampleCount(*samples);
 }
 
 template <typename SampledPrimvarType>
@@ -724,6 +773,8 @@ inline void SampleIndexedPrimvar(
 #else
     sceneDelegate->SampleIndexedPrimvar(id, key, samples);
 #endif
+    // A stage can author more time samples than an Arnold array can hold.
+    HdArnoldLimitSampleCount(*samples);
 }
 
 template <typename SampledPrimvarType>
@@ -736,6 +787,8 @@ inline void SampleInstancerTransform(
 #else
     sceneDelegate->SampleInstancerTransform(id, samples);
 #endif
+    // A stage can author more time samples than an Arnold array can hold.
+    HdArnoldLimitSampleCount(*samples);
 }
 
 template <typename SampledPrimvarType>
@@ -748,6 +801,8 @@ inline void SampleTransform(
 #else
     sceneDelegate->SampleTransform(id, samples);
 #endif
+    // A stage can author more time samples than an Arnold array can hold.
+    HdArnoldLimitSampleCount(*samples);
 }
 
 #ifdef ZERO_DEPTH_BACKGROUND

@@ -1,0 +1,7 @@
+Motion keys and per-instance array sizes (render delegate)
+
+Points with velocities, accelerations and more deform keys than an Arnold array holds.
+
+author: cyril.pichard@autodesk.com
+
+PARAMS: {'scene':'scene.usda', 'kick_params': '-frame 1'}

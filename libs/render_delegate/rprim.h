@@ -200,7 +200,7 @@ public:
         TF_UNUSED(dirtyBits);
     }
 
-    void SetDeformKeys(int keys) { _deformKeys = keys >= 1 ? keys : 2; }
+    void SetDeformKeys(int keys) { _deformKeys = keys >= 1 ? HdArnoldClampMotionKeys(keys) : 2; }
 
     int GetDeformKeys() const { return _deformKeys; }
 

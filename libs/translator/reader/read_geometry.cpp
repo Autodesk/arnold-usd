@@ -1980,6 +1980,22 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
     pointInstancer.GetAngularVelocitiesAttr().Get(&angularVelocities, frame);
     VtVec3fArray accelerations;
     pointInstancer.GetAccelerationsAttr().Get(&accelerations, frame);
+
+    // ComputeInstanceTransformsAtTime reads the per-instance arrays for every instance without checking their size,
+    // and the prototype transforms at each prototype index. Arrays with fewer values than instances are ignored,
+    // and prototype indices out of range are replaced by 0 (those instances are hidden below).
+    const auto ignoreIfNotPerInstance = [numInstances](auto& values) {
+        if (!values.empty() && values.size() < numInstances)
+            values.clear();
+    };
+    ignoreIfNotPerInstance(velocities);
+    ignoreIfNotPerInstance(angularVelocities);
+    ignoreIfNotPerInstance(accelerations);
+    VtIntArray validProtoIndices = protoIndices;
+    for (int& protoIndex : validProtoIndices) {
+        if (protoIndex < 0 || protoIndex >= static_cast<int>(protoPaths.size()))
+            protoIndex = 0;
+    }
     
     bool hasVelocities = (velocities.size() > 0 || 
                           accelerations.size() > 0 || 
@@ -2023,8 +2039,17 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
         if (i == 0 || scalesAttr.ValueMightBeTimeVarying())
             scalesAttr.Get(&scales, hasVelocities ? frame : times[i]);
 
-        if (positions.empty())
+        ignoreIfNotPerInstance(scales);
+        ignoreIfNotPerInstance(orientations);
+        if (positions.size() < numInstances) {
+            // Not enough positions at this key, keep the matrices of the previous key
+            if (i > 0) {
+                xformsArray[i] = xformsArray[i - 1];
+                if (mixedProtos)
+                    excludedXformsArray[i] = excludedXformsArray[i - 1];
+            }
             continue;
+        }
         // We're calling this PointInstancer API for each time key,
         // with the proper samples that are needed for each attribute.
         // We used to call ComputeInstanceTransformsAtTimes just once
@@ -2035,7 +2060,7 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
                 &xformsArray[i], 
                 stagePtr,
                 times[i], // time being evaluated
-                protoIndices,
+                validProtoIndices,
                 positions,
                 velocities,
                 frame, // reference time used for the velocities
@@ -2058,7 +2083,7 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
                 &excludedXformsArray[i], 
                 stagePtr,
                 times[i], // time being evaluated
-                protoIndices,
+                validProtoIndices,
                 positions,
                 velocities,
                 frame, // reference time used for the velocities
@@ -2084,9 +2109,10 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
     // then all matrices for the second key, etc..
     std::vector<AtMatrix> instance_matrices(numKeys * numInstances);
     for (size_t i = 0; i < numInstances; ++i) {
+        // Instances of a prototype index out of range are hidden, like the pruned ones.
+        const bool validProtoIndex = protoIndices[i] >= 0 && protoIndices[i] < static_cast<int>(protoVisibility.size());
         // This instance has to be pruned, let's skip it
-        if ((!pruneMaskValues.empty() && pruneMaskValues[i] == false) || 
-            (protoIndices[i] >= (int) protoVisibility.size()))
+        if ((!pruneMaskValues.empty() && pruneMaskValues[i] == false) || !validProtoIndex)
             instanceVisibilities[i] = 0;
         else {
             instanceVisibilities[i] = protoVisibility[protoIndices[i]];
@@ -2099,7 +2125,8 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
 
             // use the proper matrix, that was computed either with/without the proto's xform.
             // It depends on whether the prototype is a child usd proc or a simple geometry
-            std::vector<VtArray<GfMatrix4d> > &inputXform = (mixedProtos && nodesChildProcs[protoIndices[i]]) ? excludedXformsArray : xformsArray;
+            std::vector<VtArray<GfMatrix4d> > &inputXform =
+                (mixedProtos && validProtoIndex && nodesChildProcs[protoIndices[i]]) ? excludedXformsArray : xformsArray;
             
             if (t < inputXform.size() && i < inputXform[t].size()) {
                 const GfMatrix4d& inputMtx = inputXform[t][i];
@@ -2109,7 +2136,7 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
             }
             
         }
-        instanceIdxs[i] = protoIndices[i];
+        instanceIdxs[i] = validProtoIndex ? protoIndices[i] : 0;
     }
     AiNodeSetArray(node, str::instance_matrix, AiArrayConvert(numInstances, numKeys, AI_TYPE_MATRIX, &instance_matrices[0]));
     AiNodeSetArray(node, str::instance_visibility, AiArrayConvert(numInstances, 1, AI_TYPE_BYTE, &instanceVisibilities[0]));

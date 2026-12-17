@@ -518,7 +518,7 @@ size_t ReadTopology(UsdAttribute& usdAttr, AtNode* node, const char* attrName, c
         size_t numKeys = 0;
 
         if (skelTimes && skelTimes->size() > 1) {
-            numKeys = skelTimes->size();
+            numKeys = std::min<size_t>(skelTimes->size(), ARNOLD_USD_MAX_MOTION_KEYS);
 
         } else {
             numKeys = ComputeNumKeys(usdAttr, time);
@@ -821,8 +821,9 @@ int ComputeTransformNumKeys(const UsdPrim &prim, const TimeSettings &time, bool 
     if (numKeys == 0)
         numKeys = getNumKeys(_tokens->PrimvarsArnoldDeformKeys);
 
+    // Arnold arrays hold at most ARNOLD_USD_MAX_MOTION_KEYS keys.
     if (numKeys > 0)
-        return numKeys;
+        return std::min(numKeys, ARNOLD_USD_MAX_MOTION_KEYS);
 
     // Since no explicit amount of keys was provided for this primitive, 
     // we compute it automatically based on the amount of samples found
@@ -880,7 +881,7 @@ int ComputeTransformNumKeys(const UsdPrim &prim, const TimeSettings &time, bool 
             numKeys = std::max(numKeys, ComputeNumKeys(pointInstancer.GetScalesAttr(), time));
         }
     }
-    return numKeys;
+    return std::min(numKeys, ARNOLD_USD_MAX_MOTION_KEYS);
 }
 
 struct PrimvarValueReader : public ValueReader

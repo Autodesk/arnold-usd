@@ -140,7 +140,7 @@ void HdArnoldInstancer::_SyncPrimvars(HdDirtyBits dirtyBits, HdArnoldRenderParam
     VtValue deformKeysVal = GetDelegate()->Get(id, str::t_deformKeys);
     if (deformKeysVal != VtValue() && deformKeysVal.IsHolding<int>()) {
         _deformKeys = deformKeysVal.Get<int>();
-        _deformKeys = _deformKeys > 0 ? _deformKeys : 0; 
+        _deformKeys = _deformKeys > 0 ? HdArnoldClampMotionKeys(_deformKeys) : 0;
     } else {
         _deformKeys = -1; // -1 means there is no value set
     }
@@ -560,10 +560,11 @@ void HdArnoldInstancer::ComputeSampleMatrixArray(HdArnoldRenderDelegate* renderD
                 GfVec3f translate = translates[instanceIndex];
                 // For velocity blur, we add the velocity and/or acceleration 
                 // to the current position
-                if (hasVelocities) {
+                // Velocities and accelerations are only used when there's one per instance position.
+                if (hasVelocities && velocities.size() == translates.size()) {
                     translate += velocities[instanceIndex] * fps * t;
                 }
-                if (hasAccelerations) {
+                if (hasAccelerations && accelerations.size() == translates.size()) {
                     translate += accelerations[instanceIndex] * fps2 * t2 * 0.5f;
                 }
                 m.SetTranslate(translate);
@@ -573,7 +574,8 @@ void HdArnoldInstancer::ComputeSampleMatrixArray(HdArnoldRenderDelegate* renderD
                 GfMatrix4d m(1.0);
                 m.SetRotate(rotates[instanceIndex]);
                 matrix = m * matrix;
-                if (hasAngularVelocities) {
+                // Angular velocities are only used when there's one per instance orientation.
+                if (hasAngularVelocities && angularVelocities.size() == rotates.size()) {
                     GfVec3f angularVelocity = angularVelocities[instanceIndex];
                     GfMatrix4d rotation;
                     rotation.SetRotate(GfRotation(angularVelocity, fps * t * angularVelocity.GetLength()));
