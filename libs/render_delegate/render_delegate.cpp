@@ -509,6 +509,17 @@ void _RemoveArnoldGlobalPrefix(const TfToken& key, TfToken& key_new)
         key_new = key;
 }
 
+// Settings named with the arnold: namespace (e.g. arnold:global:log:file) are attributes of a RenderSettings
+// prim that the host forwards (husk, Solaris), while the short names (e.g. log:file) are the settings this
+// delegate exposes to the host's UI. A log, report, stats or profile file read from the scene is only used
+// when allowed, see ArnoldUsdAllowSceneLogFile.
+bool _AllowLogFileSetting(const TfToken& key, const std::string& path)
+{
+    if (!TfStringStartsWith(key, _tokens->arnoldNamespace))
+        return true;
+    return ArnoldUsdAllowSceneLogFile(key.GetText(), path);
+}
+
 } // namespace
 
 std::mutex HdArnoldRenderDelegate::_mutexResourceRegistry;
@@ -905,24 +916,24 @@ void HdArnoldRenderDelegate::_SetRenderSetting(const TfToken& _key, const VtValu
             }
         });
     } else if (key == str::t_log_file) {
-        if (value.IsHolding<std::string>()) {
+        if (value.IsHolding<std::string>() && _AllowLogFileSetting(_key, value.UncheckedGet<std::string>())) {
             _logFile = value.UncheckedGet<std::string>();
             AiMsgSetLogFileName(_logFile.c_str());
         }
 #if ARNOLD_VERSION_NUM >= 70401
     } else if (key == str::t_report_file) {
-        if (value.IsHolding<std::string>()) {
+        if (value.IsHolding<std::string>() && _AllowLogFileSetting(_key, value.UncheckedGet<std::string>())) {
             _reportFile = value.UncheckedGet<std::string>();
             AiReportSetFileName(_reportFile.c_str());
         }
 #endif
     } else if (key == str::t_stats_file) {
-        if (value.IsHolding<std::string>()) {
+        if (value.IsHolding<std::string>() && _AllowLogFileSetting(_key, value.UncheckedGet<std::string>())) {
             _statsFile = value.UncheckedGet<std::string>();
             AiStatsSetFileName(_statsFile.c_str());
         }
     } else if (key == str::t_profile_file) {
-        if (value.IsHolding<std::string>()) {
+        if (value.IsHolding<std::string>() && _AllowLogFileSetting(_key, value.UncheckedGet<std::string>())) {
             _profileFile = value.UncheckedGet<std::string>();
             AiProfileSetFileName(_profileFile.c_str());
         }

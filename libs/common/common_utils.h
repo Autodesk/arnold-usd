@@ -95,6 +95,16 @@ int ArnoldUsdGetLogFlagsFromVerbosity(int verbosity);
 ARCH_HIDDEN
 int ArnoldUsdGetLogVerbosityFromFlags(int flags);
 
+/// Returns whether a log, report, stats or profile file path read from the scene (a RenderSettings prim)
+/// can be used. These paths are ignored with a warning unless ARNOLD_USD_ALLOW_STAGE_LOG_FILES is set,
+/// the host sets them instead (kick command line, HDARNOLD_* environment variables, render delegate settings).
+///
+/// @param settingName Name of the setting, for the warning (e.g. "log:file").
+/// @param path The file path read from the scene.
+/// @return True if the path can be used.
+ARCH_HIDDEN
+bool ArnoldUsdAllowSceneLogFile(const char *settingName, const std::string &path);
+
 void ArnoldUsdApplyParentMatrix(AtNode *child, const AtNode *parent);
 
 PXR_NAMESPACE_CLOSE_SCOPE

@@ -1,0 +1,13 @@
+Log and stats files set in the render settings
+
+The log, report, stats and profile files set in a RenderSettings prim are only used when the
+ARNOLD_USD_ALLOW_STAGE_LOG_FILES environment variable is set, otherwise they're ignored with a
+warning. The host can still set these files (kick command line, HDARNOLD_* environment variables,
+render delegate settings).
+
+test.py renders scene.usda without and with the environment variable, and checks the log and stats
+files of its render settings are only written with it.
+
+author: cyril.pichard@autodesk.com
+
+PARAMS: {}
