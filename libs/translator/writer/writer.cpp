@@ -223,8 +223,9 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
     };
 
     if (_mask & shadersMask) {
-        // List of the written shaders, with their usd prim name
-        std::vector<std::pair<AtNode *, std::string>> unassignedShadersList;
+        // We keep the list of shaders exported before this loop, to know which ones it wrote,
+        // either directly or as the input of another shader
+        const std::unordered_set<const AtNode *> previouslyExportedShaders = _exportedShaders;
         iter = AiUniverseGetNodeIterator(_universe, shadersMask & _mask);
         while (!AiNodeIteratorFinished(iter)) {
             AtNode *node = AiNodeIteratorGetNext(iter);
@@ -234,14 +235,18 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
                 continue;
 
             WritePrimitive(node);
-            unassignedShadersList.emplace_back(node, UsdArnoldPrimWriter::GetArnoldNodeName(node, *this));
         }
         AiNodeIteratorDestroy(iter);
 
-        // Now that all shaders were written, we know which ones are linked from other nodes
-        for (const auto &unassignedShader : unassignedShadersList) {
-            AtNode *node = unassignedShader.first;
-            const std::string &targetName = unassignedShader.second;
+        // Now that all shaders were written, we know which ones are linked from other nodes.
+        // Iterate the shaders again, so that the terminals follow the universe order
+        iter = AiUniverseGetNodeIterator(_universe, shadersMask & _mask);
+        while (!AiNodeIteratorFinished(iter)) {
+            AtNode *node = AiNodeIteratorGetNext(iter);
+            if (previouslyExportedShaders.find(node) != previouslyExportedShaders.end() ||
+                    _exportedShaders.find(node) == _exportedShaders.end())
+                continue;
+            const std::string targetName = UsdArnoldPrimWriter::GetArnoldNodeName(node, *this);
             if (_requiredShaders.find(node) != _requiredShaders.end() ||
                     (AiNodeEntryGetType(AiNodeGetNodeEntry(node)) == AI_NODE_SHADER &&
                      _linkedNodes.find(node) == _linkedNodes.end() && !isInternalShader(node) &&
@@ -271,6 +276,7 @@ void UsdArnoldWriter::Write(const AtUniverse *universe)
 
             }
         }
+        AiNodeIteratorDestroy(iter);
     }
     
     _universe = nullptr;
