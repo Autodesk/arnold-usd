@@ -126,12 +126,12 @@ set(PREFIX_TESTSUITE_PYTHON "testsuite/python" CACHE STRING "Directory to instal
 set(TESTSUITE_PATTERNS "testsuite" CACHE STRING "Tests run by the testsuite target, as abuild targets: test names, globs or groups (e.g. testsuite:interactive_engine), separated by spaces or semicolons.")
 # 8 rather than the number of cores, as each test renders: more makes the timings and the failures unreliable
 set(TESTSUITE_WORKERS "8" CACHE STRING "Number of tests run in parallel by the testsuite target.")
-# Reports and limits of the testsuite target, given to abuild only when set (the SCons variables TESTSUITE_OUTPUT,
-# JUNIT_TESTSUITE_NAME, REPORT_ONLY_FAILED_TESTS and TIMELIMIT), e.g. for a CI writing a JUnit report.
-set(TESTSUITE_OUTPUT "" CACHE PATH "Folder the testsuite target writes the test results and reports to (abuild's default when empty).")
+# Reports and limits of the testsuite target, as the SCons variables TESTSUITE_OUTPUT, JUNIT_TESTSUITE_NAME,
+# REPORT_ONLY_FAILED_TESTS and TIMELIMIT, e.g. for a CI writing a JUnit report.
+set(TESTSUITE_OUTPUT "" CACHE PATH "Folder the testsuite target writes the test results and reports to (testsuite_results in the build folder when empty).")
 set(TESTSUITE_JUNIT_NAME "" CACHE STRING "Name of the JUnit report of the testsuite target (no JUnit name when empty).")
 option(TESTSUITE_REPORT_ONLY_FAILED "Keep only the results of the failed tests in the reports of the testsuite target" OFF)
-set(TESTSUITE_TIMELIMIT "" CACHE STRING "Time limit of each test of the testsuite target, in seconds (abuild's default when empty).")
+set(TESTSUITE_TIMELIMIT "" CACHE STRING "Time limit of each test of the testsuite target, in seconds (60 when empty).")
 
 set(TEST_DIFF_HARDFAIL "0.0157" CACHE STRING "Hard failure of an image comparison test.")
 set(TEST_DIFF_FAIL "0.00001" CACHE STRING "Failure of an image comparison test.")

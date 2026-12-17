@@ -346,6 +346,11 @@ if (_testsuite_two_render_delegates)
     _testsuite_json_string(_json_reason "${_testsuite_two_render_delegates_reason}")
     list(APPEND _testsuite_passes_not_run "\"hydra\": ${_json_reason}" "\"hydra2\": ${_json_reason}")
     list(APPEND _testsuite_skip_groups "\"interactive_engine\": ${_json_reason}")
+elseif (NOT BUILD_BUNDLE AND NOT ENABLE_HYDRA_IN_USD_PROCEDURAL)
+    # The procedural would render the hydra passes with the legacy reader, as the usd pass: they would test nothing,
+    # and the tests written for hydra would fail
+    set(_json_reason "\"the procedural is built without hydra, see ENABLE_HYDRA_IN_USD_PROCEDURAL\"")
+    list(APPEND _testsuite_passes_not_run "\"hydra\": ${_json_reason}" "\"hydra2\": ${_json_reason}")
 else ()
     list(APPEND _testsuite_passes hydra)
     if (_testsuite_scene_index)

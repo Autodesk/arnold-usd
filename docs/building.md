@@ -293,9 +293,10 @@ The tests whose `data/test.cpp` is a program are built by the `testsuite` target
 
 What runs depends on the configuration, as a process can only have one copy of the render delegate with a shared USD:
 
-- With a static USD, everything runs. The `interactive_usd` program needs hydra in the procedural (`ENABLE_HYDRA_IN_USD_PROCEDURAL`).
+- With a static USD, everything runs. The `interactive_usd` program and the hydra passes need hydra in the procedural (`ENABLE_HYDRA_IN_USD_PROCEDURAL`).
 - With the bundle (`BUILD_BUNDLE`), everything runs. The `render_delegate` test programs use the render delegate of the installed bundle, and the `interactive_usd` one needs the procedural in the bundle (`ENABLE_PROCEDURAL_IN_BUNDLE`).
-- With a shared USD and the separate plugins, the procedural must be built without hydra (`ENABLE_HYDRA_IN_USD_PROCEDURAL=OFF`) to run the `render_delegate` and `interactive_usd` programs and the `interactive_engine` tests. With hydra in the procedural, these and the hydra passes are skipped, as the procedural would need the render delegate plugin, which has another copy of the render delegate: build the bundle to test hydra in the procedural with a shared USD.
+- With a shared USD and the separate plugins, the procedural must be built without hydra (`ENABLE_HYDRA_IN_USD_PROCEDURAL=OFF`) to run the `render_delegate` and `interactive_usd` programs and the `interactive_engine` tests, and only the `usd` pass runs. With hydra in the procedural, these and the hydra passes are skipped, as the procedural would need the render delegate plugin, which has another copy of the render delegate: build the bundle to test hydra in the procedural with a shared USD.
+- Without hydra in the procedural (no bundle and `ENABLE_HYDRA_IN_USD_PROCEDURAL=OFF`), the `hydra` and `hydra2` passes are skipped, as the procedural would render them with the legacy reader.
 - The `hydra2` pass needs the scene index plugin (`BUILD_SCENE_INDEX_PLUGIN`, or `ENABLE_SCENE_INDEX_IN_BUNDLE` with the bundle).
 
 At the end of a run, a warning lists the tests and passes that the configuration didn't run.
