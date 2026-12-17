@@ -1,0 +1,97 @@
+#usda 1.0
+(
+    defaultPrim = "persp"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "persp"
+{
+    double3 xformOp:translate = (0, 2, 10)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Camera "perspShape"
+    {
+        float2 clippingRange = (0.1, 10000)
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 24
+    }
+}
+
+def Xform "valid" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/valid.###.usda@
+            double templateStartTime = 1
+            double templateEndTime = 5
+            double templateStride = 2
+        }
+    }
+)
+{
+}
+
+def Xform "large" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/large.#######.usda@
+            double templateStartTime = 0
+            double templateEndTime = 1000000
+            double templateStride = 1
+        }
+    }
+)
+{
+}
+
+def Xform "zero_stride" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/zero_stride.###.usda@
+            double templateStartTime = 1
+            double templateEndTime = 5
+            double templateStride = 0
+        }
+    }
+)
+{
+}
+
+def Xform "reversed" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/reversed.###.usda@
+            double templateStartTime = 5
+            double templateEndTime = 1
+            double templateStride = 1
+        }
+    }
+)
+{
+}
+
+def Xform "large_end" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/large_end.###.usda@
+            double templateStartTime = 1
+            double templateEndTime = 1e12
+            double templateStride = 1
+        }
+    }
+)
+{
+}
+
+def Xform "missing_stride" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/missing_stride.###.usda@
+            double templateStartTime = 1
+            double templateEndTime = 5
+        }
+    }
+)
+{
+}

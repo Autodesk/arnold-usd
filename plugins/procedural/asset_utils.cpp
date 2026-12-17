@@ -40,7 +40,10 @@
 #include <pxr/usd/usdShade/udimUtils.h>
 #include <pxr/usd/usdUtils/dependencies.h>
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -551,22 +554,47 @@ inline void CollectDependenciesFromVariants(const SdfPrimSpecHandle& prim, Depen
     }
 }
 
-inline int GetIntDictField(const VtDictionary& dict, const std::string& key)
+/**
+ * Reads a numeric field of a clip set dictionary as a double.
+ * Returns false if the field is missing or is not a number.
+ */
+inline bool GetNumericDictField(const VtDictionary& dict, const std::string& key, double& value)
 {
     auto it = dict.find(key);
     if (it == dict.end())
-        return 0;
+        return false;
 
     const VtValue& v = it->second;
 
-    if (v.IsHolding<double>()) return static_cast<int>(v.UncheckedGet<double>());
-    if (v.IsHolding<float>())  return static_cast<int>(v.UncheckedGet<float>());
-    if (v.IsHolding<int>())    return v.UncheckedGet<int>();
-    if (v.IsHolding<long>())   return static_cast<int>(v.UncheckedGet<long>());
-    if (v.IsHolding<long long>()) return static_cast<int>(v.UncheckedGet<long long>());
+    if (v.IsHolding<double>())         value = v.UncheckedGet<double>();
+    else if (v.IsHolding<float>())     value = static_cast<double>(v.UncheckedGet<float>());
+    else if (v.IsHolding<int>())       value = static_cast<double>(v.UncheckedGet<int>());
+    else if (v.IsHolding<long>())      value = static_cast<double>(v.UncheckedGet<long>());
+    else if (v.IsHolding<long long>()) value = static_cast<double>(v.UncheckedGet<long long>());
+    else return false;
 
-    return 0;
+    return true;
 }
+
+/**
+ * Reads a template frame field (templateStartTime, templateEndTime, templateStride) of a clip set.
+ * The frames of the template asset paths are integers: the value must be finite and within the int range.
+ */
+inline bool GetTemplateFrameField(const VtDictionary& dict, const std::string& key, int64_t& value)
+{
+    double d = 0.0;
+    if (!GetNumericDictField(dict, key, d))
+        return false;
+    if (!std::isfinite(d) ||
+        d < static_cast<double>(std::numeric_limits<int>::min()) ||
+        d > static_cast<double>(std::numeric_limits<int>::max()))
+        return false;
+    value = static_cast<int64_t>(d);
+    return true;
+}
+
+// Maximum number of asset paths generated from the template of a clip set.
+static constexpr int64_t s_maxTemplateAssetPaths = 100000;
 
 /**
  * Template asset path is a convenience mechanism in value clips that lets you define
@@ -574,7 +602,7 @@ inline int GetIntDictField(const VtDictionary& dict, const std::string& key)
  * It is a string pattern like "clip.####.usd" where '#' characters represent a padded frame number.
  * This function resolves the '#' characters in the pattern.
  */
-inline std::string ResolveTemplateAssetPath(const std::string& pattern, int frame)
+inline std::string ResolveTemplateAssetPath(const std::string& pattern, int64_t frame)
 {
     const std::size_t firstHash = pattern.find('#');
     if (firstHash == std::string::npos)
@@ -599,32 +627,26 @@ inline std::string ResolveTemplateAssetPath(const std::string& pattern, int fram
  * Template asset path is a convenience mechanism in value clips that lets you define
  * a pattern for clip filenames, instead of listing every file explicitly in assetPaths.
  * It is a string pattern like "clip.####.usd" where '#' characters represent a padded frame number.
- * This function returns the list of resolved filenames from the template.
+ * This function returns the list of resolved filenames from the template, for the frames from start to end
+ * (included) by stride. Like USD, the stride must be positive and start must not be greater than end.
+ * At most maxCount filenames are returned.
  */
-inline std::vector<std::string> ResolveTemplateAssetPath(const std::string templateAssetPath, int start, int end, int stride)
+inline std::vector<std::string> ResolveTemplateAssetPath(
+    const std::string& templateAssetPath, int64_t start, int64_t end, int64_t stride, int64_t maxCount)
 {
     std::vector<std::string> result;
 
-    if (templateAssetPath.empty())
+    if (templateAssetPath.empty() || stride <= 0 || start > end || maxCount <= 0)
         return result;
 
-    if (stride == 0)
-        stride = 1;
-
-    const std::string pattern = templateAssetPath;
-    if (pattern.find('#') == std::string::npos)
+    if (templateAssetPath.find('#') == std::string::npos)
         return result;
 
-    if (stride > 0 && start <= end)
-    {
-        for (int frame = start; frame <= end; frame += stride)
-            result.push_back(ResolveTemplateAssetPath(pattern, frame));
-    }
-    else if (stride < 0 && start >= end)
-    {
-        for (int frame = start; frame >= end; frame += stride)
-            result.push_back(ResolveTemplateAssetPath(pattern, frame));
-    }
+    // start, end and stride are within the int range, so this doesn't overflow in 64 bits
+    const int64_t count = std::min((end - start) / stride + 1, maxCount);
+    result.reserve(static_cast<size_t>(count));
+    for (int64_t i = 0; i < count; ++i)
+        result.push_back(ResolveTemplateAssetPath(templateAssetPath, start + i * stride));
 
     return result;
 }
@@ -632,7 +654,8 @@ inline std::vector<std::string> ResolveTemplateAssetPath(const std::string templ
 /**
  * Stores asset paths from the given clip dictionary.
  */
-inline void CollectClipDependencies(const VtDictionary& clipSetDict, const SdfPrimSpecHandle& prim, DependencyData& data)
+inline void CollectClipDependencies(
+    const std::string& clipSetName, const VtDictionary& clipSetDict, const SdfPrimSpecHandle& prim, DependencyData& data)
 {
     // manifest asset path
     const VtValue* manifestAssetPathValue = clipSetDict.GetValueAtPath("manifestAssetPath");
@@ -659,13 +682,30 @@ inline void CollectClipDependencies(const VtDictionary& clipSetDict, const SdfPr
     const VtValue* templateAssetPathValue = clipSetDict.GetValueAtPath("templateAssetPath");
     if (templateAssetPathValue && templateAssetPathValue->IsHolding<SdfAssetPath>())
     {
-        SdfAssetPath templateAssetPath = templateAssetPathValue->UncheckedGet<SdfAssetPath>();
-        int start = GetIntDictField(clipSetDict, "templateStartTime");
-        int end = GetIntDictField(clipSetDict, "templateEndTime");
-        int stride = GetIntDictField(clipSetDict, "templateStride");
+        const SdfAssetPath templateAssetPath = templateAssetPathValue->UncheckedGet<SdfAssetPath>();
+        // Like USD, the template asset paths are only expanded if the start time, end time and stride are
+        // all authored, with a positive stride and a start time that isn't greater than the end time.
+        int64_t start = 0, end = 0, stride = 0;
+        if (!GetTemplateFrameField(clipSetDict, "templateStartTime", start) ||
+            !GetTemplateFrameField(clipSetDict, "templateEndTime", end) ||
+            !GetTemplateFrameField(clipSetDict, "templateStride", stride) ||
+            stride <= 0 || start > end)
+        {
+            AiMsgWarning("[usd] %s: invalid template range in clip set %s, the template asset paths are not listed",
+                prim->GetPath().GetText(), clipSetName.c_str());
+            return;
+        }
 
-        std::vector<std::string> assetPaths = ResolveTemplateAssetPath(templateAssetPath.GetAssetPath(), start, end, stride);
-        for (const std::string v : assetPaths)
+        if ((end - start) / stride + 1 > s_maxTemplateAssetPaths)
+        {
+            AiMsgWarning("[usd] %s: the template of clip set %s has more than %lld frames, only the first %lld asset paths are listed",
+                prim->GetPath().GetText(), clipSetName.c_str(),
+                static_cast<long long>(s_maxTemplateAssetPaths), static_cast<long long>(s_maxTemplateAssetPaths));
+        }
+
+        const std::vector<std::string> assetPaths = ResolveTemplateAssetPath(
+            templateAssetPath.GetAssetPath(), start, end, stride, s_maxTemplateAssetPaths);
+        for (const std::string& v : assetPaths)
         {
             AddDependency(v, USDDependency::Type::Clip,
                 prim->GetPath(), prim->GetTypeName(), SdfPath(), data);
@@ -706,7 +746,7 @@ inline void CollectDependenciesFromClips(const SdfPrimSpecHandle& prim, Dependen
             continue;
 
         const VtDictionary& clipSetDict = clipSetValue.UncheckedGet<VtDictionary>();
-        CollectClipDependencies(clipSetDict, prim, data);
+        CollectClipDependencies(clipSetName, clipSetDict, prim, data);
     }
 }
 
