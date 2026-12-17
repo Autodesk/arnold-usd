@@ -1,0 +1,10 @@
+Array connection indices and ray-flag primvars
+
+- left: a ramp whose second color is connected to a flat shader (red to green),
+- middle: the same ramp connected on an array index above the supported range, the connection is ignored with a
+  warning (red to blue),
+- right: a mesh with an empty camera visibility primvar array, which keeps its default visibility.
+
+author: cyril.pichard@autodesk.com
+
+PARAMS: {'scene':'scene.usda'}

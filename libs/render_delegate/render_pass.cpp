@@ -41,6 +41,7 @@
 
 #include <algorithm>
 
+#include <common_utils.h>
 #include <constant_strings.h>
 
 #include "camera.h"
@@ -322,6 +323,13 @@ static std::string ResolveFilenameTokens(const std::string &in, float frameF)
     const int frame = static_cast<int>(std::lround(frameF));
     std::string out = in;
 
+    // Highest padding width of a frame token, the width is read from the stage.
+    constexpr unsigned int maxWidth = 32;
+    auto parseWidth = [](const std::string& digits) -> int {
+        unsigned int width = maxWidth;
+        ArnoldUsdParseUnsigned(digits, maxWidth, width);
+        return static_cast<int>(width);
+    };
     auto formatInt = [&](int value, int width) {
         std::ostringstream ss;
         if (width > 0)
@@ -340,7 +348,7 @@ static std::string ResolveFilenameTokens(const std::string &in, float frameF)
         std::string::const_iterator searchStart(tmp.cbegin());
         while (std::regex_search(searchStart, tmp.cend(), m, re_dollar_F_num)) {
             out.append(m.prefix().first, m.prefix().second);
-            int w = std::stoi(m[1].str());
+            int w = parseWidth(m[1].str());
             out += formatInt(frame, w);
             searchStart = m.suffix().first;
         }
@@ -356,7 +364,7 @@ static std::string ResolveFilenameTokens(const std::string &in, float frameF)
         std::string::const_iterator searchStart2(tmp2.cbegin());
         while (std::regex_search(searchStart2, tmp2.cend(), m2, re_dollar_Fs)) {
             out.append(m2.prefix().first, m2.prefix().second);
-            int w = static_cast<int>(m2.str().size() - 1);
+            int w = std::min(static_cast<int>(m2.str().size() - 1), static_cast<int>(maxWidth));
             char buf[64];
             std::snprintf(buf, sizeof(buf), "%0*d", w, frame);
             out += buf;
@@ -380,7 +388,7 @@ static std::string ResolveFilenameTokens(const std::string &in, float frameF)
         std::string::const_iterator searchStart(tmp.cbegin());
         while (std::regex_search(searchStart, tmp.cend(), m, re_angle_num)) {
             out.append(m.prefix().first, m.prefix().second);
-            int w = std::stoi(m[1].str());
+            int w = parseWidth(m[1].str());
             out += formatInt(frame, w);
             searchStart = m.suffix().first;
         }
@@ -393,7 +401,7 @@ static std::string ResolveFilenameTokens(const std::string &in, float frameF)
         std::string::const_iterator searchStart3(tmp3.cbegin());
         while (std::regex_search(searchStart3, tmp3.cend(), m3, re_angle_fs)) {
             out.append(m3.prefix().first, m3.prefix().second);
-            int w = static_cast<int>(m3.str().size() - 2);
+            int w = std::min(static_cast<int>(m3.str().size() - 2), static_cast<int>(maxWidth));
             char buf[64];
             std::snprintf(buf, sizeof(buf), "%0*d", w, frame);
             out += buf;
@@ -414,14 +422,16 @@ static std::string ResolveFilenameTokens(const std::string &in, float frameF)
         std::string::const_iterator searchStart(tmp.cbegin());
         while (std::regex_search(searchStart, tmp.cend(), m, re_printf)) {
             out.append(m.prefix().first, m.prefix().second);
-            std::string spec = m[0].str();
+            // The format is rebuilt from its parts, with the width capped
+            const bool zeroPadding = m[1].length() > 0;
+            const int width = m[2].length() > 0 ? parseWidth(m[2].str()) : 0;
             char buf[128] = {0};
-            if (spec.back() == 'g') {
+            if (m[0].str().back() == 'g') {
                 double frameD = static_cast<double>(frameF);
-                std::snprintf(buf, sizeof(buf), spec.c_str(), frameD);
+                std::snprintf(buf, sizeof(buf), zeroPadding ? "%0*g" : "%*g", width, frameD);
             } else {
                 // assume integer
-                std::snprintf(buf, sizeof(buf), spec.c_str(), frame);
+                std::snprintf(buf, sizeof(buf), zeroPadding ? "%0*d" : "%*d", width, frame);
             }
             out += buf;
             searchStart = m.suffix().first;

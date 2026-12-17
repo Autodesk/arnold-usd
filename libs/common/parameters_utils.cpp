@@ -406,9 +406,13 @@ void ReadArrayLink(
         return;
 
     // get the index
-    int index = std::stoi(indexStr);
-    if (index < 0)
+    unsigned int index = 0;
+    if (!ArnoldUsdParseUnsigned(indexStr, ARNOLD_USD_MAX_ARRAY_INDEX, index)) {
+        AiMsgWarning(
+            "%s : The array index of %s is above %u, ignoring the connection", AiNodeGetName(node),
+            attr.GetName().GetText(), ARNOLD_USD_MAX_ARRAY_INDEX);
         return;
+    }
 
     std::string attrName = (scope.empty()) ? attrNamespace : attrNamespace.substr(scope.length() + 1);
 

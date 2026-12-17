@@ -19,7 +19,9 @@
 ///
 /// Common utils.
 #pragma once
+#include <charconv>
 #include <string>
+#include <system_error>
 
 #include <pxr/pxr.h>
 
@@ -43,6 +45,29 @@ constexpr auto AiArrayUnmapConst = AiArrayUnmap;
 #if ARNOLD_VERSION_NUM < 70301
 static const int AI_NODE_IMAGER = AI_NODE_DRIVER;
 #endif
+
+/// Highest element index accepted in an array connection, such as "inputs:color:i3" or "nodes[3]". Connecting an
+/// element allocates the array up to that index.
+constexpr unsigned int ARNOLD_USD_MAX_ARRAY_INDEX = 1u << 20;
+
+/// Parses a string made only of decimal digits.
+///
+/// @param str String to parse.
+/// @param maxValue Highest value accepted.
+/// @param value Parsed value, only set when the function succeeds.
+/// @return False if the string is empty, has other characters than digits, or its value is above maxValue.
+inline bool ArnoldUsdParseUnsigned(const std::string& str, unsigned int maxValue, unsigned int& value)
+{
+    if (str.empty() || str.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+    unsigned long long parsed = 0;
+    const char* end = str.data() + str.size();
+    const auto result = std::from_chars(str.data(), end, parsed);
+    if (result.ec != std::errc() || result.ptr != end || parsed > maxValue)
+        return false;
+    value = static_cast<unsigned int>(parsed);
+    return true;
+}
 
 // convert from "snake_case" to "camelCase"
 // ignores the capitalization of input strings: letters are only capitalized

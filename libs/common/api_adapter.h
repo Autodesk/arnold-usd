@@ -6,6 +6,7 @@
 #pragma once
 
 #include <pxr/usd/usdGeom/primvar.h>
+#include "common_utils.h"
 #include "constant_strings.h"
 
 #include <ai.h>
@@ -118,10 +119,10 @@ public:
                     std::stringstream ss(connection.sourceAttr);
                     std::string arrayAttr, arrayIndexStr;
                     if (std::getline(ss, arrayAttr, '[') && std::getline(ss, arrayIndexStr, ']')) {
-                        if (arrayIndexStr.empty() ||
-                            arrayIndexStr.find_first_not_of("0123456789") != std::string::npos)
+                        unsigned int parsedIndex = 0;
+                        if (!ArnoldUsdParseUnsigned(arrayIndexStr, ARNOLD_USD_MAX_ARRAY_INDEX, parsedIndex))
                             return false;
-                        int arrayIndex = std::stoi(arrayIndexStr);
+                        const int arrayIndex = static_cast<int>(parsedIndex);
                         AtArray *array = AiNodeGetArray(connection.sourceNode,
                                                 AtString(arrayAttr.c_str()));
                         if (array == nullptr) {
