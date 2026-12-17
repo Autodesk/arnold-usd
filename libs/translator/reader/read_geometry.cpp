@@ -461,6 +461,27 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
                 AiNodeResetParameter(node, str::vidxs);
         }
     }
+    // Like the render delegate, skip a topology whose faces need more vertices than the face vertex indices provide.
+    {
+        const AtArray* nsidesArray = AiNodeGetArray(node, str::nsides);
+        const AtArray* vidxsArray = AiNodeGetArray(node, str::vidxs);
+        const uint32_t numFaces = nsidesArray ? AiArrayGetNumElements(nsidesArray) : 0;
+        const uint8_t nsidesType = nsidesArray ? AiArrayGetType(nsidesArray) : AI_TYPE_NONE;
+        size_t vertexCountSum = 0;
+        for (uint32_t i = 0; i < numFaces; ++i) {
+            vertexCountSum += nsidesType == AI_TYPE_BYTE ? AiArrayGetByte(nsidesArray, i) :
+                              nsidesType == AI_TYPE_UINT ? AiArrayGetUInt(nsidesArray, i) : 0;
+        }
+        const size_t numIndices = vidxsArray ? AiArrayGetNumElements(vidxsArray) : 0;
+        if (vertexCountSum > numIndices) {
+            AiMsgWarning(
+                "%s : The face vertex counts add up to %zu, but %zu face vertex indices were found, ignoring the "
+                "topology",
+                AiNodeGetName(node), vertexCountSum, numIndices);
+            AiNodeSetArray(node, str::nsides, AiArrayAllocate(0, 1, AI_TYPE_BYTE));
+            AiNodeSetArray(node, str::vidxs, AiArrayAllocate(0, 1, AI_TYPE_UINT));
+        }
+    }
 
     bool hasVelocities = _ReadPointsAndVelocities(mesh, node, str::vlist, context);
 

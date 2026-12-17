@@ -1,0 +1,12 @@
+Mesh, curve and subdivision topology checks
+
+Valid shapes are rendered next to shapes with malformed topology, which are skipped or partly ignored with a warning:
+- top row: a left-handed quad, and a left-handed mesh whose face vertex counts need more indices than it has (not rendered),
+- middle row: subdivision cubes with valid creases and corners, too few corner sharpnesses (corners ignored),
+  crease lengths that don't match the crease indices (creases ignored), and one sharpness per crease edge (creased),
+- bottom row: b-spline curves with vertex widths and a vertex primvar, curves with fewer vertices than a segment
+  needs, and widths with fewer values than vertices.
+
+author: cyril.pichard@autodesk.com
+
+PARAMS: {'scene':'scene.usda'}
