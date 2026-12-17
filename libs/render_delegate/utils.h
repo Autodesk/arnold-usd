@@ -591,8 +591,12 @@ std::vector<VtVec3fArray> HdArnoldSampleNormals(
     HdSceneDelegate* sceneDelegate, const SdfPath& id, const TfToken& primvarName, const GfVec2f& shutter,
     size_t numKeys = 0);
 
+/// Set a normals primvar, sampled over the shutter, on an Arnold vector array parameter.
+///
+/// @param numKeys Number of motion keys to set, e.g. the number of keys of the points, 0 to keep the number of
+///  samples of the primvar (see HdArnoldSampleNormals).
 HDARNOLD_API
-void HdArnoldSetNormalsFromPrimvar(AtNode* node, const SdfPath& id, const TfToken& primvarName, const AtString& arnoldAttr, HdSceneDelegate* sceneDelegate, const HdArnoldRenderParam* param);
+void HdArnoldSetNormalsFromPrimvar(AtNode* node, const SdfPath& id, const TfToken& primvarName, const AtString& arnoldAttr, HdSceneDelegate* sceneDelegate, const HdArnoldRenderParam* param, size_t numKeys = 0);
 
 /// Insert a primvar into a primvar map. Add a new entry if the primvar is not part of the map, otherwise update
 /// the existing entry.

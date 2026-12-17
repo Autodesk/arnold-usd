@@ -84,12 +84,17 @@ namespace {
 
 // Set the orientations of oriented curves from their normals. The orientations must have the same number of
 // motion keys as the points, so the points must be set first #2342
+uint32_t _GetPointsKeyCount(const AtNode* node)
+{
+    const AtArray* pointsArray = AiNodeGetArray(node, str::points);
+    return pointsArray ? AiArrayGetNumKeys(pointsArray) : 1;
+}
+
 void _SetOrientationsFromNormals(
     AtNode* node, HdSceneDelegate* sceneDelegate, const SdfPath& id, const GfVec2f& shutter,
     ArnoldUsdCurvesData& curvesData, const VtValue& value)
 {
-    const AtArray* pointsArray = AiNodeGetArray(node, str::points);
-    const uint32_t numKeys = pointsArray ? AiArrayGetNumKeys(pointsArray) : 1;
+    const uint32_t numKeys = _GetPointsKeyCount(node);
     if (numKeys <= 1) {
         curvesData.SetOrientationFromValue(node, value);
         return;
@@ -322,10 +327,11 @@ void HdArnoldBasisCurves::Sync(
             }
             
             if (desc.interpolation == HdInterpolationConstant) {
-                // The number of motion keys has to be matched between points and orientations, so if there are multiple
-                // position keys, so we are forcing the user to use the SamplePrimvars function.
+                // The orientations must have the same number of motion keys as the points, which are set above #2342
                 if (primvar.first == _tokens->orientations) {
-                    HdArnoldSetNormalsFromPrimvar(node, id, _tokens->orientations, str::orientations, sceneDelegate, param());
+                    HdArnoldSetNormalsFromPrimvar(
+                        node, id, _tokens->orientations, str::orientations, sceneDelegate, param(),
+                        _GetPointsKeyCount(node));
                 } else if (primvar.first != _tokens->basis) {
                     // We skip reading the basis for now as it would require remapping the vertices, widths and
                     // all the primvars.
@@ -386,22 +392,31 @@ void HdArnoldBasisCurves::Sync(
         UpdateVisibilityAndSidedness();
     }
 
-    // When only the points change, the normals primvar isn't updated above, but the points can get a different
-    // number of motion keys (e.g. static points becoming time sampled). The orientations must then be set again
-    // with the new number of keys #2342
-    if (dirtyPoints && !dirtyPrimvars && !_IsDuplicate() && _interpolation != HdTokens->linear) {
-        const auto normalsIt = _primvars.find(HdTokens->normals);
+    // When only the points change, the orientations primvars aren't updated above, but the points can get a
+    // different number of motion keys (e.g. static points becoming time sampled). The orientations must then be set
+    // again with the new number of keys #2342
+    if (dirtyPoints && !dirtyPrimvars && !_IsDuplicate()) {
         const AtArray* orientations = AiNodeGetArray(node, str::orientations);
         const AtArray* points = AiNodeGetArray(node, str::points);
-        if (normalsIt != _primvars.end() && orientations && points && AiArrayGetNumElements(orientations) > 0 &&
-            (normalsIt->second.interpolation == HdInterpolationVertex ||
-             normalsIt->second.interpolation == HdInterpolationVarying) &&
+        if (orientations && points && AiArrayGetNumElements(orientations) > 0 &&
             AiArrayGetNumKeys(orientations) != AiArrayGetNumKeys(points)) {
-            param.Interrupt();
-            const auto vstep = _interpolation == HdTokens->bezier ? 3 : 1;
-            ArnoldUsdCurvesData curvesData(4, vstep, _vertexCounts);
-            _SetOrientationsFromNormals(
-                node, sceneDelegate, id, param()->GetShutterRange(), curvesData, normalsIt->second.value);
+            const auto orientationsIt = _primvars.find(_tokens->orientations);
+            const auto normalsIt = _primvars.find(HdTokens->normals);
+            if (orientationsIt != _primvars.end() && orientationsIt->second.interpolation == HdInterpolationConstant) {
+                param.Interrupt();
+                HdArnoldSetNormalsFromPrimvar(
+                    node, id, _tokens->orientations, str::orientations, sceneDelegate, param(),
+                    AiArrayGetNumKeys(points));
+            } else if (
+                normalsIt != _primvars.end() && _interpolation != HdTokens->linear &&
+                (normalsIt->second.interpolation == HdInterpolationVertex ||
+                 normalsIt->second.interpolation == HdInterpolationVarying)) {
+                param.Interrupt();
+                const auto vstep = _interpolation == HdTokens->bezier ? 3 : 1;
+                ArnoldUsdCurvesData curvesData(4, vstep, _vertexCounts);
+                _SetOrientationsFromNormals(
+                    node, sceneDelegate, id, param()->GetShutterRange(), curvesData, normalsIt->second.value);
+            }
         }
     }
 

@@ -1,0 +1,14 @@
+Constant arnold:orientations of curves keep the motion keys of their points in the render delegate
+
+Cubic curves with a constant primvars:arnold:orientations array and arnold:mode "oriented" are rendered by the render
+delegate with motion blur. Their static points are then edited to be time sampled, so that they get 2 motion keys,
+then static again. The orientations must have the same number of motion keys as the points at each step, otherwise
+Arnold aborts the render: a static orientations primvar must keep a single key with static points, even with an open
+shutter. The curves are moved by each edit, so a render that isn't updated fails the checks in test.cpp. The render of
+the time sampled points is compared against the reference image.
+
+See #2342
+
+author: sebastien ortega
+
+PARAMS: {'program_env': 'interactive_usd'}

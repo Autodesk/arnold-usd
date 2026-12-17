@@ -626,10 +626,10 @@ std::vector<VtVec3fArray> HdArnoldSampleNormals(
     return keys;
 }
 
-void HdArnoldSetNormalsFromPrimvar(AtNode* node, const SdfPath& id, const TfToken& primvarName, const AtString& arnoldAttr, HdSceneDelegate* sceneDelegate, const HdArnoldRenderParam* param)
+void HdArnoldSetNormalsFromPrimvar(AtNode* node, const SdfPath& id, const TfToken& primvarName, const AtString& arnoldAttr, HdSceneDelegate* sceneDelegate, const HdArnoldRenderParam* param, size_t numKeys)
 {
     const std::vector<VtVec3fArray> keys =
-        HdArnoldSampleNormals(sceneDelegate, id, primvarName, param->GetShutterRange());
+        HdArnoldSampleNormals(sceneDelegate, id, primvarName, param->GetShutterRange(), numKeys);
     if (keys.empty()) {
         return;
     }
