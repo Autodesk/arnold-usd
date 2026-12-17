@@ -1067,6 +1067,40 @@ static inline bool convertArnoldAttribute(
 }
 
 /**
+ *    Shaders can be referenced by name through string user data. Nothing else might point
+ *    at them, so we notify the writer that they are required. This way they will be put
+ *    under an ArnoldNodeGraph primitive, which will allow them to show up in hydra (#2510).
+ **/
+static void _RequireShadersFromUserData(const AtNode* node, const AtUserParamEntry* paramEntry, UsdArnoldWriter& writer)
+{
+    const AtString paramName(AiUserParamGetName(paramEntry));
+    // Only constant user data holds a single value, the other categories are arrays
+    // whose element type is given by AiUserParamGetType
+    const bool isConstant = AiUserParamGetCategory(paramEntry) == AI_USERDEF_CONSTANT;
+    const bool isArray = !isConstant || AiUserParamGetType(paramEntry) == AI_TYPE_ARRAY;
+    const uint8_t type = (isConstant && isArray) ? AiUserParamGetArrayType(paramEntry) : AiUserParamGetType(paramEntry);
+    if (type != AI_TYPE_STRING)
+        return;
+
+    auto requireShader = [&](const AtString& name) {
+        if (name.empty())
+            return;
+        AtNode* target = AiNodeLookUpByName(writer.GetUniverse(), name);
+        if (target && (AiNodeEntryGetType(AiNodeGetNodeEntry(target)) & UsdArnoldPrimWriter::GetShadersMask()))
+            writer.RequiresShader(target);
+    };
+
+    if (!isArray) {
+        requireShader(AiNodeGetStr(node, paramName));
+        return;
+    }
+    const AtArray* array = AiNodeGetArray(node, paramName);
+    const unsigned int numElements = array ? AiArrayGetNumElements(array) : 0;
+    for (unsigned int i = 0; i < numElements; ++i)
+        requireShader(AiArrayGetStr(array, i));
+}
+
+/**
  *    This function will export all the Arnold-specific attributes, as well as eventual User Data on
  *    this arnold node.
  **/
@@ -1120,6 +1154,7 @@ void UsdArnoldPrimWriter::_WriteArnoldParameters(
         attrs.insert(paramName);
         UsdArnoldPrimvarWriter paramWriter(node, prim, paramEntry, writer);
         convertArnoldAttribute(node, prim, writer, *this, paramWriter);
+        _RequireShadersFromUserData(node, paramEntry, writer);
     }
     AiUserParamIteratorDestroy(iter);
 
