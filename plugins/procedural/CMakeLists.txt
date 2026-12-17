@@ -77,6 +77,11 @@ if (BUILD_WITH_USD_STATIC)
     # We need to install the plugInfos for the included usd plugins coming with the static usd lib.
     install(DIRECTORY "${USD_LIBRARY_DIR}/usd"
             DESTINATION "${PREFIX_PROCEDURAL}")
+    # The plugins of the USD distribution (e.g. the Autodesk asset resolver), as the SCons build does
+    if (INSTALL_USD_PLUGIN_RESOURCES AND EXISTS "${USD_LOCATION}/plugin/usd")
+        install(DIRECTORY "${USD_LOCATION}/plugin/usd"
+                DESTINATION "${PREFIX_PROCEDURAL}")
+    endif ()
 
     if (ENABLE_HYDRA_IN_USD_PROCEDURAL)
         # Install the ndr arnold pluginfo

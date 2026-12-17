@@ -11,5 +11,13 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from . import build_tools, color, compiler, configure, dependencies, elf, git, \
-              path, regression_test, system, test_stats, testsuite, version
+from . import build_tools, color, configure, dependencies, elf, git, \
+              path, system, test_stats, version
+# These modules need SCons, which is only there in the SCons build, e.g. not when tools/run_testsuite.py runs the
+# testsuite of the CMake build
+try:
+    import SCons.Script
+except ImportError:
+    pass
+else:
+    from . import compiler, regression_test, testsuite

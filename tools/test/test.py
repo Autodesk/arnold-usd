@@ -1,6 +1,7 @@
 import os
 import re
 import sys
+import shlex
 import shutil
 import glob
 import time
@@ -193,6 +194,13 @@ class Test:
          self.missing_program_env = True
          return False
 
+      # Without SCons (e.g. tools/run_testsuite.py), the program can have been built beforehand, by CMake: its command
+      # line is given by Testsuite.programs. A test needing a program that wasn't built is skipped below
+      prebuilt_program = self.testsuite.programs.get(self.name) if env is None else None
+      if prebuilt_program and self.script_type == 'cpp':
+         self.script = subprocess.list2cmdline(prebuilt_program) if system.is_windows else \
+            ' '.join(shlex.quote(arg) for arg in prebuilt_program)
+
       if os.path.exists(os.path.join(source_data, 'test.py')):
          if not self.script:
             self.script_type = 'py'
@@ -237,7 +245,8 @@ class Test:
          # programs, shaders, etc. So skip the test if it contains such files.
          # But if a "dist" folder is present in the test source path, then it should
          # contain all pre-built binaries needed for running the test.
-         if self.has_to_build and not os.path.exists(source_dist):
+         if self.has_to_build and not os.path.exists(source_dist) and not prebuilt_program:
+            self.missing_program_env = bool(self.program_env)
             return False
          # Clean the target path content
          if os.path.realpath(self.target) != os.path.realpath(self.source):

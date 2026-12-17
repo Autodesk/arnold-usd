@@ -83,8 +83,11 @@ def _run_test(test, timeout, reruns, update_passes=[]):
       test_target_fileobj.close()
 
 class Testsuite(object):
-   def __init__(self, path, tools, passes, skip_groups=None):
+   def __init__(self, path, tools, passes, skip_groups=None, programs=None):
       self.source  = os.path.abspath(path)
+      # The command lines of the test programs built beforehand (e.g. by CMake), by test name, for running the tests
+      # without SCons, see Test.prepare()
+      self.programs = dict(programs or {})
       self.groups  = Groups(os.path.join(self.source, 'groups'))
       self.common  = os.path.join(self.source, 'common')
       self.common  = self.common if os.path.exists(self.common) else None
@@ -185,11 +188,11 @@ class Testsuite(object):
       self.environment['ARNOLD_ADP_DISABLE'] = '1'
 
    @classmethod
-   def load(cls, path, tools, passes, skip_groups=None):
+   def load(cls, path, tools, passes, skip_groups=None, programs=None):
       path = os.path.abspath(path)
       if not os.path.exists(path):
          return None
-      return cls(path, tools, passes, skip_groups)
+      return cls(path, tools, passes, skip_groups, programs)
 
    def tests_by_node(self, node):
       tests = set()
@@ -274,7 +277,7 @@ class Testsuite(object):
 
       return tests_filtered
 
-   def prepare(self, path, patterns, env=None, chunk=[1, 1], order='reverse', timeout=0, update_passes=[], kick_params=None, report_params = []):
+   def prepare(self, path, patterns, env=None, chunk=[1, 1], order='reverse', timeout=0, update_passes=[], kick_params=None, report_params = [], clean=None):
       if env is not None:
          # If the user provided a SCons environment, let's configure the needed
          # builders for running the tests and generating the final report
@@ -301,8 +304,10 @@ class Testsuite(object):
       self.want_to_distribute = env is not None and 'TESTSUITE_PREFIX' in env
       self.report_params = report_params
       # If we are distributing the testsuite or running it with the decoupled
-      # script, let's clear the output folder
-      if os.path.exists(self.target) and (env is None or self.want_to_distribute):
+      # script, let's clear the output folder. Unless clean is False: the
+      # results of the tests not run are kept, as with SCons (e.g. for the
+      # 'failed' group)
+      if os.path.exists(self.target) and (self.want_to_distribute or (env is None and clean is not False)):
          shutil.rmtree(self.target)
       if not os.path.exists(self.target):
          os.makedirs(self.target)
@@ -330,11 +335,14 @@ class Testsuite(object):
          self.tests_ignored['ignore'] = self.tests_filtered & self.skipped_tests['ignore']
          self.tests_filtered -= self.skipped_tests['ignore']
       self.tests_ignored['config'] = set()
+      # What this configuration can't run, as (reason, tests), for a summary at the end of the run
+      self.config_skips = []
       for group, reason in sorted(self.skip_groups.items()):
          skipped = self.tests_filtered & self.groups.get_tests(group)
          if skipped:
             print("Ignoring {} test(s) of the '{}' group, which this configuration can't run ({}): {}".format(
                len(skipped), group, reason, ' '.join(sorted(skipped))))
+            self.config_skips.append(("the '{}' group ({})".format(group, reason), sorted(skipped)))
          self.tests_ignored['config'] |= skipped
          self.tests_filtered -= skipped
       
@@ -370,7 +378,9 @@ class Testsuite(object):
             missing_program_envs.setdefault(self.tests[key].program_env, []).append(key)
       for program_env, keys in sorted(missing_program_envs.items()):
          print("Ignoring {} test(s) needing the '{}' program environment, which this configuration doesn't provide "
-               "(see TEST_PROGRAM_ENVS in testsuite/SConscript): {}".format(len(keys), program_env, ' '.join(sorted(keys))))
+               "(see testsuite/CMakeLists.txt, or TEST_PROGRAM_ENVS in testsuite/SConscript): {}".format(
+                  len(keys), program_env, ' '.join(sorted(keys))))
+         self.config_skips.append(("the '{}' program environment".format(program_env), sorted(keys)))
       if env is not None:
          TARGETS = [self.tests[key].scons_target for key in self.tests_prepared]
          if self.want_to_distribute:
@@ -467,11 +477,11 @@ class Testsuite(object):
             test.declare_run_target(env, list(test.pending_targets) + list(program))
             test.pending_targets = None
 
-   def run(self, workers=1, timeout=0, reruns=1):
+   def run(self, workers=1, timeout=0, reruns=1, update_passes=[]):
       epoch = time.time()
       pool = worker.Pool(workers)
       for test in (self.tests[key] for key in self.tests_prepared):
-         pool.add_task(_run_test, test, timeout, reruns)
+         pool.add_task(_run_test, test, timeout, reruns, update_passes)
       pool.wait_completion()
       self.total_running_time = time.time() - epoch
 
@@ -524,6 +534,13 @@ class Testsuite(object):
       return f'{result_string} - {", ".join(result_string_details)}'
 
    def report_html(self, only_failed_tests=False):
+      # bottle imports cgi, removed in python 3.13 (e.g. the python of USD running the CMake testsuite), only for
+      # parsing HTTP forms, which its templates don't do
+      try:
+         import cgi
+      except ImportError:
+         import types
+         sys.modules['cgi'] = types.ModuleType('cgi')
       from utils.contrib.bottle import SimpleTemplate
 
       result = self.report()

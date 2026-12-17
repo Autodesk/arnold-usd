@@ -14,6 +14,7 @@
 - [usd#2906](https://github.com/Autodesk/arnold-usd/issues/2906) - Implement `HdRendererPlugin::GetSceneIndexInputArgs` (`GetSceneIndexCreateArgs` with USD 26.08 and later) in the Hydra renderer plugin. With the legacy `UsdImagingDelegate` adapted to scene indices, the `full` material binding purpose, the `arnold` and `mtlx` material networks and coordSys prims are now used as with the render delegate
 - [usd#2877](https://github.com/Autodesk/arnold-usd/issues/2877) - Support ignore unused assets in the scene format plugin
 - [usd#2876](https://github.com/Autodesk/arnold-usd/issues/2876) - Translate the USD stage upAxis to the Arnold options
+- [usd#2885](https://github.com/Autodesk/arnold-usd/pull/2885) - Run the testsuite of the CMake build without SCons, selecting the tests at build time with the TESTSUITE_PATTERNS environment variable
 
 ### Bug fixes
 
