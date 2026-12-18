@@ -22,10 +22,62 @@ def Xform "persp"
 def Xform "valid" (
     clips = {
         dictionary default = {
-            asset templateAssetPath = @./clips/valid.###.usda@
+            string templateAssetPath = "./clips/valid.###.usda"
             double templateStartTime = 1
             double templateEndTime = 5
             double templateStride = 2
+        }
+    }
+)
+{
+}
+
+def Xform "asset_typed" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/asset_typed.###.usda@
+            double templateStartTime = 1
+            double templateEndTime = 5
+            double templateStride = 2
+        }
+    }
+)
+{
+}
+
+def Xform "fractional_stride" (
+    clips = {
+        dictionary default = {
+            string templateAssetPath = "./clips/fractional_stride.###.usda"
+            double templateStartTime = 1
+            double templateEndTime = 3
+            double templateStride = 0.5
+        }
+    }
+)
+{
+}
+
+def Xform "subframe" (
+    clips = {
+        dictionary default = {
+            string templateAssetPath = "./clips/subframe.###.##.usda"
+            double templateStartTime = 1
+            double templateEndTime = 2
+            double templateStride = 0.25
+        }
+    }
+)
+{
+}
+
+def Xform "negative" (
+    clips = {
+        dictionary default = {
+            string templateAssetPath = "./clips/negative.###.usda"
+            double templateStartTime = -2
+            double templateEndTime = 0
+            double templateStride = 1
         }
     }
 )
@@ -45,10 +97,23 @@ def Xform "large" (
 {
 }
 
+def Xform "tiny_stride" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/tiny_stride.###.usda@
+            double templateStartTime = 1
+            double templateEndTime = 2
+            double templateStride = 1e-300
+        }
+    }
+)
+{
+}
+
 def Xform "zero_stride" (
     clips = {
         dictionary default = {
-            asset templateAssetPath = @./clips/zero_stride.###.usda@
+            string templateAssetPath = "./clips/zero_stride.###.usda"
             double templateStartTime = 1
             double templateEndTime = 5
             double templateStride = 0
@@ -61,7 +126,7 @@ def Xform "zero_stride" (
 def Xform "reversed" (
     clips = {
         dictionary default = {
-            asset templateAssetPath = @./clips/reversed.###.usda@
+            string templateAssetPath = "./clips/reversed.###.usda"
             double templateStartTime = 5
             double templateEndTime = 1
             double templateStride = 1
@@ -87,7 +152,7 @@ def Xform "large_end" (
 def Xform "missing_stride" (
     clips = {
         dictionary default = {
-            asset templateAssetPath = @./clips/missing_stride.###.usda@
+            string templateAssetPath = "./clips/missing_stride.###.usda"
             double templateStartTime = 1
             double templateEndTime = 5
         }

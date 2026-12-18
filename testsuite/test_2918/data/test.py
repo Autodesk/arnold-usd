@@ -33,7 +33,16 @@ MAX_TEMPLATE_ASSET_PATHS = 100000
 # clip set prefix -> expected list of asset file names (None: only the count is checked)
 EXPECTED = {
     'valid': ['valid.001.usda', 'valid.003.usda', 'valid.005.usda'],
+    # USD ignores an asset typed template, it is still listed
+    'asset_typed': ['asset_typed.001.usda', 'asset_typed.003.usda', 'asset_typed.005.usda'],
+    # the frames 1.5 and 2.5 give the same paths as 1 and 2
+    'fractional_stride': ['fractional_stride.001.usda', 'fractional_stride.002.usda', 'fractional_stride.003.usda'],
+    'subframe': ['subframe.001.00.usda', 'subframe.001.25.usda', 'subframe.001.50.usda', 'subframe.001.75.usda',
+                 'subframe.002.00.usda'],
+    'negative': ['negative.-01.usda', 'negative.-02.usda', 'negative.000.usda'],
     'large': None,
+    # the number of frames is bounded, they all give the same path
+    'tiny_stride': ['tiny_stride.001.usda'],
     'zero_stride': [],
     'reversed': [],
     'large_end': [],

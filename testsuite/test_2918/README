@@ -4,14 +4,18 @@ Value clips can define their asset paths with a template (templateAssetPath, tem
 templateStride) instead of an explicit list. The assets of a scene are queried with AiSceneGetAssetIterator, which
 generates one asset path per frame of the template.
 
-Like USD, the template is only expanded when the start time, end time and stride are all authored, finite and within the
-integer range, with a positive stride and a start time that isn't greater than the end time. Otherwise a warning is
-printed and no template asset path is listed for that clip set. The number of asset paths generated from a template is
-limited to 100000, with a warning.
+Like USD, the template is only expanded when the start time, end time and stride are all authored and finite, with
+the start and end times within the integer range, a positive stride and a start time that isn't greater than the end
+time. Otherwise a warning is printed and no template asset path is listed for that clip set. The frame numbers are
+formatted like USD, including negative times, fractional strides and subframe patterns (clip.###.##.usda). The number
+of asset paths generated from a template is limited to 100000, with a warning.
 
-The scene has a valid template (frames 1 to 5 by 2), a template with a range of more than a million frames, and
-templates with a zero stride, a reversed range, an end time too large for an integer and a missing stride. None of
-the clip files exist.
+The templates are strings, like USD writes them. USD itself expands string templates when it opens the stage, so the
+templates with a very large number of frames are asset typed: USD ignores them, and the asset listing still lists
+asset typed templates. The scene has
+valid templates (frames 1 to 5 by 2, a fractional stride, a subframe pattern, negative times), a template with a range
+of more than a million frames, a template with a tiny stride, and templates with a zero stride, a reversed range, an end
+time too large for an integer and a missing stride. None of the clip files exist.
 
 author: cyril.pichard@autodesk.com
 
