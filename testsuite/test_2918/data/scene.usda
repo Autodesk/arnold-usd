@@ -1,0 +1,162 @@
+#usda 1.0
+(
+    defaultPrim = "persp"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "persp"
+{
+    double3 xformOp:translate = (0, 2, 10)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Camera "perspShape"
+    {
+        float2 clippingRange = (0.1, 10000)
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 24
+    }
+}
+
+def Xform "valid" (
+    clips = {
+        dictionary default = {
+            string templateAssetPath = "./clips/valid.###.usda"
+            double templateStartTime = 1
+            double templateEndTime = 5
+            double templateStride = 2
+        }
+    }
+)
+{
+}
+
+def Xform "asset_typed" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/asset_typed.###.usda@
+            double templateStartTime = 1
+            double templateEndTime = 5
+            double templateStride = 2
+        }
+    }
+)
+{
+}
+
+def Xform "fractional_stride" (
+    clips = {
+        dictionary default = {
+            string templateAssetPath = "./clips/fractional_stride.###.usda"
+            double templateStartTime = 1
+            double templateEndTime = 3
+            double templateStride = 0.5
+        }
+    }
+)
+{
+}
+
+def Xform "subframe" (
+    clips = {
+        dictionary default = {
+            string templateAssetPath = "./clips/subframe.###.##.usda"
+            double templateStartTime = 1
+            double templateEndTime = 2
+            double templateStride = 0.25
+        }
+    }
+)
+{
+}
+
+def Xform "negative" (
+    clips = {
+        dictionary default = {
+            string templateAssetPath = "./clips/negative.###.usda"
+            double templateStartTime = -2
+            double templateEndTime = 0
+            double templateStride = 1
+        }
+    }
+)
+{
+}
+
+def Xform "large" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/large.#######.usda@
+            double templateStartTime = 0
+            double templateEndTime = 1000000
+            double templateStride = 1
+        }
+    }
+)
+{
+}
+
+def Xform "tiny_stride" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/tiny_stride.###.usda@
+            double templateStartTime = 1
+            double templateEndTime = 2
+            double templateStride = 1e-300
+        }
+    }
+)
+{
+}
+
+def Xform "zero_stride" (
+    clips = {
+        dictionary default = {
+            string templateAssetPath = "./clips/zero_stride.###.usda"
+            double templateStartTime = 1
+            double templateEndTime = 5
+            double templateStride = 0
+        }
+    }
+)
+{
+}
+
+def Xform "reversed" (
+    clips = {
+        dictionary default = {
+            string templateAssetPath = "./clips/reversed.###.usda"
+            double templateStartTime = 5
+            double templateEndTime = 1
+            double templateStride = 1
+        }
+    }
+)
+{
+}
+
+def Xform "large_end" (
+    clips = {
+        dictionary default = {
+            asset templateAssetPath = @./clips/large_end.###.usda@
+            double templateStartTime = 1
+            double templateEndTime = 1e12
+            double templateStride = 1
+        }
+    }
+)
+{
+}
+
+def Xform "missing_stride" (
+    clips = {
+        dictionary default = {
+            string templateAssetPath = "./clips/missing_stride.###.usda"
+            double templateStartTime = 1
+            double templateEndTime = 5
+        }
+    }
+)
+{
+}
