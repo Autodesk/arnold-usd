@@ -32,6 +32,7 @@
 #include <ai.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 
 #include <constant_strings.h>
@@ -169,8 +170,9 @@ driver_process_bucket
     // Apply an offset to the pixel coordinates based on the region_min,
     // since we don't own the render buffer, which just knows the output resolution
     // The buffer offset is non-zero when the host's framing places the data window away from the buffer origin.
-    const auto bucket_xo_start = bucket_xo - driverData->regionMinX + driverData->bufferOffsetX;
-    const auto bucket_yo_start = bucket_yo - driverData->regionMinY + driverData->bufferOffsetY;
+    // Computed in 64 bits and kept signed, the render buffer clips the bucket against its own size.
+    const int64_t bucket_xo_start = static_cast<int64_t>(bucket_xo) - driverData->regionMinX + driverData->bufferOffsetX;
+    const int64_t bucket_yo_start = static_cast<int64_t>(bucket_yo) - driverData->regionMinY + driverData->bufferOffsetY;
 
     auto checkOutputName = [&outputName](const AtString& name) -> bool {
         return outputName == name;

@@ -6,6 +6,7 @@
 #include "render_delegate/render_buffer.h"
 
 #include <cinttypes>
+#include <limits>
 #include <vector>
 
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -29,7 +30,7 @@ void setSingleValue(HdArnoldRenderBuffer& buffer, const T& in)
 
 TEST(HdArnoldRenderBuffer, Allocation)
 {
-    HdArnoldRenderBuffer buffer(path);
+    HdArnoldRenderBuffer buffer(nullptr, path);
     // Simple allocation test.
     buffer.Allocate({3, 4, 1}, HdFormatUNorm8, false);
     EXPECT_EQ(buffer.GetWidth(), 3);
@@ -46,7 +47,7 @@ TEST(HdArnoldRenderBuffer, Allocation)
 
 TEST(HdArnoldRenderBuffer, SimpleBucketWrite)
 {
-    HdArnoldRenderBuffer buffer(path);
+    HdArnoldRenderBuffer buffer(nullptr, path);
     buffer.Allocate({2, 2, 1}, HdFormatUNorm8, false);
     std::vector<uint8_t> data = {4, 3, 2, 1};
     buffer.WriteBucket(0, 0, 2, 2, HdFormatUNorm8, data.data());
@@ -76,9 +77,66 @@ TEST(HdArnoldRenderBuffer, SimpleBucketWrite)
     buffer.Unmap();
 }
 
+TEST(HdArnoldRenderBuffer, ClippedBucketWrite)
+{
+    HdArnoldRenderBuffer buffer(nullptr, path);
+    buffer.Allocate({2, 2, 1}, HdFormatUNorm8, false);
+    // A 3x3 bucket starting one pixel before the buffer on both axes, only its bottom-right 2x2 pixels are inside.
+    std::vector<uint8_t> data = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+    buffer.WriteBucket(-1, -1, 3, 3, HdFormatUNorm8, data.data());
+    const auto* mapped = reinterpret_cast<const uint8_t*>(buffer.Map());
+    // Y is flipped with writes.
+    EXPECT_EQ(mapped[2], data[4]);
+    EXPECT_EQ(mapped[3], data[5]);
+    EXPECT_EQ(mapped[0], data[7]);
+    EXPECT_EQ(mapped[1], data[8]);
+    buffer.Unmap();
+    // Buckets outside the buffer don't write anything.
+    std::vector<uint8_t> data2 = {20, 21, 22, 23};
+    buffer.WriteBucket(-2, 0, 2, 2, HdFormatUNorm8, data2.data());
+    buffer.WriteBucket(0, -2, 2, 2, HdFormatUNorm8, data2.data());
+    buffer.WriteBucket(2, 0, 2, 2, HdFormatUNorm8, data2.data());
+    buffer.WriteBucket(0, 2, 2, 2, HdFormatUNorm8, data2.data());
+    buffer.WriteBucket(std::numeric_limits<int64_t>::min(), 0, 2, 2, HdFormatUNorm8, data2.data());
+    buffer.WriteBucket(0, std::numeric_limits<int64_t>::max(), 2, 2, HdFormatUNorm8, data2.data());
+    buffer.WriteBucket(-static_cast<int64_t>(std::numeric_limits<unsigned int>::max()), 0,
+                       std::numeric_limits<unsigned int>::max(), 1, HdFormatUNorm8, data2.data());
+    mapped = reinterpret_cast<const uint8_t*>(buffer.Map());
+    EXPECT_EQ(mapped[2], data[4]);
+    EXPECT_EQ(mapped[3], data[5]);
+    EXPECT_EQ(mapped[0], data[7]);
+    EXPECT_EQ(mapped[1], data[8]);
+    buffer.Unmap();
+    // A 2x2 bucket starting one pixel before the buffer on x and past it on y.
+    buffer.WriteBucket(-1, 1, 2, 2, HdFormatUNorm8, data2.data());
+    mapped = reinterpret_cast<const uint8_t*>(buffer.Map());
+    EXPECT_EQ(mapped[2], data[4]);
+    EXPECT_EQ(mapped[3], data[5]);
+    EXPECT_EQ(mapped[0], data2[1]);
+    EXPECT_EQ(mapped[1], data[8]);
+    buffer.Unmap();
+    // Converting values, the source pixels are skipped in the bucket's own format.
+    {
+        std::vector<float> floats = {0.0f, 0.0f, 0.0f, 0.5f};
+        buffer.WriteBucket(-1, -1, 2, 2, HdFormatFloat32, floats.data());
+        mapped = reinterpret_cast<const uint8_t*>(buffer.Map());
+        EXPECT_EQ(mapped[2], 127);
+        EXPECT_EQ(mapped[3], data[5]);
+        buffer.Unmap();
+    }
+    // Same component format with a different component count.
+    buffer.Allocate({1, 1, 1}, HdFormatFloat32Vec3, false);
+    setSingleValue(buffer, GfVec3f{2.0f, 4.0f, 6.0f});
+    {
+        std::vector<float> floats = {1.0f, 3.0f};
+        buffer.WriteBucket(0, -1, 1, 2, HdFormatFloat32, floats.data());
+        EXPECT_EQ(getSingleValue<GfVec3f>(buffer), GfVec3f(3.0f, 4.0f, 6.0f));
+    }
+}
+
 TEST(HdArnoldRenderBuffer, ConvertingValues)
 {
-    HdArnoldRenderBuffer buffer(path);
+    HdArnoldRenderBuffer buffer(nullptr, path);
     // We are testing to writing to unorm8, float32 and int32 types for now.
     // Writing to unorm8 types.
     buffer.Allocate({1, 1, 1}, HdFormatUNorm8, false);

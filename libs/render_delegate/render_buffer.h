@@ -33,6 +33,7 @@
 #include <pxr/imaging/hgi/texture.h>
 
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <unordered_map>
 
@@ -110,10 +111,21 @@ public:
 
     bool IsEmpty() const { return _buffer.empty() && !_texture && !_aovTexture; }
 
+    /// Writes a bucket of pixels into the buffer.
+    ///
+    /// The bucket is clipped against the buffer, so it can start at negative coordinates or extend past the
+    /// buffer, only its pixels inside the buffer are written.
+    ///
+    /// @param bucketXO X coordinate of the bucket's first pixel in the buffer, top-left origin.
+    /// @param bucketYO Y coordinate of the bucket's first pixel in the buffer, top-left origin.
+    /// @param bucketWidth Width of the bucket, which is also the row stride of bucketData.
+    /// @param bucketHeight Height of the bucket.
+    /// @param format Format of the pixels in bucketData.
+    /// @param bucketData Pixels of the bucket, rows from top to bottom.
     HDARNOLD_API
     void WriteBucket(
-        unsigned int bucketXO, unsigned int bucketYo, unsigned int bucketWidth, unsigned int bucketHeight,
-        HdFormat format, const void* bucketData);
+        int64_t bucketXO, int64_t bucketYO, unsigned int bucketWidth, unsigned int bucketHeight, HdFormat format,
+        const void* bucketData);
     
     /// Utility class for storing render buffers.
     struct BufferDefinition {
@@ -191,8 +203,8 @@ private:
 
     /// WriteBucket() for a caller already holding the buffer's mutex.
     void _WriteBucketUnlocked(
-        unsigned int bucketXO, unsigned int bucketYO, unsigned int bucketWidth, unsigned int bucketHeight,
-        HdFormat format, const void* bucketData);
+        int64_t bucketXO, int64_t bucketYO, unsigned int bucketWidth, unsigned int bucketHeight, HdFormat format,
+        const void* bucketData);
 
 #if defined(SUPPORT_ACCELERATED_VIEWPORT) && defined(DIRECT_OUTPUTS_CPU_BUFFER)
     /// Copies Arnold's latest direct output for this buffer's AOV into the CPU buffer with AiGetRenderOutput(),
