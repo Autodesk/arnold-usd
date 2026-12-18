@@ -1,0 +1,20 @@
+Interactive render delegate material rebinds of a subdivided mesh through a UsdImagingGL.Engine, from python
+
+A plane, subdivided twice and without displacement, is rebound to other materials without displacement. Arnold
+replaces an empty disp_map by NULL when it updates the polymesh, so resetting it from there counts as a change that
+subdivides the mesh again, a full rebuild per interactive update on a heavy mesh. The render delegate only resets the
+disp_map of a mesh whose new material has no displacement when it still holds one (ARNOLD-19200), so the plane must
+keep its first subdivision. It is then bound to a material with a noise displacement, and to one without it again,
+and each of these must subdivide it again.
+
+After each render, test.py checks the color of the plane and counts how many times the render subdivided it, from the
+debug messages in the log file the render delegate writes. The render delegate is driven by a headless
+UsdImagingGL.Engine as a viewport does, see testsuite/common/interactive_engine_test.py. There is no reference image
+yet: it is to be added from a first run with a python USD, the last render being compared against it from then on.
+
+The test only runs with Hydra 2 (skipped in the 'hydra' pass, see testsuite/groups): Hydra 1 resyncs a prim whose
+material binding changes, so the render delegate gets a new mesh, which is subdivided whatever its disp_map.
+
+author: cyril.pichard@autodesk.com
+
+PARAMS: {'script': '"{}" test.py'.format(usd_python)}
