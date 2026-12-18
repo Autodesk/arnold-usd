@@ -324,7 +324,8 @@ static std::string ResolveFilenameTokens(const std::string &in, float frameF)
     std::string out = in;
 
     // Highest padding width of a frame token, the width is read from the stage.
-    constexpr unsigned int maxWidth = 32;
+    // Static so that the lambda below uses it without a capture, which MSVC requires.
+    static constexpr unsigned int maxWidth = 32;
     auto parseWidth = [](const std::string& digits) -> int {
         unsigned int width = maxWidth;
         ArnoldUsdParseUnsigned(digits, maxWidth, width);
