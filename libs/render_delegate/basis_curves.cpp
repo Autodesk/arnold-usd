@@ -273,7 +273,7 @@ void HdArnoldBasisCurves::Sync(
                     desc.interpolation == HdInterpolationVarying) &&
                     _interpolation != HdTokens->linear) {
                     auto value = desc.value;
-                    curvesData.RemapCurvesVertexPrimvar<float, double, GfHalf>(value);
+                    curvesData.RemapCurvesVertexPrimvar<float, double, GfHalf>(value, node, primvar.first.GetText());
                     ArnoldUsdCurvesData::SetRadiusFromValue(node, value);
                 } else {
                     ArnoldUsdCurvesData::SetRadiusFromValue(node, desc.value);
@@ -342,7 +342,7 @@ void HdArnoldBasisCurves::Sync(
                         !(isPinned && desc.interpolation == HdInterpolationVertex)) {
                         curvesData.RemapCurvesVertexPrimvar<
                             bool, VtUCharArray::value_type, unsigned int, int, float, GfVec2f, GfVec3f, GfVec4f,
-                            std::string, TfToken, SdfAssetPath>(value);
+                            std::string, TfToken, SdfAssetPath>(value, node, primvar.first.GetText());
                     }
                     if (forceDeclare) {
                         DeclareAndAssignParameter(node, arnoldAttributeName, 

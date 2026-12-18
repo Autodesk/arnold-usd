@@ -57,6 +57,7 @@
 #include "read_light.h"
 #include "utils.h"
 
+#include <numeric>
 #include <unordered_map>
 
 //-*************************************************************************
@@ -468,9 +469,17 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
         const uint32_t numFaces = nsidesArray ? AiArrayGetNumElements(nsidesArray) : 0;
         const uint8_t nsidesType = nsidesArray ? AiArrayGetType(nsidesArray) : AI_TYPE_NONE;
         size_t vertexCountSum = 0;
-        for (uint32_t i = 0; i < numFaces; ++i) {
-            vertexCountSum += nsidesType == AI_TYPE_BYTE ? AiArrayGetByte(nsidesArray, i) :
-                              nsidesType == AI_TYPE_UINT ? AiArrayGetUInt(nsidesArray, i) : 0;
+        if (numFaces > 0 && (nsidesType == AI_TYPE_BYTE || nsidesType == AI_TYPE_UINT)) {
+            // Only the first motion key is summed, the topology can't change between keys.
+            const void* nsides = AiArrayMapConst(nsidesArray);
+            if (nsidesType == AI_TYPE_BYTE) {
+                const uint8_t* counts = static_cast<const uint8_t*>(nsides);
+                vertexCountSum = std::accumulate(counts, counts + numFaces, size_t{0});
+            } else {
+                const uint32_t* counts = static_cast<const uint32_t*>(nsides);
+                vertexCountSum = std::accumulate(counts, counts + numFaces, size_t{0});
+            }
+            AiArrayUnmapConst(nsidesArray);
         }
         const size_t numIndices = vidxsArray ? AiArrayGetNumElements(vidxsArray) : 0;
         if (vertexCountSum > numIndices) {
@@ -656,8 +665,8 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
 class CurvesPrimvarsRemapper : public PrimvarsRemapper
 {
 public:
-    CurvesPrimvarsRemapper(bool remapValues, bool pinnedCurve, ArnoldUsdCurvesData &curvesData) : 
-                    _remapValues(remapValues), _pinnedCurve(pinnedCurve), _curvesData(curvesData) {}
+    CurvesPrimvarsRemapper(bool remapValues, bool pinnedCurve, ArnoldUsdCurvesData &curvesData, const AtNode *node) : 
+                    _remapValues(remapValues), _pinnedCurve(pinnedCurve), _curvesData(curvesData), _node(node) {}
     virtual ~CurvesPrimvarsRemapper() {}
     bool ReadPrimvar(const TfToken& primvar) override;
     bool RemapValues(const UsdGeomPrimvar &primvar, const TfToken &interpolation, 
@@ -666,6 +675,7 @@ public:
 private:
     bool _remapValues, _pinnedCurve;
     ArnoldUsdCurvesData &_curvesData;
+    const AtNode *_node;
 };
 bool CurvesPrimvarsRemapper::ReadPrimvar(const TfToken& primvar)
 {
@@ -689,7 +699,8 @@ bool CurvesPrimvarsRemapper::RemapValues(const UsdGeomPrimvar &primvar, const Tf
 
     // Try to read any of the following types, depending on which type the value is holding
     return _curvesData.RemapCurvesVertexPrimvar<float, double, GfVec2f, GfVec2d, GfVec3f, 
-                GfVec3d, GfVec4f, GfVec4d, int, unsigned int, unsigned char, bool>(value);
+                GfVec3d, GfVec4f, GfVec4d, int, unsigned int, unsigned char, bool>(
+                value, _node, primvar.GetPrimvarName().GetText());
 
 }
 void CurvesPrimvarsRemapper::RemapPrimvar(TfToken &name, std::string &interpolation)
@@ -768,7 +779,7 @@ AtNode* UsdArnoldReadCurves::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
                 basis != str::linear) {
             // if radius data is per-vertex and the curve is pinned, then don't remap
             if (!(widthInterpolation == UsdGeomTokens->vertex && isValidPinnedCurve))
-                curvesData.RemapCurvesVertexPrimvar<float, double>(widthValues);
+                curvesData.RemapCurvesVertexPrimvar<float, double>(widthValues, node, "widths");
             curvesData.SetRadiusFromValue(node, widthValues);
         } else {
             curvesData.SetRadiusFromValue(node, widthValues);
@@ -793,7 +804,7 @@ AtNode* UsdArnoldReadCurves::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
         ReadSubsetsMaterialBinding(prim, node, context, subsets, curveVtxArray.size());
     }
 
-    CurvesPrimvarsRemapper primvarsRemapper((basis != str::linear), isValidPinnedCurve, curvesData);
+    CurvesPrimvarsRemapper primvarsRemapper((basis != str::linear), isValidPinnedCurve, curvesData, node);
     // note that sidedness wasn't being tested here
     _ReadGenericShape(prim, context, node, time, "primvars:arnold", &primvarsRemapper, subsets.empty());
     return node;

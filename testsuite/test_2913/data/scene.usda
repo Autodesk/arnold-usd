@@ -109,7 +109,7 @@ def Xform "root"
             point3f[] points = [(-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (-0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5)]
             int[] creaseIndices = [2, 3, 5]
             int[] creaseLengths = [3]
-            float[] creaseSharpnesses = [10, 10]
+            float[] creaseSharpnesses = [10, 1]
             int primvars:arnold:subdiv_iterations = 3
             color3f[] primvars:displayColor = [(0.3, 0.8, 0.3)]
             float3 xformOp:rotateXYZ = (30, 30, 0)

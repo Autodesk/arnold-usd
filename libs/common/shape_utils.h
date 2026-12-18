@@ -78,8 +78,15 @@ public:
     /// @param value VtValue holding the orientation values.
     void SetOrientationFromValue(AtNode* node, const VtValue& value);
 
+    /// Remapping vertex primvar from USD to Arnold.
+    ///
+    /// @tparam T Type of the values.
+    /// @param value VtValue holding the USD vertex primvar, if remapping is successful, @param value will be changed.
+    /// @param node Optional Arnold node, used to report values that can't be remapped.
+    /// @param primvarName Optional name of the primvar, used to report values that can't be remapped.
+    /// @return True if the value holds an array of T, false otherwise.
     template <typename T>
-    inline bool RemapCurvesVertexPrimvar(VtValue& value)
+    inline bool RemapCurvesVertexPrimvar(VtValue& value, const AtNode* node = nullptr, const char* primvarName = nullptr)
     {
         if (!value.IsHolding<VtArray<T>>()) {
             return false;
@@ -99,7 +106,15 @@ public:
         }
         // Only per-vertex values of valid curves can be remapped. Otherwise the value is left unchanged,
         // and Arnold reports that its size doesn't match.
-        if (Ai_unlikely(!_validVertexCounts || original.size() != _numPoints)) {
+        if (Ai_unlikely(!_validVertexCounts)) {
+            return true;
+        }
+        if (Ai_unlikely(original.size() != _numPoints)) {
+            if (node != nullptr) {
+                AiMsgWarning(
+                    "%s : Found %zu values for the vertex primvar %s, expected %zu", AiNodeGetName(node),
+                    original.size(), primvarName != nullptr ? primvarName : "", _numPoints);
+            }
             return true;
         }
         VtArray<T> remapped(_numPerVertex);
@@ -141,11 +156,15 @@ public:
     ///
     /// @tparam T0 T1 T Variadic template parameters holding every type we check for.
     /// @param value VtValue holding the USD vertex primvar, if remapping is successful, @param value will be changed.
-    /// @return True if remapping was successful, false otherwise.
+    /// @param node Optional Arnold node, used to report values that can't be remapped.
+    /// @param primvarName Optional name of the primvar, used to report values that can't be remapped.
+    /// @return True if the value holds an array of one of the types, false otherwise.
     template <typename T0, typename T1, typename... T>
-    inline bool RemapCurvesVertexPrimvar(VtValue& value)
+    inline bool RemapCurvesVertexPrimvar(
+        VtValue& value, const AtNode* node = nullptr, const char* primvarName = nullptr)
     {
-        return RemapCurvesVertexPrimvar<T0>(value) || RemapCurvesVertexPrimvar<T1, T...>(value);
+        return RemapCurvesVertexPrimvar<T0>(value, node, primvarName) ||
+               RemapCurvesVertexPrimvar<T1, T...>(value, node, primvarName);
     }
 
 private:
