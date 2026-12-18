@@ -18,7 +18,21 @@
 #include "common_utils.h"
 #include "constant_strings.h"
 
+#include <pxr/base/tf/getenv.h>
+
 PXR_NAMESPACE_OPEN_SCOPE
+
+bool ArnoldUsdAllowSceneLogFile(const char *settingName, const std::string &path)
+{
+    // An empty path only disables the file, there is nothing to restrict
+    if (path.empty() || TfGetenvBool("ARNOLD_USD_ALLOW_STAGE_LOG_FILES", false))
+        return true;
+
+    AiMsgWarning(
+        "[usd] Ignoring %s \"%s\" from the render settings, set ARNOLD_USD_ALLOW_STAGE_LOG_FILES=1 to use it",
+        settingName, path.c_str());
+    return false;
+}
 
 std::string ArnoldUsdMakeCamelCase(const std::string &in)
 {

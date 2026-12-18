@@ -1,0 +1,42 @@
+#usda 1.0
+(
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# A sphere lit by a sphere light, with a log file and a stats file set in the render settings.
+# test.py checks these files are only written when ARNOLD_USD_ALLOW_STAGE_LOG_FILES is set.
+
+def Sphere "sphere"
+{
+    double radius = 1
+    color3f[] primvars:displayColor = [(0.8, 0.4, 0.2)] (interpolation = "constant")
+}
+
+def SphereLight "light"
+{
+    float inputs:intensity = 20
+    float inputs:radius = 0.5
+    double3 xformOp:translate = (2, 3, 4)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Camera "camera"
+{
+    float focalLength = 35
+    float horizontalAperture = 20.955
+    float verticalAperture = 15.2908
+    double3 xformOp:translate = (0, 0, 6)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        rel camera = </camera>
+        int2 resolution = (160, 120)
+        string arnold:global:log:file = "scene_log.log"
+        string arnold:global:stats:file = "scene_stats.json"
+    }
+}

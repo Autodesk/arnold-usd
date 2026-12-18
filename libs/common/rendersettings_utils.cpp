@@ -1085,7 +1085,8 @@ AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &
         // We only read this attribute if it wasn't explicitely set in the command line
         if (commandLine.find(" -logfile ") == std::string::npos && logFileAttr.Get(&logFileValue, time.frame)) {
             const std::string logFile = VtValueGetString(logFileValue);
-            AiMsgSetLogFileName(logFile.c_str());
+            if (ArnoldUsdAllowSceneLogFile("log:file", logFile))
+                AiMsgSetLogFileName(logFile.c_str());
         }
     }
 
@@ -1112,7 +1113,8 @@ AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &
         // We only read this attribute if it's not explicitely set in the command line
         if (commandLine.find(" -report ") == std::string::npos && reportFileAttr.Get(&reportFileValue, time.frame)) {
             const std::string reportFile = VtValueGetString(reportFileValue);
-            AiReportSetFileName(reportFile.c_str());
+            if (ArnoldUsdAllowSceneLogFile("report:file", reportFile))
+                AiReportSetFileName(reportFile.c_str());
         }
     }
 #endif
@@ -1122,7 +1124,8 @@ AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &
         // We only read this attribute if it's not explicitely set in the command line
         if (commandLine.find(" -statsfile ") == std::string::npos && statsFileAttr.Get(&statsFileValue, time.frame)) {
             const std::string statsFile = VtValueGetString(statsFileValue);
-            AiStatsSetFileName(statsFile.c_str());
+            if (ArnoldUsdAllowSceneLogFile("stats:file", statsFile))
+                AiStatsSetFileName(statsFile.c_str());
         }
     }
 
@@ -1132,7 +1135,8 @@ AtNode* ReadRenderSettings(const UsdPrim &renderSettingsPrim, ArnoldAPIAdapter &
         // We only read this attribute if it's not explicitely set in the command line
         if (commandLine.find(" -profile ") == std::string::npos && profileFileAttr.Get(&profileFileValue, time.frame)) {
             const std::string profileFile = VtValueGetString(profileFileValue);
-            AiProfileSetFileName(profileFile.c_str());
+            if (ArnoldUsdAllowSceneLogFile("profile:file", profileFile))
+                AiProfileSetFileName(profileFile.c_str());
         }
     }
     
