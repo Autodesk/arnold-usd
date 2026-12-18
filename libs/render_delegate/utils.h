@@ -575,8 +575,28 @@ void HdArnoldSetPositionFromValue(AtNode* node, const AtString& paramName, const
 HDARNOLD_API
 void HdArnoldSetRadiusFromPrimvar(AtNode* node, const SdfPath& id, HdSceneDelegate* sceneDelegate);
 
+/// Sample a normals primvar over the shutter, and resample it at keys evenly spread over the shutter.
+///
+/// It is used to give the normals the same number of motion keys as the points. The resampled normals
+/// are normalized.
+///
+/// @param sceneDelegate Pointer to the Scene Delegate.
+/// @param id Path to the Hydra Primitive.
+/// @param primvarName Name of the normals primvar.
+/// @param shutter The shutter range.
+/// @param numKeys Number of keys to resample, 0 to keep the number of samples of the primvar.
+/// @return The normals of each key, empty if the primvar doesn't hold Vec3f arrays.
 HDARNOLD_API
-void HdArnoldSetNormalsFromPrimvar(AtNode* node, const SdfPath& id, const TfToken& primvarName, const AtString& arnoldAttr, HdSceneDelegate* sceneDelegate, const HdArnoldRenderParam* param);
+std::vector<VtVec3fArray> HdArnoldSampleNormals(
+    HdSceneDelegate* sceneDelegate, const SdfPath& id, const TfToken& primvarName, const GfVec2f& shutter,
+    size_t numKeys = 0);
+
+/// Set a normals primvar, sampled over the shutter, on an Arnold vector array parameter.
+///
+/// @param numKeys Number of motion keys to set, e.g. the number of keys of the points, 0 to keep the number of
+///  samples of the primvar (see HdArnoldSampleNormals).
+HDARNOLD_API
+void HdArnoldSetNormalsFromPrimvar(AtNode* node, const SdfPath& id, const TfToken& primvarName, const AtString& arnoldAttr, HdSceneDelegate* sceneDelegate, const HdArnoldRenderParam* param, size_t numKeys = 0);
 
 /// Insert a primvar into a primvar map. Add a new entry if the primvar is not part of the map, otherwise update
 /// the existing entry.

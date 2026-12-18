@@ -1,0 +1,10 @@
+Oriented curves with deformation motion blur
+
+Animated BasisCurves with normals (static normals, and animated normals) rendered with motion blur:
+the orientations must have the same number of motion keys as the points.
+
+See #2342
+
+author: sebastien ortega
+
+PARAMS: {'scene':'scene.usda'}
