@@ -735,6 +735,20 @@ int GetReferenceTimeIndex(const SampledTyped &xf) {
     return timeIndex;
 }
 
+// Find the index of the sample USD holds at the frame when the array sizes differ: the sample at the reference time
+// (time == 0) if there's one, otherwise the last sample before it, otherwise the first sample. Its size matches the
+// arrays that aren't interpolated, like the topology.
+
+template<typename SampledTyped>
+inline
+int GetHeldFrameTimeIndex(const SampledTyped &xf) {
+    int timeIndex = 0;
+    for (size_t i = 0; i < xf.count && xf.times[i] <= 0; ++i) {
+        timeIndex = static_cast<int>(i);
+    }
+    return timeIndex;
+}
+
 template<typename SampledTyped>
 inline
 bool IsVaryingTopology(const SampledTyped &xf) {

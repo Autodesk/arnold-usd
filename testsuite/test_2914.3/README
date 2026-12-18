@@ -1,0 +1,12 @@
+Motion keys and per-instance array sizes (point instancer positions)
+
+Point instancers without velocities, motion blurred with a centered shutter:
+- top: particles born during the shutter, there are fewer positions at shutter open than instances at the frame,
+- middle: particles dying during the shutter, there are fewer positions at shutter close than instances at the frame,
+- bottom: the same particles with as many positions as instances at every time sample.
+The top and middle rows use the positions at the frame, as a single key, so every instance is placed where it is at the
+frame. The bottom row is motion blurred.
+
+author: cyril.pichard@autodesk.com
+
+PARAMS: {'scene':'scene.usda', 'kick_params': '-frame 1'}

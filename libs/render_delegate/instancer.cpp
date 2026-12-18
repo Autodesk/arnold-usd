@@ -108,12 +108,18 @@ static void SamplePrimvarChecked(
     SamplePrimvar(delegate, id, key, shutterRange, &sample);
     HdArnoldEnsureSamplesCount(shutterRange, sample);
     if (sample.count >= 1) {
-        // We expect SamplePrimvar to return the same number of elements in sampled arrays.
-        // However this number might be different than the number of element at the frame.
+        // The number of elements can change across the shutter (e.g. particles born or dying), and might be different
+        // than the number of elements at the frame. The first sample must match the frame, and a sample can't have
+        // fewer elements than the previous one: resampling between two samples reads as many elements in the second
+        // sample as there are in the first one.
         const VtValue& firstSample = sample.values[0];
         if (firstSample.IsArrayValued()) {
             VtValue valueAtFrame = delegate->Get(id, key); // value at time 0
-            if (firstSample.GetArraySize() != valueAtFrame.GetArraySize()) {
+            bool useFrameValue = firstSample.GetArraySize() != valueAtFrame.GetArraySize();
+            for (size_t i = 1; i < sample.count && !useFrameValue; ++i) {
+                useFrameValue = sample.values[i].GetArraySize() < sample.values[i - 1].GetArraySize();
+            }
+            if (useFrameValue) {
                 for (size_t i=0; i < sample.count; ++i) {
                     sample.values[i] = valueAtFrame;
                 }
@@ -552,6 +558,28 @@ void HdArnoldInstancer::ComputeSampleMatrixArray(HdArnoldRenderDelegate* renderD
         const VtQuathArray rotates =_rotates.count > 0 ? _rotates.Resample(velBlur ? 0.f : t) : VtQuathArray();
         const VtVec3fArray scales = _scales.count > 0 ? _scales.Resample(velBlur ? 0.f : t) : VtVec3fArray();
 
+        // Velocities and accelerations are only used when there's one per instance position, and angular velocities
+        // when there's one per instance orientation, like ComputeInstanceTransformsAtTime and ExtrapolatePositions.
+        const bool useVelocities = hasVelocities && velocities.size() == translates.size();
+        const bool useAccelerations = hasAccelerations && accelerations.size() == translates.size();
+        const bool useAngularVelocities = hasAngularVelocities && angularVelocities.size() == rotates.size();
+        if (sample == 0) {
+            const auto warnIgnored = [&](bool ignored, const VtVec3fArray& values, const char* name,
+                                         size_t expected, const char* expectedName) {
+                if (ignored && expected > 0) {
+                    AiMsgWarning(
+                        "%s: %zu %s for %zu %s, the %s are ignored", instancerId.GetText(), values.size(), name,
+                        expected, expectedName, name);
+                }
+            };
+            warnIgnored(hasVelocities && !useVelocities, velocities, "velocities", translates.size(), "positions");
+            warnIgnored(
+                hasAccelerations && !useAccelerations, accelerations, "accelerations", translates.size(), "positions");
+            warnIgnored(
+                hasAngularVelocities && !useAngularVelocities, angularVelocities, "angular velocities",
+                rotates.size(), "orientations");
+        }
+
         for (auto instance = decltype(numInstances){0}; instance < numInstances; instance += 1) {
             const auto instanceIndex = instanceIndices[instance];
             auto matrix = instancerTransform;
@@ -560,11 +588,10 @@ void HdArnoldInstancer::ComputeSampleMatrixArray(HdArnoldRenderDelegate* renderD
                 GfVec3f translate = translates[instanceIndex];
                 // For velocity blur, we add the velocity and/or acceleration 
                 // to the current position
-                // Velocities and accelerations are only used when there's one per instance position.
-                if (hasVelocities && velocities.size() == translates.size()) {
+                if (useVelocities) {
                     translate += velocities[instanceIndex] * fps * t;
                 }
-                if (hasAccelerations && accelerations.size() == translates.size()) {
+                if (useAccelerations) {
                     translate += accelerations[instanceIndex] * fps2 * t2 * 0.5f;
                 }
                 m.SetTranslate(translate);
@@ -574,8 +601,7 @@ void HdArnoldInstancer::ComputeSampleMatrixArray(HdArnoldRenderDelegate* renderD
                 GfMatrix4d m(1.0);
                 m.SetRotate(rotates[instanceIndex]);
                 matrix = m * matrix;
-                // Angular velocities are only used when there's one per instance orientation.
-                if (hasAngularVelocities && angularVelocities.size() == rotates.size()) {
+                if (useAngularVelocities) {
                     GfVec3f angularVelocity = angularVelocities[instanceIndex];
                     GfMatrix4d rotation;
                     rotation.SetRotate(GfRotation(angularVelocity, fps * t * angularVelocity.GetLength()));

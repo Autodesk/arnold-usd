@@ -58,6 +58,7 @@
 #include "utils.h"
 
 #include <unordered_map>
+#include <unordered_set>
 
 //-*************************************************************************
 
@@ -1983,18 +1984,38 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
 
     // ComputeInstanceTransformsAtTime reads the per-instance arrays for every instance without checking their size,
     // and the prototype transforms at each prototype index. Arrays with fewer values than instances are ignored,
-    // and prototype indices out of range are replaced by 0 (those instances are hidden below).
-    const auto ignoreIfNotPerInstance = [numInstances](auto& values) {
-        if (!values.empty() && values.size() < numInstances)
+    // and prototype indices out of range are replaced by 0 (those instances are hidden below). Each mismatch is
+    // reported once, even when the attribute is read for several keys.
+    std::unordered_set<std::string> reportedSizeMismatches;
+    const auto ignoreIfNotPerInstance = [&](auto& values, const char* name) {
+        if (values.empty() || values.size() == numInstances)
+            return;
+        const bool tooFew = values.size() < numInstances;
+        if (reportedSizeMismatches.insert(name).second) {
+            AiMsgWarning(
+                "[usd] Point instancer %s : %zu %s for %zu instances, %s", primName.c_str(), values.size(), name,
+                numInstances, tooFew ? "they are ignored" : "the extra values are ignored");
+        }
+        if (tooFew)
             values.clear();
     };
-    ignoreIfNotPerInstance(velocities);
-    ignoreIfNotPerInstance(angularVelocities);
-    ignoreIfNotPerInstance(accelerations);
+    ignoreIfNotPerInstance(velocities, "velocities");
+    ignoreIfNotPerInstance(angularVelocities, "angular velocities");
+    ignoreIfNotPerInstance(accelerations, "accelerations");
+    // The indices are only copied if one of them has to be replaced.
     VtIntArray validProtoIndices = protoIndices;
-    for (int& protoIndex : validProtoIndices) {
-        if (protoIndex < 0 || protoIndex >= static_cast<int>(protoPaths.size()))
-            protoIndex = 0;
+    size_t numInvalidProtoIndices = 0;
+    for (size_t i = 0; i < protoIndices.size(); ++i) {
+        const int protoIndex = protoIndices.cdata()[i];
+        if (protoIndex < 0 || protoIndex >= static_cast<int>(protoPaths.size())) {
+            validProtoIndices[i] = 0;
+            ++numInvalidProtoIndices;
+        }
+    }
+    if (numInvalidProtoIndices > 0) {
+        AiMsgWarning(
+            "[usd] Point instancer %s : %zu prototype indices out of range, these instances are hidden",
+            primName.c_str(), numInvalidProtoIndices);
     }
     
     bool hasVelocities = (velocities.size() > 0 || 
@@ -2039,17 +2060,30 @@ AtNode* UsdArnoldReadPointInstancer::Read(const UsdPrim &prim, UsdArnoldReaderCo
         if (i == 0 || scalesAttr.ValueMightBeTimeVarying())
             scalesAttr.Get(&scales, hasVelocities ? frame : times[i]);
 
-        ignoreIfNotPerInstance(scales);
-        ignoreIfNotPerInstance(orientations);
+        ignoreIfNotPerInstance(scales, "scales");
+        ignoreIfNotPerInstance(orientations, "orientations");
         if (positions.size() < numInstances) {
-            // Not enough positions at this key, keep the matrices of the previous key
-            if (i > 0) {
-                xformsArray[i] = xformsArray[i - 1];
+            if (numKeys > 1) {
+                // The number of positions changes across the shutter (e.g. particles born or dying) and there are no
+                // velocities. The prototype indices are read at the frame, so we only use the positions at the frame,
+                // as a single key, like meshes with a varying topology.
+                times.assign(1, UsdTimeCode(frame));
+                numKeys = 1;
+                xformsArray.assign(1, VtArray<GfMatrix4d>());
                 if (mixedProtos)
-                    excludedXformsArray[i] = excludedXformsArray[i - 1];
+                    excludedXformsArray.assign(1, VtArray<GfMatrix4d>());
+                i = static_cast<size_t>(-1); // the loop restarts at the first key
+                continue;
             }
-            continue;
+            // Not enough positions at the frame, the instances can't be placed
+            if (reportedSizeMismatches.insert("positions").second) {
+                AiMsgWarning(
+                    "[usd] Point instancer %s : %zu positions for %zu instances, the instances are ignored",
+                    primName.c_str(), positions.size(), numInstances);
+            }
+            break;
         }
+        ignoreIfNotPerInstance(positions, "positions");
         // We're calling this PointInstancer API for each time key,
         // with the proper samples that are needed for each attribute.
         // We used to call ComputeInstanceTransformsAtTimes just once

@@ -58,15 +58,18 @@ inline uint8_t HdArnoldGetNumArrayKeys(const SampledType& samples)
 }
 
 /// Returns the index of the sample to use for each key of an Arnold array: every key of an Arnold array has the same
-/// number of elements, so when the samples have different sizes, the first sample is used for all the keys.
+/// number of elements, so when the samples have different sizes, the sample USD holds at the frame (whose size matches
+/// the other static arrays, like the vertex indices) is used for all the keys.
 template <typename SampledType>
 inline std::vector<size_t> HdArnoldGetArrayKeySamples(const SampledType& samples, uint8_t nkeys)
 {
     std::vector<size_t> keySamples(nkeys, 0);
     const size_t nelements = nkeys > 0 ? samples.values[0].size() : 0;
     for (size_t i = 1; i < nkeys; ++i) {
-        if (samples.values[i].size() != nelements)
-            return std::vector<size_t>(nkeys, 0);
+        if (samples.values[i].size() != nelements) {
+            const size_t referenceSample = std::min<size_t>(GetHeldFrameTimeIndex(samples), nkeys - 1);
+            return std::vector<size_t>(nkeys, referenceSample);
+        }
         keySamples[i] = i;
     }
     return keySamples;
@@ -95,11 +98,11 @@ struct ArrayCopier : public ArrayOperations<ArrayCopier> {
         // Unbox
         HdArnoldSampledType<T> xf;
         xf.UnboxFrom(timeSamples);
-        const auto &v0 = xf.values[0];
-        const uint32_t nelements = v0.size();
-        const uint32_t type = GetArnoldTypeFor(v0);
         const auto nkeys = HdArnoldGetNumArrayKeys(xf);
         const auto keySamples = HdArnoldGetArrayKeySamples(xf, nkeys);
+        const auto &v0 = xf.values[keySamples[0]];
+        const uint32_t nelements = v0.size();
+        const uint32_t type = GetArnoldTypeFor(v0);
         AtArray* arr = AiArrayAllocate(nelements, nkeys, type);
         for (size_t index = 0; index < nkeys; index++) {
             const auto &data = xf.values[keySamples[index]];
@@ -170,17 +173,20 @@ struct ArrayHolder : public ArrayOperations<ArrayHolder> {
         HdArnoldSampledType<T> unboxed;
         unboxed.UnboxFrom(timeSamples);
 
-        if (unboxed.count == 0 || unboxed.values[0].empty())
+        if (unboxed.count == 0)
             return nullptr;
         const uint8_t nkeys = HdArnoldGetNumArrayKeys(unboxed);
         const auto keySamples = HdArnoldGetArrayKeySamples(unboxed, nkeys);
+        const auto& v0 = unboxed.values[keySamples[0]];
+        if (v0.empty())
+            return nullptr;
         std::vector<const void*> ptrsToSamples; // use SmallVector ??
         for (uint8_t i = 0; i < nkeys; ++i) {
             const auto& val = unboxed.values[keySamples[i]];
             ptrsToSamples.push_back(val.data());
         }
-        const uint32_t nelements = unboxed.values[0].size();
-        const uint32_t type = GetArnoldTypeFor(unboxed.values[0]);
+        const uint32_t nelements = v0.size();
+        const uint32_t type = GetArnoldTypeFor(v0);
         const void** samples = ptrsToSamples.data();
 
         const std::lock_guard<std::mutex> lock(_bufferMapMutex);

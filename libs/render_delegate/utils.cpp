@@ -607,15 +607,14 @@ void HdArnoldSetNormalsFromPrimvar(AtNode* node, const SdfPath& id, const TfToke
 
     int timeIndex = GetReferenceTimeIndex(xf);
     const auto& v0 = xf.values[timeIndex];
-    // Every key needs the same number of values: when the samples have different sizes, the reference sample is
-    // used for all the keys, so that the number of keys still matches the positions.
-    const bool varyingSize = IsVaryingTopology(xf);
+    // Every key needs the same number of values: when the samples have different sizes, only the reference sample is
+    // used, as a single key, like HdArnoldSetPositionFromPrimvar does for the positions.
+    if (IsVaryingTopology(xf)) {
+        AiNodeSetArray(node, arnoldAttr, AiArrayConvert(v0.size(), 1, AI_TYPE_VECTOR, v0.data()));
+        return;
+    }
     AtArray* arr = AiArrayAllocate(v0.size(), xf.count, AI_TYPE_VECTOR);
     for (size_t i = 0; i < xf.count; ++i) {
-        if (varyingSize) {
-            AiArraySetKey(arr, i, v0.data());
-            continue;
-        }
         const auto data = xf.Resample(timeSamples[i]);
         AiArraySetKey(arr, i, data.data());
     }
