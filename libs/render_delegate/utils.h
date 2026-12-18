@@ -66,6 +66,9 @@ inline bool ExtractRayFlag(const VtValue& value, bool& flag)
 {
     if (value.IsHolding<VtArray<T>>()) {
         const VtArray<T>& arrayValue = value.UncheckedGet<VtArray<T>>();
+        // An empty array doesn't set the flag
+        if (arrayValue.empty())
+            return false;
         if (std::adjacent_find(arrayValue.begin(), arrayValue.end(), std::not_equal_to<>()) == arrayValue.end()) {
             flag = arrayValue[0];
             return true;

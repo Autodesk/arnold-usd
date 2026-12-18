@@ -25,6 +25,7 @@
 #include <numeric>
 #include <pxr/base/tf/token.h>
 #include <pxr/base/tf/stringUtils.h>
+#include <common_utils.h>
 #include <constant_strings.h>
 #include "materials_utils.h"
 #include "api_adapter.h"
@@ -483,6 +484,13 @@ AtNode* ReadArnoldShader(const std::string& nodeName, const TfToken& shaderId,
             // as "ramp_colors:i2"
             size_t elemPos = attrNameStr.find(":i");
             if (elemPos != std::string::npos) {
+                unsigned int elemIndex = 0;
+                if (!ArnoldUsdParseUnsigned(attrNameStr.substr(elemPos + 2), ARNOLD_USD_MAX_ARRAY_INDEX, elemIndex)) {
+                    AiMsgWarning(
+                        "%s : The array index of %s isn't a number up to %u, ignoring the connection",
+                        AiNodeGetName(node), attrName.GetText(), ARNOLD_USD_MAX_ARRAY_INDEX);
+                    continue;
+                }
                 // Read link to an array element
                 std::string baseAttrName = attrNameStr;
                 baseAttrName.replace(elemPos, 2, std::string("["));
