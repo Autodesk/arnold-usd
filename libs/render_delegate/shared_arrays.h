@@ -50,6 +50,31 @@ struct ArrayOperations {
 };
 
 
+/// Returns the number of keys of an Arnold array built from time samples, at most HD_ARNOLD_MAX_MOTION_KEYS.
+template <typename SampledType>
+inline uint8_t HdArnoldGetNumArrayKeys(const SampledType& samples)
+{
+    return static_cast<uint8_t>(std::min<size_t>(samples.count, HD_ARNOLD_MAX_MOTION_KEYS));
+}
+
+/// Returns the index of the sample to use for each key of an Arnold array: every key of an Arnold array has the same
+/// number of elements, so when the samples have different sizes, the sample USD holds at the frame (whose size matches
+/// the other static arrays, like the vertex indices) is used for all the keys.
+template <typename SampledType>
+inline std::vector<size_t> HdArnoldGetArrayKeySamples(const SampledType& samples, uint8_t nkeys)
+{
+    std::vector<size_t> keySamples(nkeys, 0);
+    const size_t nelements = nkeys > 0 ? samples.values[0].size() : 0;
+    for (size_t i = 1; i < nkeys; ++i) {
+        if (samples.values[i].size() != nelements) {
+            const size_t referenceSample = std::min<size_t>(GetHeldFrameTimeIndex(samples), nkeys - 1);
+            return std::vector<size_t>(nkeys, referenceSample);
+        }
+        keySamples[i] = i;
+    }
+    return keySamples;
+}
+
 struct ArrayCopier : public ArrayOperations<ArrayCopier> {
 
     template <typename T>
@@ -73,12 +98,14 @@ struct ArrayCopier : public ArrayOperations<ArrayCopier> {
         // Unbox
         HdArnoldSampledType<T> xf;
         xf.UnboxFrom(timeSamples);
-        const auto &v0 = xf.values[0];
+        const auto nkeys = HdArnoldGetNumArrayKeys(xf);
+        const auto keySamples = HdArnoldGetArrayKeySamples(xf, nkeys);
+        const auto &v0 = xf.values[keySamples[0]];
         const uint32_t nelements = v0.size();
         const uint32_t type = GetArnoldTypeFor(v0);
-        AtArray* arr = AiArrayAllocate(nelements, xf.count, type);
-        for (size_t index = 0; index < xf.count; index++) {
-            const auto &data = xf.values[index];
+        AtArray* arr = AiArrayAllocate(nelements, nkeys, type);
+        for (size_t index = 0; index < nkeys; index++) {
+            const auto &data = xf.values[keySamples[index]];
             AiArraySetKey(arr, index, data.data());
         }
         return arr;
@@ -146,24 +173,29 @@ struct ArrayHolder : public ArrayOperations<ArrayHolder> {
         HdArnoldSampledType<T> unboxed;
         unboxed.UnboxFrom(timeSamples);
 
+        if (unboxed.count == 0)
+            return nullptr;
+        const uint8_t nkeys = HdArnoldGetNumArrayKeys(unboxed);
+        const auto keySamples = HdArnoldGetArrayKeySamples(unboxed, nkeys);
+        const auto& v0 = unboxed.values[keySamples[0]];
+        if (v0.empty())
+            return nullptr;
         std::vector<const void*> ptrsToSamples; // use SmallVector ??
-        for (int i = 0; i < unboxed.count; ++i) {
-            const auto& val = unboxed.values[i];
+        for (uint8_t i = 0; i < nkeys; ++i) {
+            const auto& val = unboxed.values[keySamples[i]];
             ptrsToSamples.push_back(val.data());
         }
-        if (ptrsToSamples.empty() || unboxed.values[0].empty())
-            return nullptr;
-        const uint32_t nelements = unboxed.values[0].size();
-        const uint32_t type = GetArnoldTypeFor(unboxed.values[0]);
-        const uint32_t nkeys = ptrsToSamples.size();
+        const uint32_t nelements = v0.size();
+        const uint32_t type = GetArnoldTypeFor(v0);
         const void** samples = ptrsToSamples.data();
 
         const std::lock_guard<std::mutex> lock(_bufferMapMutex);
 
         AtArray* atArray = AiArrayMakeShared(nelements, nkeys, type, samples, ReleaseArrayCallback, this);
         if (atArray) {
-            for (size_t i = 0; i < timeSamples.count; ++i) {
-                const VtValue& val = timeSamples.values[i];
+            // Only the buffers of the keys given to Arnold are released by ReleaseArrayCallback.
+            for (size_t i = 0; i < nkeys; ++i) {
+                const VtValue& val = timeSamples.values[keySamples[i]];
                 if (val.template IsHolding<T>()) {
                     const T& arr = val.template UncheckedGet<T>();
                     const void* ptr = static_cast<const void*>(arr.cdata());

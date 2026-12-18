@@ -1,0 +1,8 @@
+Motion keys and per-instance array sizes (usd procedural)
+
+- an ArnoldPolymesh with more vlist time samples than an Arnold array holds,
+- a point instancer with prototype indices out of range.
+
+author: cyril.pichard@autodesk.com
+
+PARAMS: {'scene':'scene.usda', 'kick_params': '-frame 1'}

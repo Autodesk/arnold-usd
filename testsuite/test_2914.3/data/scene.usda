@@ -1,0 +1,116 @@
+#usda 1.0
+(
+    defaultPrim = "root"
+    endTimeCode = 1
+    framesPerSecond = 24
+    metersPerUnit = 1
+    startTimeCode = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def Xform "root"
+{
+    def Camera "camera"
+    {
+        float focalLength = 25
+        float horizontalAperture = 20.955
+        float verticalAperture = 15.2908
+        double shutter:open = -0.25
+        double shutter:close = 0.25
+        double3 xformOp:translate = (0, 0, 15)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "light"
+    {
+        float inputs:intensity = 80
+        float inputs:radius = 0.5
+        double3 xformOp:translate = (0, 4, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def RenderSettings "options"
+    {
+        rel camera = </root/camera>
+        int arnold:global:AA_samples = 3
+    }
+
+    def PointInstancer "born"
+    {
+        point3f[] positions.timeSamples = {
+                0.75: [(-2.5, 0, 0), (-1.5, 0, 0), (-0.5, 0, 0)],
+                1: [(-2, 0, 0), (-1, 0, 0), (0, 0, 0), (1, 0, 0), (2, 0, 0)],
+                1.25: [(-1.5, 0, 0), (-0.5, 0, 0), (0.5, 0, 0), (1.5, 0, 0), (2.5, 0, 0)],
+        }
+        int[] protoIndices.timeSamples = {
+                0.75: [0, 0, 0],
+                1: [0, 0, 0, 0, 0],
+                1.25: [0, 0, 0, 0, 0],
+        }
+        rel prototypes = </root/born/prototypes/sphere>
+        double3 xformOp:translate = (0, 2.5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Scope "prototypes"
+        {
+            def Sphere "sphere"
+            {
+                double radius = 0.4
+                color3f[] primvars:displayColor = [(0.9, 0.6, 0.2)]
+            }
+        }
+    }
+
+    def PointInstancer "dying"
+    {
+        point3f[] positions.timeSamples = {
+                0.75: [(-2.5, 0, 0), (-1.5, 0, 0), (-0.5, 0, 0), (0.5, 0, 0), (1.5, 0, 0)],
+                1: [(-2, 0, 0), (-1, 0, 0), (0, 0, 0), (1, 0, 0), (2, 0, 0)],
+                1.25: [(-1.5, 0, 0), (-0.5, 0, 0), (0.5, 0, 0)],
+        }
+        int[] protoIndices.timeSamples = {
+                0.75: [0, 0, 0, 0, 0],
+                1: [0, 0, 0, 0, 0],
+                1.25: [0, 0, 0],
+        }
+        rel prototypes = </root/dying/prototypes/sphere>
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Scope "prototypes"
+        {
+            def Sphere "sphere"
+            {
+                double radius = 0.4
+                color3f[] primvars:displayColor = [(0.9, 0.6, 0.2)]
+            }
+        }
+    }
+
+    def PointInstancer "valid"
+    {
+        point3f[] positions.timeSamples = {
+                0.75: [(-2.5, 0, 0), (-1.5, 0, 0), (-0.5, 0, 0), (0.5, 0, 0), (1.5, 0, 0)],
+                1: [(-2, 0, 0), (-1, 0, 0), (0, 0, 0), (1, 0, 0), (2, 0, 0)],
+                1.25: [(-1.5, 0, 0), (-0.5, 0, 0), (0.5, 0, 0), (1.5, 0, 0), (2.5, 0, 0)],
+        }
+        int[] protoIndices.timeSamples = {
+                0.75: [0, 0, 0, 0, 0],
+                1: [0, 0, 0, 0, 0],
+                1.25: [0, 0, 0, 0, 0],
+        }
+        rel prototypes = </root/valid/prototypes/sphere>
+        double3 xformOp:translate = (0, -2.5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Scope "prototypes"
+        {
+            def Sphere "sphere"
+            {
+                double radius = 0.4
+                color3f[] primvars:displayColor = [(0.9, 0.6, 0.2)]
+            }
+        }
+    }
+}

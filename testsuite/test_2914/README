@@ -1,0 +1,12 @@
+Motion keys and per-instance array sizes
+
+Motion blurred shapes whose time samples or per-instance arrays can't be used as authored render with what Arnold
+supports, next to a valid motion blurred quad:
+- top row: a quad whose normals have a different size at each time sample, and a cube with more transform time
+  samples than an Arnold array holds,
+- middle row: a quad with more position time samples than an Arnold array holds,
+- bottom row: a point instancer with fewer velocities and accelerations than instances.
+
+author: cyril.pichard@autodesk.com
+
+PARAMS: {'scene':'scene.usda', 'kick_params': '-frame 1'}

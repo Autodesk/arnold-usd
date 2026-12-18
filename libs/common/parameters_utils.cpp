@@ -31,6 +31,7 @@
 #include <constant_strings.h>
 #include "parameters_utils.h"
 #include <common_utils.h>
+#include <algorithm>
 #include "api_adapter.h"
 //-*************************************************************************
 
@@ -757,12 +758,24 @@ inline AtArray *_VtValueGetArray(const std::vector<VtValue>& values, uint8_t arn
 
     bool sameData = std::is_same<CastToType, CastFromType>::value;
 
+    // Arnold arrays hold at most ARNOLD_USD_MAX_MOTION_KEYS keys, of the same type and number of elements. When a
+    // value doesn't match the first one, only the first value is used.
+    const auto getNumKeys = [&values](auto&& matchesFirst) -> size_t {
+        const size_t numKeys = std::min<size_t>(values.size(), ARNOLD_USD_MAX_MOTION_KEYS);
+        for (size_t i = 1; i < numKeys; ++i) {
+            if (!matchesFirst(values[i]))
+                return 1;
+        }
+        return numKeys;
+    };
+
     if (values[0].IsHolding<CastFromType>()) {
-        const size_t numValues = values.size();
+        const size_t numValues =
+            getNumKeys([](const VtValue& value) { return value.IsHolding<CastFromType>(); });
         AtArray *array = nullptr;
         CastToType *arrayData = nullptr;
-        for (const auto& value : values) {
-            const auto& v = value.UncheckedGet<CastFromType>();
+        for (size_t key = 0; key < numValues; ++key) {
+            const auto& v = values[key].UncheckedGet<CastFromType>();
             if (arrayData == nullptr) {
                 array = AiArrayAllocate(1, numValues, arnoldType);
                 arrayData = reinterpret_cast<CastToType*>(AiArrayMap(array));
@@ -774,11 +787,15 @@ inline AtArray *_VtValueGetArray(const std::vector<VtValue>& values, uint8_t arn
             AiArrayUnmap(array);
         return array;
     } else if (values[0].IsHolding<VtArray<CastFromType>>()) {
-        const size_t numValues = values.size();
+        const size_t numElements = values[0].UncheckedGet<VtArray<CastFromType>>().size();
+        const size_t numValues = getNumKeys([numElements](const VtValue& value) {
+            return value.IsHolding<VtArray<CastFromType>>() &&
+                   value.UncheckedGet<VtArray<CastFromType>>().size() == numElements;
+        });
         AtArray *array = nullptr;
         CastToType *arrayData = nullptr;
-        for (const auto& value : values) {
-            const auto& v = value.UncheckedGet<VtArray<CastFromType>>();
+        for (size_t key = 0; key < numValues; ++key) {
+            const auto& v = values[key].UncheckedGet<VtArray<CastFromType>>();
             if (arrayData == nullptr) {
                 array = AiArrayAllocate(v.size(), numValues, arnoldType);
                 arrayData = reinterpret_cast<CastToType*>(AiArrayMap(array));

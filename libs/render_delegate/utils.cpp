@@ -142,6 +142,7 @@ void HdArnoldSetTransform(AtNode* node, HdSceneDelegate* sceneDelegate, const Sd
         }
     }
     if (transformKeys > 0) {
+        transformKeys = HdArnoldClampMotionKeys(transformKeys);
         auto xfOrig = xf;
         xf.count = transformKeys;
         xf.times.resize(transformKeys);
@@ -606,6 +607,12 @@ void HdArnoldSetNormalsFromPrimvar(AtNode* node, const SdfPath& id, const TfToke
 
     int timeIndex = GetReferenceTimeIndex(xf);
     const auto& v0 = xf.values[timeIndex];
+    // Every key needs the same number of values: when the samples have different sizes, only the reference sample is
+    // used, as a single key, like HdArnoldSetPositionFromPrimvar does for the positions.
+    if (IsVaryingTopology(xf)) {
+        AiNodeSetArray(node, arnoldAttr, AiArrayConvert(v0.size(), 1, AI_TYPE_VECTOR, v0.data()));
+        return;
+    }
     AtArray* arr = AiArrayAllocate(v0.size(), xf.count, AI_TYPE_VECTOR);
     for (size_t i = 0; i < xf.count; ++i) {
         const auto data = xf.Resample(timeSamples[i]);
@@ -904,7 +911,7 @@ size_t ExtrapolatePositions(
     }
     const auto& t0 = xf.times[timeIndex];
     auto shutter = param->GetShutterRange();
-    const auto numKeys = hasAcceleration ? deformKeys : std::min(2, deformKeys);
+    const auto numKeys = HdArnoldClampMotionKeys(hasAcceleration ? deformKeys : std::min(2, deformKeys));
     TfSmallVector<float, HD_ARNOLD_DEFAULT_PRIMVAR_SAMPLES> times;
     times.resize(numKeys);
     if (numKeys == 1) {
