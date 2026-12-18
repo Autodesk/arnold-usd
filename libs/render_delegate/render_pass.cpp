@@ -1411,7 +1411,10 @@ void HdArnoldRenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassSt
             // Output overrides can be set to force an output filename.
             // However we don't always want to do this for arnold product types
             // to avoid having multiple drivers writing to the same filename #2187
-            bool hasOutputOverride = !outputOverride.empty();
+            // husk also accepts a comma separated list of filenames, one per render product in order. In that case
+            // husk already sets each of them as the productName of its product, so the list must not be used as a
+            // filename (#2302)
+            bool hasOutputOverride = !outputOverride.empty() && outputOverride.find(',') == std::string::npos;
 
             for (const auto& product : delegateRenderProducts) {
                 CustomProduct customProduct;
