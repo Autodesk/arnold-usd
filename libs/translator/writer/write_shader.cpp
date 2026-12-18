@@ -182,7 +182,11 @@ void UsdArnoldWriteShader::Write(const AtNode *node, UsdArnoldWriter &writer)
         if (!materialName.empty()) {
             std::string matName(materialName.c_str());
             _SanitizePrimName(matName);
-            std::string mtlScope = writer.GetScope() + writer.GetMtlScope();
+            std::string mtlScope = writer.GetScope();
+            // The shaders that aren't assigned to any geometry are already
+            // written under the materials scope (#2174)
+            if (mtlScope != writer.GetUnassignedShadersScope())
+                mtlScope += writer.GetMtlScope();
             writer.CreateScopeHierarchy(SdfPath(mtlScope));
             matName = mtlScope + matName;
             UsdShadeMaterial mat = UsdShadeMaterial::Define(writer.GetUsdStage(), SdfPath(matName));

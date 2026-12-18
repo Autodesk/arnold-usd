@@ -216,6 +216,9 @@ public:
     {
         _requiredShaders.insert(node);
     }
+    // Scope in which the shaders that aren't assigned to any geometry are being written,
+    // i.e. the materials scope (#2174). Empty outside of the unassigned shaders loop
+    const std::string &GetUnassignedShadersScope() const {return _unassignedShadersScope;}
 
     static const SdfPath &GetRenderScope();
     static const SdfPath &GetRenderProductsScope();
@@ -259,6 +262,7 @@ private:
     std::vector<float> _nearestFrames; // based on the _authoredFrames list, we store the 1 or 2 nearest frames
     std::string _defaultPrim;          // usd files have a defaultPrim that can be used for file references
     std::unordered_set<AtNode*> _requiredShaders;
+    std::string _unassignedShadersScope;
     bool _appendFile = false;
     std::string _upAxis;
     float _metersPerUnit;

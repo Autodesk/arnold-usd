@@ -1,0 +1,35 @@
+### No geometry in this scene: none of the shaders is assigned
+
+### The operator references requiredShader by name, so it must be kept in the
+### ArnoldUnassignedShaders node graph. The operator is declared first, as the
+### writer only knows that the shader is required once the operator was written
+set_parameter
+{
+ name op
+ selection "*"
+ assignment 1 1 STRING "shader='requiredShader'"
+}
+
+flat
+{
+ name upstreamShader
+ color 1 0 0
+}
+
+standard_surface
+{
+ name unassignedShader
+ base_color upstreamShader
+}
+
+flat
+{
+ name requiredUpstream
+ color 0 0 1
+}
+
+standard_surface
+{
+ name requiredShader
+ base_color requiredUpstream
+}
