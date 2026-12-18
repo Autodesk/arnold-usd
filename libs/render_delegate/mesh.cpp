@@ -347,11 +347,27 @@ void HdArnoldMesh::Sync(
             activeIndices = &filteredIndices;
         }
 
-        // Check if the vertex count buffer contains negative value
-        const bool hasNegativeValues = std::any_of(activeCounts->cbegin(), activeCounts->cend(), [](int i) {return i < 0;});
+        // Sum the vertex counts, negative counts are replaced by 0 below.
+        bool hasNegativeValues = false;
+        size_t vertexCountSum = 0;
+        for (const int vertexCount : *activeCounts) {
+            if (vertexCount < 0)
+                hasNegativeValues = true;
+            else
+                vertexCountSum += static_cast<size_t>(vertexCount);
+        }
         _vertexCountSum = 0;
-        // If the buffer is left handed or has negative values, we must allocate a new one to make it work with arnold
-        if (_isLeftHanded || hasNegativeValues) {
+        if (Ai_unlikely(vertexCountSum > activeIndices->size())) {
+            // The faces need more vertices than the face vertex indices provide, the topology can't be used.
+            AiMsgWarning(
+                "%s : The face vertex counts add up to %zu, but %zu face vertex indices were found, ignoring the "
+                "topology",
+                AiNodeGetName(node), vertexCountSum, activeIndices->size());
+            _vertexCountsVtValue = VtValue(VtIntArray());
+            AiNodeSetArray(node, str::nsides, AiArrayAllocate(0, 1, AI_TYPE_UINT));
+            AiNodeSetArray(node, str::vidxs, AiArrayAllocate(0, 1, AI_TYPE_UINT));
+        } else if (_isLeftHanded || hasNegativeValues) {
+            // If the buffer is left handed or has negative values, we must allocate a new one to make it work with arnold
             VtIntArray vertexCountsTmp = *activeCounts;
             VtIntArray vertexIndicesTmp = *activeIndices;
             assert(vertexCountsTmp.size() == (size_t)numFaces);
@@ -359,23 +375,23 @@ void HdArnoldMesh::Sync(
                 std::transform(vertexCountsTmp.cbegin(), vertexCountsTmp.cend(), vertexCountsTmp.begin(), [] (const int i){return i < 0 ? 0 : i;});
             }
             if (_isLeftHanded) {
-                for (int i = 0; i < numFaces; ++i) {
-                    const int vertexCount = vertexCountsTmp[i];
+                // The vertex counts add up to at most the number of indices, checked above.
+                size_t faceStart = 0;
+                for (const int vertexCount : vertexCountsTmp) {
                     for (int vertexIdx = 0; vertexIdx < vertexCount; vertexIdx += 1) {
-                        vertexIndicesTmp[_vertexCountSum + vertexCount - vertexIdx - 1] = (*activeIndices)[_vertexCountSum + vertexIdx];
+                        vertexIndicesTmp[faceStart + vertexCount - vertexIdx - 1] = (*activeIndices)[faceStart + vertexIdx];
                     }
-                    _vertexCountSum += vertexCount;
+                    faceStart += static_cast<size_t>(vertexCount);
                 }
-            } else {
-                _vertexCountSum = std::accumulate(activeCounts->cbegin(), activeCounts->cend(), 0);
             }
+            _vertexCountSum = vertexCountSum;
             // Keep the buffers alive
             _vertexCountsVtValue = VtValue(vertexCountsTmp);
             AiNodeSetArray(GetArnoldNode(), str::nsides, _arrayHandler.CreateAtArrayFromVtArray(vertexCountsTmp, AI_TYPE_UINT));
             AiNodeSetArray(GetArnoldNode(), str::vidxs, _arrayHandler.CreateAtArrayFromVtArray(vertexIndicesTmp, AI_TYPE_UINT));
 
         } else {
-            _vertexCountSum = std::accumulate(activeCounts->cbegin(), activeCounts->cend(), 0);
+            _vertexCountSum = vertexCountSum;
             // Keep the buffers alive
             _vertexCountsVtValue = VtValue(*activeCounts);
             AiNodeSetArray(GetArnoldNode(), str::nsides, _arrayHandler.CreateAtArrayFromVtArray(*activeCounts, AI_TYPE_UINT));

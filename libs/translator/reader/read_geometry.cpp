@@ -57,6 +57,7 @@
 #include "read_light.h"
 #include "utils.h"
 
+#include <numeric>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -462,6 +463,35 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
                 AiNodeResetParameter(node, str::vidxs);
         }
     }
+    // Like the render delegate, skip a topology whose faces need more vertices than the face vertex indices provide.
+    {
+        const AtArray* nsidesArray = AiNodeGetArray(node, str::nsides);
+        const AtArray* vidxsArray = AiNodeGetArray(node, str::vidxs);
+        const uint32_t numFaces = nsidesArray ? AiArrayGetNumElements(nsidesArray) : 0;
+        const uint8_t nsidesType = nsidesArray ? AiArrayGetType(nsidesArray) : AI_TYPE_NONE;
+        size_t vertexCountSum = 0;
+        if (numFaces > 0 && (nsidesType == AI_TYPE_BYTE || nsidesType == AI_TYPE_UINT)) {
+            // Only the first motion key is summed, the topology can't change between keys.
+            const void* nsides = AiArrayMapConst(nsidesArray);
+            if (nsidesType == AI_TYPE_BYTE) {
+                const uint8_t* counts = static_cast<const uint8_t*>(nsides);
+                vertexCountSum = std::accumulate(counts, counts + numFaces, size_t{0});
+            } else {
+                const uint32_t* counts = static_cast<const uint32_t*>(nsides);
+                vertexCountSum = std::accumulate(counts, counts + numFaces, size_t{0});
+            }
+            AiArrayUnmapConst(nsidesArray);
+        }
+        const size_t numIndices = vidxsArray ? AiArrayGetNumElements(vidxsArray) : 0;
+        if (vertexCountSum > numIndices) {
+            AiMsgWarning(
+                "%s : The face vertex counts add up to %zu, but %zu face vertex indices were found, ignoring the "
+                "topology",
+                AiNodeGetName(node), vertexCountSum, numIndices);
+            AiNodeSetArray(node, str::nsides, AiArrayAllocate(0, 1, AI_TYPE_BYTE));
+            AiNodeSetArray(node, str::vidxs, AiArrayAllocate(0, 1, AI_TYPE_UINT));
+        }
+    }
 
     bool hasVelocities = _ReadPointsAndVelocities(mesh, node, str::vlist, context);
 
@@ -636,8 +666,8 @@ AtNode* UsdArnoldReadMesh::Read(const UsdPrim &prim, UsdArnoldReaderContext &con
 class CurvesPrimvarsRemapper : public PrimvarsRemapper
 {
 public:
-    CurvesPrimvarsRemapper(bool remapValues, bool pinnedCurve, ArnoldUsdCurvesData &curvesData) : 
-                    _remapValues(remapValues), _pinnedCurve(pinnedCurve), _curvesData(curvesData) {}
+    CurvesPrimvarsRemapper(bool remapValues, bool pinnedCurve, ArnoldUsdCurvesData &curvesData, const AtNode *node) : 
+                    _remapValues(remapValues), _pinnedCurve(pinnedCurve), _curvesData(curvesData), _node(node) {}
     virtual ~CurvesPrimvarsRemapper() {}
     bool ReadPrimvar(const TfToken& primvar) override;
     bool RemapValues(const UsdGeomPrimvar &primvar, const TfToken &interpolation, 
@@ -646,6 +676,7 @@ public:
 private:
     bool _remapValues, _pinnedCurve;
     ArnoldUsdCurvesData &_curvesData;
+    const AtNode *_node;
 };
 bool CurvesPrimvarsRemapper::ReadPrimvar(const TfToken& primvar)
 {
@@ -669,7 +700,8 @@ bool CurvesPrimvarsRemapper::RemapValues(const UsdGeomPrimvar &primvar, const Tf
 
     // Try to read any of the following types, depending on which type the value is holding
     return _curvesData.RemapCurvesVertexPrimvar<float, double, GfVec2f, GfVec2d, GfVec3f, 
-                GfVec3d, GfVec4f, GfVec4d, int, unsigned int, unsigned char, bool>(value);
+                GfVec3d, GfVec4f, GfVec4d, int, unsigned int, unsigned char, bool>(
+                value, _node, primvar.GetPrimvarName().GetText());
 
 }
 void CurvesPrimvarsRemapper::RemapPrimvar(TfToken &name, std::string &interpolation)
@@ -748,7 +780,7 @@ AtNode* UsdArnoldReadCurves::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
                 basis != str::linear) {
             // if radius data is per-vertex and the curve is pinned, then don't remap
             if (!(widthInterpolation == UsdGeomTokens->vertex && isValidPinnedCurve))
-                curvesData.RemapCurvesVertexPrimvar<float, double>(widthValues);
+                curvesData.RemapCurvesVertexPrimvar<float, double>(widthValues, node, "widths");
             curvesData.SetRadiusFromValue(node, widthValues);
         } else {
             curvesData.SetRadiusFromValue(node, widthValues);
@@ -773,7 +805,7 @@ AtNode* UsdArnoldReadCurves::Read(const UsdPrim &prim, UsdArnoldReaderContext &c
         ReadSubsetsMaterialBinding(prim, node, context, subsets, curveVtxArray.size());
     }
 
-    CurvesPrimvarsRemapper primvarsRemapper((basis != str::linear), isValidPinnedCurve, curvesData);
+    CurvesPrimvarsRemapper primvarsRemapper((basis != str::linear), isValidPinnedCurve, curvesData, node);
     // note that sidedness wasn't being tested here
     _ReadGenericShape(prim, context, node, time, "primvars:arnold", &primvarsRemapper, subsets.empty());
     return node;

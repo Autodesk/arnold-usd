@@ -19,6 +19,8 @@
 
 #include "constant_strings.h"
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <mutex>
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
@@ -65,44 +67,86 @@ void ArnoldUsdReadCreases(
 {
     // Hydra/USD has two types of subdiv tags, corners anc creases. Arnold supports both, but corners
     // are emulated by duplicating the indices of the corner and treating it like a crease.
-    const auto cornerIndicesCount = static_cast<uint32_t>(cornerIndices.size());
-    // Number of crease segment that we'll need to generate the arnold weights.
-    uint32_t creaseSegmentCount = 0;
-    for (auto creaseLength : creaseLengths) {
-        // The number of segments will always be one less than the number of points defining the edge.
-        creaseSegmentCount += std::max(0, creaseLength - 1);
+    // Corners and creases are validated separately, so that invalid creases don't discard valid corners.
+    size_t numCorners = cornerIndices.size();
+    if (numCorners > 0 && cornerWeights.size() < numCorners) {
+        AiMsgWarning(
+            "%s : Found %zu corner sharpnesses for %zu corner indices, ignoring the corners", AiNodeGetName(node),
+            cornerWeights.size(), numCorners);
+        numCorners = 0;
     }
 
-    const auto creaseIdxsCount = cornerIndicesCount * 2 + creaseSegmentCount * 2;
-    const auto creaseSharpnessCount = cornerIndicesCount + creaseSegmentCount;
+    // A crease of N points has N - 1 edges, each edge becomes an Arnold crease segment.
+    bool useCreases = !creaseLengths.empty();
+    size_t creaseLengthSum = 0;
+    size_t creaseSegmentCount = 0;
+    for (const int creaseLength : creaseLengths) {
+        if (creaseLength < 0) {
+            useCreases = false;
+            break;
+        }
+        creaseLengthSum += static_cast<size_t>(creaseLength);
+        if (creaseLength > 1)
+            creaseSegmentCount += static_cast<size_t>(creaseLength - 1);
+    }
+    // USD allows either one sharpness per crease, or one per crease edge.
+    bool sharpnessPerEdge = false;
+    if (!creaseLengths.empty() && !useCreases) {
+        AiMsgWarning("%s : Found negative crease lengths, ignoring the creases", AiNodeGetName(node));
+    } else if (useCreases && creaseLengthSum != creaseIndices.size()) {
+        AiMsgWarning(
+            "%s : The crease lengths add up to %zu, but %zu crease indices were found, ignoring the creases",
+            AiNodeGetName(node), creaseLengthSum, creaseIndices.size());
+        useCreases = false;
+    } else if (useCreases && creaseWeights.size() != creaseLengths.size()) {
+        if (creaseWeights.size() == creaseSegmentCount) {
+            sharpnessPerEdge = true;
+        } else {
+            AiMsgWarning(
+                "%s : Found %zu crease sharpnesses for %zu creases and %zu crease edges, ignoring the creases",
+                AiNodeGetName(node), creaseWeights.size(), creaseLengths.size(), creaseSegmentCount);
+            useCreases = false;
+        }
+    }
+    if (!useCreases)
+        creaseSegmentCount = 0;
 
-    auto* creaseIdxsArray = AiArrayAllocate(creaseIdxsCount, 1, AI_TYPE_UINT);
+    // Arnold arrays hold at most UINT32_MAX elements.
+    if ((numCorners + creaseSegmentCount) * 2 > std::numeric_limits<uint32_t>::max()) {
+        AiMsgWarning("%s : Too many corners and creases, ignoring them", AiNodeGetName(node));
+        numCorners = 0;
+        creaseSegmentCount = 0;
+    }
+
+    const auto creaseSharpnessCount = static_cast<uint32_t>(numCorners + creaseSegmentCount);
+    auto* creaseIdxsArray = AiArrayAllocate(creaseSharpnessCount * 2, 1, AI_TYPE_UINT);
     auto* creaseSharpnessArray = AiArrayAllocate(creaseSharpnessCount, 1, AI_TYPE_FLOAT);
 
     auto* creaseIdxs = static_cast<uint32_t*>(AiArrayMap(creaseIdxsArray));
     auto* creaseSharpness = static_cast<float*>(AiArrayMap(creaseSharpnessArray));
 
     // Corners are creases with duplicated indices.
-    uint32_t ii = 0;
-    for (auto cornerIndex : cornerIndices) {
-        creaseIdxs[ii * 2] = cornerIndex;
-        creaseIdxs[ii * 2 + 1] = cornerIndex;
-        creaseSharpness[ii] = cornerWeights[ii];
-        ++ii;
+    size_t ii = 0;
+    for (size_t corner = 0; corner < numCorners; ++corner, ++ii) {
+        creaseIdxs[ii * 2] = cornerIndices[corner];
+        creaseIdxs[ii * 2 + 1] = cornerIndices[corner];
+        creaseSharpness[ii] = cornerWeights[corner];
     }
 
-    // Indexing into the crease indices array.
-    uint32_t jj = 0;
-    // Indexing into the crease weights array.
-    uint32_t ll = 0;
-    for (auto creaseLength : creaseLengths) {
-        for (auto k = decltype(creaseLength){1}; k < creaseLength; ++k, ++ii) {
-            creaseIdxs[ii * 2] = creaseIndices[jj + k - 1];
-            creaseIdxs[ii * 2 + 1] = creaseIndices[jj + k];
-            creaseSharpness[ii] = creaseWeights[ll];
+    if (creaseSegmentCount > 0) {
+        // Index of the first point of the current crease in the crease indices.
+        size_t creaseStart = 0;
+        // Index of the current edge across all creases.
+        size_t edge = 0;
+        for (size_t crease = 0; crease < creaseLengths.size(); ++crease) {
+            const auto creaseLength = static_cast<size_t>(creaseLengths[crease]);
+            for (size_t k = 1; k < creaseLength; ++k, ++ii, ++edge) {
+                creaseIdxs[ii * 2] = creaseIndices[creaseStart + k - 1];
+                creaseIdxs[ii * 2 + 1] = creaseIndices[creaseStart + k];
+                creaseSharpness[ii] = creaseWeights[sharpnessPerEdge ? edge : crease];
+            }
+            creaseStart += creaseLength;
         }
-        jj += creaseLength;
-        ll += 1;
     }
 
     AiArrayUnmap(creaseIdxsArray);
@@ -113,7 +157,8 @@ void ArnoldUsdReadCreases(
 }
 
 ArnoldUsdCurvesData::ArnoldUsdCurvesData(int vmin, int vstep, const VtIntArray& vertexCounts)
-    : _vertexCounts(vertexCounts), _vmin(vmin), _vstep(vstep), _numPerVertex(0), _numPoints(0)
+    : _vertexCounts(vertexCounts), _vmin(vmin), _vstep(vstep), _numPerVertex(0), _numPoints(0),
+      _validVertexCounts(true)
 {
 }
 
@@ -129,13 +174,24 @@ void ArnoldUsdCurvesData::InitVertexCounts()
     if (!_arnoldVertexCounts.empty())
         return;
 
-    const unsigned int numVertexCounts = _vertexCounts.size();
+    const size_t numVertexCounts = _vertexCounts.size();
     _arnoldVertexCounts.resize(numVertexCounts);
-    for (unsigned int i = 0; i < numVertexCounts; i++) {
-        const int numSegments = (_vertexCounts[i] - _vmin) / _vstep + 1;
-        _arnoldVertexCounts[i] = numSegments + 1;
-        _numPerVertex += numSegments + 1;
-        _numPoints += _vertexCounts[i];
+    for (size_t i = 0; i < numVertexCounts; i++) {
+        const int vertexCount = _vertexCounts[i];
+        // Computed in 64 bits, the vertex count can be any int value.
+        const int64_t numSegments = (static_cast<int64_t>(vertexCount) - _vmin) / _vstep + 1;
+        const int64_t arnoldVertexCount = numSegments + 1;
+        if (vertexCount > 0)
+            _numPoints += static_cast<size_t>(vertexCount);
+        // Values can't be remapped for curves without vertices or with fewer vertices than a segment needs.
+        if (vertexCount < 1 || arnoldVertexCount < 1) {
+            _validVertexCounts = false;
+            _arnoldVertexCounts[i] = 0;
+            continue;
+        }
+        // Not more than vertexCount, as vmin is at least 2.
+        _arnoldVertexCounts[i] = static_cast<int>(arnoldVertexCount);
+        _numPerVertex += static_cast<size_t>(arnoldVertexCount);
     }
 }
 
@@ -192,13 +248,13 @@ void ArnoldUsdCurvesData::SetOrientationFromValue(AtNode* node, const VtValue& v
 
     const VtVec3fArray& values = value.UncheckedGet<VtVec3fArray>();
     // Arnold requires the amount of orientation values to be the same as the amount of points
-    if (values.size() == (size_t)_numPoints) {
+    if (values.size() == _numPoints) {
         AiNodeSetArray(node, str::orientations, AiArrayConvert(values.size(), 1, AI_TYPE_VECTOR, values.data()));
         // If orientation is set on the arnold curves, then the mode needs to be "oriented"
         AiNodeSetStr(node, str::mode, str::oriented);
     } else {
         // Ignore other use cases for now. 
-        AiMsgWarning("%s : Found %zu curves normals, expected %d", AiNodeGetName(node), values.size(), _numPoints);
+        AiMsgWarning("%s : Found %zu curves normals, expected %zu", AiNodeGetName(node), values.size(), _numPoints);
     }
 }
 

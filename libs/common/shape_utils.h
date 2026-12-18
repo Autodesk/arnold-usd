@@ -26,6 +26,8 @@
 
 #include <pxr/base/arch/export.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <string>
 #include <unordered_map>
 
@@ -76,8 +78,15 @@ public:
     /// @param value VtValue holding the orientation values.
     void SetOrientationFromValue(AtNode* node, const VtValue& value);
 
+    /// Remapping vertex primvar from USD to Arnold.
+    ///
+    /// @tparam T Type of the values.
+    /// @param value VtValue holding the USD vertex primvar, if remapping is successful, @param value will be changed.
+    /// @param node Optional Arnold node, used to report values that can't be remapped.
+    /// @param primvarName Optional name of the primvar, used to report values that can't be remapped.
+    /// @return True if the value holds an array of T, false otherwise.
     template <typename T>
-    inline bool RemapCurvesVertexPrimvar(VtValue& value)
+    inline bool RemapCurvesVertexPrimvar(VtValue& value, const AtNode* node = nullptr, const char* primvarName = nullptr)
     {
         if (!value.IsHolding<VtArray<T>>()) {
             return false;
@@ -90,9 +99,22 @@ public:
         }
 
         const auto& original = value.UncheckedGet<VtArray<T>>();
-        if (_numPerVertex == static_cast<int>(original.size())) {
+        if (_numPerVertex == original.size()) {
             // The input value size already matches what we're targetting. There's no
             // need to do any remapping
+            return true;
+        }
+        // Only per-vertex values of valid curves can be remapped. Otherwise the value is left unchanged,
+        // and Arnold reports that its size doesn't match.
+        if (Ai_unlikely(!_validVertexCounts)) {
+            return true;
+        }
+        if (Ai_unlikely(original.size() != _numPoints)) {
+            if (node != nullptr) {
+                AiMsgWarning(
+                    "%s : Found %zu values for the vertex primvar %s, expected %zu", AiNodeGetName(node),
+                    original.size(), primvarName != nullptr ? primvarName : "", _numPoints);
+            }
             return true;
         }
         VtArray<T> remapped(_numPerVertex);
@@ -117,7 +139,7 @@ public:
                     const auto originalVertex = arnoldVertex * static_cast<float>(originalVertexCountMinusOne);
                     // AiLerp fails with string and other types, so we have to make sure it's not being called based
                     // on the type, so using a partial template specialization, that does not work with functions.
-                    RemapVertexPrimvar<T>::fn(remappedP[i], originalP, originalVertex);
+                    RemapVertexPrimvar<T>::fn(remappedP[i], originalP, originalVertex, originalVertexCountMinusOne);
                 }
             }
             originalP += originalVertexCount;
@@ -134,11 +156,15 @@ public:
     ///
     /// @tparam T0 T1 T Variadic template parameters holding every type we check for.
     /// @param value VtValue holding the USD vertex primvar, if remapping is successful, @param value will be changed.
-    /// @return True if remapping was successful, false otherwise.
+    /// @param node Optional Arnold node, used to report values that can't be remapped.
+    /// @param primvarName Optional name of the primvar, used to report values that can't be remapped.
+    /// @return True if the value holds an array of one of the types, false otherwise.
     template <typename T0, typename T1, typename... T>
-    inline bool RemapCurvesVertexPrimvar(VtValue& value)
+    inline bool RemapCurvesVertexPrimvar(
+        VtValue& value, const AtNode* node = nullptr, const char* primvarName = nullptr)
     {
-        return RemapCurvesVertexPrimvar<T0>(value) || RemapCurvesVertexPrimvar<T1, T...>(value);
+        return RemapCurvesVertexPrimvar<T0>(value, node, primvarName) ||
+               RemapCurvesVertexPrimvar<T1, T...>(value, node, primvarName);
     }
 
 private:
@@ -146,8 +172,9 @@ private:
     const VtIntArray& _vertexCounts; ///< USD vertex counts.
     int _vmin;                       ///< Minimum vertex count per segment.
     int _vstep;                      ///< Number of vertices needed to increase segment count by one.
-    int _numPerVertex;               ///< Number of per vertex values.
-    int _numPoints;                  ///< Total amount of vertices.
+    size_t _numPerVertex;            ///< Number of per vertex values.
+    size_t _numPoints;               ///< Total amount of vertices.
+    bool _validVertexCounts;         ///< False if a curve has too few vertices to remap its values.
 
     template <typename T0, typename... T>
     struct IsAny : std::false_type {
@@ -164,26 +191,28 @@ private:
     template <typename T>
     using CanInterpolate = IsAny<T, float, double, GfHalf, GfVec2f, GfVec3f, GfVec4f>;
 
+    // lastVertex is the index of the last vertex of the curve in original, at least 2 when this is called.
     template <typename T, bool interpolate = CanInterpolate<T>::value>
     struct RemapVertexPrimvar {
-        static inline void fn(T&, const T*, float) {}
+        static inline void fn(T&, const T*, float, int) {}
     };
 
     template <typename T>
     struct RemapVertexPrimvar<T, false> {
-        static inline void fn(T& remapped, const T* original, float originalVertex)
+        static inline void fn(T& remapped, const T* original, float originalVertex, int lastVertex)
         {
-            remapped = original[static_cast<int>(floorf(originalVertex))];
+            remapped = original[std::min(static_cast<int>(floorf(originalVertex)), lastVertex)];
         }
     };
 
     template <typename T>
     struct RemapVertexPrimvar<T, true> {
-        static inline void fn(T& remapped, const T* original, float originalVertex)
+        static inline void fn(T& remapped, const T* original, float originalVertex, int lastVertex)
         {
             float originalVertexFloor = 0;
             const auto originalVertexFrac = modff(originalVertex, &originalVertexFloor);
-            const auto originalVertexFloorInt = static_cast<int>(originalVertexFloor);
+            // Keep the next vertex within the curve, in case of float rounding on very long curves.
+            const auto originalVertexFloorInt = std::min(static_cast<int>(originalVertexFloor), lastVertex - 1);
             remapped =
                 AiLerp(originalVertexFrac, original[originalVertexFloorInt], original[originalVertexFloorInt + 1]);
         }
